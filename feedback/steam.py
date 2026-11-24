@@ -240,7 +240,13 @@ def review_summary(app_id):
 
 
 def player_count(app_id):
-    res = request("https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/", params={"appid": app_id})
+    """Players right now, or None when Steam has no count: an unreleased game gets a 404 (result 42)."""
+    try:
+        res = request("https://api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers/v1/", params={"appid": app_id})
+    except HttpError as error:
+        if error.status == 404:
+            return None
+        raise
     res = res.get("response", {})
     return res.get("player_count") if res.get("result") == 1 else None
 

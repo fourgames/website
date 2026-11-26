@@ -2944,10 +2944,25 @@
 	margin: 8px 0 14px;
 }
 .fb-dialog .team-list li {
+	padding: 8px 0;
+	border-bottom: 1px solid var(--fb-line);
+}
+.fb-dialog .team-row {
 	display: flex;
 	justify-content: space-between;
 	align-items: baseline;
 	gap: 10px;
-	padding: 6px 0;
-	border-bottom: 1px solid var(--fb-line, rgba(127, 127, 127, 0.2));
+}
+.fb-dialog .team-areas {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	margin-top: 6px;
+	font-size: 0.85rem;
+}
+.fb-dialog .team-area {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	cursor: pointer;
 }

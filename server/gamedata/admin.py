@@ -11,7 +11,9 @@ request, GET included, must come from the site (Origin: SITE_ORIGIN); a PUT or P
 - GET /v1/admin/me: who's signed in (an admin, whether the owner, and until when).
 - GET, POST /v1/admin/team and DELETE /v1/admin/team/<pid>: the owner's team list (owner only):
   who else may open the dashboard. Added by Steam profile link, SteamID64 or custom profile name;
-  only the pid and the profile's display name are kept, never the steamid.
+  only the pid and the profile's display name are kept, never the steamid. PUT /v1/admin/team/<pid>
+  {"areas": [...]} sets what they may open (AREAS); the games' feedback is always theirs to read,
+  and without "edit" every write of theirs is refused (403 not_allowed).
 - The GitHub proxy, /v1/admin/github/<repo>/<path>: the dashboard's reads and saves of
   fourgames/feedback-data (and its look at fourgames/website's workflow runs), with the server's
   token instead of one kept in the browser. Only the calls the dashboard makes are forwarded
@@ -115,8 +117,34 @@ class GitHub:
 # Who may
 
 
+# What the owner can open to each team member, on top of the games' feedback (always open to them).
+# A team member without "edit" only looks: every write is refused (POST /players is only a read).
+AREAS = {
+    "sales": "Sales and wishlists",
+    "gamedata": "Game data (players' sessions)",
+    "market": "Market and ideas",
+    "creators": "Creators and outreach",
+    "edit": "Change things (mark fixed, credit, ideas, emails)",
+}
+SALES_FILES = re.compile(r"^github/feedback-data/contents/(sales|wishlists|steamworks|traffic)\.json$")
+
+
+def area_of(path: str) -> str | None:
+    """The area an admin path (after /v1/admin/) belongs to; None for what every team member has."""
+    first = path.split("/", 1)[0]
+    if SALES_FILES.match(path):
+        return "sales"
+    if first in ("sessions", "players"):
+        return "gamedata"
+    if first in ("market", "ideas", "tagcheck"):
+        return "market"
+    if first in ("creators", "outreach", "news", "launch", "events"):
+        return "creators"
+    return None
+
+
 class Team:
-    """The owner's team: {pid: {"name", "added"}}, kept in DATA_DIR/team.json."""
+    """The owner's team: {pid: {"name", "added", "areas"}}, kept in DATA_DIR/team.json."""
 
     def __init__(self, data_dir: str | Path):
         self.path = Path(data_dir) / "team.json"
@@ -137,15 +165,21 @@ class Team:
         os.replace(temp, self.path)
 
     def list(self) -> list[dict[str, Any]]:
-        return sorted(({"id": pid, **m} for pid, m in self.members.items()), key=lambda m: m.get("added", 0))
+        return sorted(({"id": pid, **m, "areas": self.areas(pid)} for pid, m in self.members.items()),
+                      key=lambda m: m.get("added", 0))
+
+    def areas(self, pid: str) -> list[str]:
+        got = self.members.get(pid, {}).get("areas")
+        return [a for a in AREAS if isinstance(got, list) and a in got]
 
 
 # A Steam profile link (…/profiles/<steamid64> or …/id/<name>), a SteamID64 or a custom profile name.
 PROFILE_LINK = re.compile(r"^(?:https?://)?(?:www\.)?steamcommunity\.com/(?:profiles|id)/([^/?#]+)/?(?:[?#].*)?$", re.I)
 
 
-def require_admin(request: web.Request) -> str:
-    """The admin's pid. Every admin route goes through here first."""
+def require_admin(request: web.Request, areas: bool = True) -> str:
+    """The admin's pid. Every admin route goes through here first. areas=False skips a team
+    member's area check (require_owner refuses them anyway)."""
     limits = request.app[W.LIMITS]
     W.check_rate(limits.admin_ip, W.ip_key(request), "admin per IP")
     if request.headers.get("Origin", "").rstrip("/") != request.app[W.CONFIG].site_origin:
@@ -159,11 +193,20 @@ def require_admin(request: web.Request) -> str:
         log.info("admin call from %s, who isn't an admin", short(pid))
         raise Refused(403, "not_admin", "this Steam account isn't one of the owner's")
     W.check_rate(limits.admin_pid, pid, f"admin calls for {short(pid)}")
+    if areas and pid not in request.app[W.ADMIN_PIDS]:
+        # A team member: only the areas the owner gave them.
+        path = W.bare_path(request.path).removeprefix(W.ADMIN_PREFIX)
+        areas = request.app[W.TEAM].areas(pid)
+        area = area_of(path)
+        if area and area not in areas:
+            raise Refused(403, "not_allowed", f"you don't have access to {AREAS[area].split(' (')[0].lower()}")
+        if request.method not in ("GET", "HEAD") and path != "players" and "edit" not in areas:
+            raise Refused(403, "not_allowed", "you can look here, but not change things")
     return pid
 
 
 def require_owner(request: web.Request) -> str:
-    pid = require_admin(request)
+    pid = require_admin(request, areas=False)
     if pid not in request.app[W.ADMIN_PIDS]:
         raise Refused(403, "not_owner", "only the owner can do this")
     return pid
@@ -172,7 +215,9 @@ def require_owner(request: web.Request) -> str:
 async def me(request: web.Request) -> web.Response:
     pid = require_admin(request)
     claims = W.cookie_claims(request) or {}
-    return W.ok({"admin": True, "owner": pid in request.app[W.ADMIN_PIDS], "until": claims.get("e")})
+    owner = pid in request.app[W.ADMIN_PIDS]
+    return W.ok({"admin": True, "owner": owner, "until": claims.get("e"),
+                 "areas": list(AREAS) if owner else request.app[W.TEAM].areas(pid)})
 
 
 # The team
@@ -180,7 +225,7 @@ async def me(request: web.Request) -> web.Response:
 
 async def team(request: web.Request) -> web.Response:
     require_owner(request)
-    return W.ok({"members": request.app[W.TEAM].list()})
+    return W.ok({"members": request.app[W.TEAM].list(), "areas": AREAS})
 
 
 async def team_add(request: web.Request) -> web.Response:
@@ -207,10 +252,26 @@ async def team_add(request: web.Request) -> web.Response:
         raise Refused(409, "is_owner", "that's one of the owner's own accounts")
     members = request.app[W.TEAM]
     if pid not in members:
-        members.members[pid] = {"name": name or "Steam user", "added": int(time.time())}
+        members.members[pid] = {"name": name or "Steam user", "added": int(time.time()), "areas": []}
         members.save()
         log.info("%s added %s to the team", short(owner), short(pid))
     return W.ok({"member": {"id": pid, **members.members[pid]}, "members": members.list()}, 201)
+
+
+async def team_update(request: web.Request) -> web.Response:
+    owner = require_owner(request)
+    pid = request.match_info["pid"]
+    members = request.app[W.TEAM]
+    if pid not in members:
+        raise Refused(404, "not_on_team", "not on the team")
+    body = await read_json(request, 4 * KB, 4 * KB, require_json_type=True)
+    areas = body.get("areas")
+    if not isinstance(areas, list) or not all(a in AREAS for a in areas):
+        raise Refused(400, "bad_request", f'send {{"areas": [...]}}, each one of {", ".join(AREAS)}')
+    members.members[pid]["areas"] = [a for a in AREAS if a in areas]
+    members.save()
+    log.info("%s gave %s: %s", short(owner), short(pid), ", ".join(members.members[pid]["areas"]) or "the games only")
+    return W.ok({"members": members.list()})
 
 
 async def team_remove(request: web.Request) -> web.Response:
@@ -570,6 +631,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     add("GET", f"{v1}/me", me)
     add("GET", f"{v1}/team", team)
     add("POST", f"{v1}/team", team_add)
+    add("PUT", f"{v1}/team/{{pid}}", team_update)
     add("DELETE", f"{v1}/team/{{pid}}", team_remove)
     add("GET", f"{v1}/github-check", github_check)
     add("GET", f"{v1}/github/{{repo}}/{{path:.+}}", github_proxy)

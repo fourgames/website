@@ -163,6 +163,53 @@ def test_the_owners_team(tmp_path):
     run(tmp_path, steps, **ADMIN)
 
 
+def test_what_a_team_member_may_open(tmp_path):
+    async def steps(w):
+        team = "/gamedata/v1/admin/team"
+        w.steam.profiles["samuel"] = (FRIEND, "Samuel")
+        owner = await w.sign_in()
+        friend = await w.sign_in(steamid=FRIEND)
+        friend_pid = make_pid(ENV["GAMEDATA_PEPPER"], FRIEND)
+        assert (await w.client.post(team, json={"who": "samuel"}, headers=w.page(owner))).status == 201
+
+        async def status(method, path, cookie=friend):
+            response = await w.client.request(method, f"/gamedata/v1/admin/{path}", headers=w.page(cookie),
+                                              **({} if method == "GET" else {"json": {}}))
+            return response.status, (await response.json()).get("error") if response.content_type == "application/json" else None
+
+        me = await (await w.client.get("/gamedata/v1/admin/me", headers=w.page(friend))).json()
+        assert me["areas"] == []
+        owner_me = await (await w.client.get("/gamedata/v1/admin/me", headers=w.page(owner))).json()
+        assert owner_me["areas"] == list(admin.AREAS)
+        # New: the games' feedback only, to read.
+        assert (await status("GET", "github/feedback-data/contents/index.json?ref=main"))[0] == 200
+        assert (await status("GET", "github/feedback-data/contents/games/123.json?ref=main"))[0] == 200
+        for path in ("github/feedback-data/contents/sales.json?ref=main", "github/feedback-data/contents/wishlists.json?ref=main",
+                     "sessions", "market/overview", "ideas", "creators", "outreach", "news", "events"):
+            assert await status("GET", path) == (403, "not_allowed"), path
+        assert await status("PUT", "github/feedback-data/contents/cleared.json") == (403, "not_allowed")
+        # The owner gives sales and game data, still no edit.
+        response = await w.client.put(f"{team}/{friend_pid}", json={"areas": ["gamedata", "sales"]}, headers=w.page(owner))
+        assert (await response.json())["members"][0]["areas"] == ["sales", "gamedata"]
+        assert (await status("GET", "github/feedback-data/contents/sales.json?ref=main"))[0] == 200
+        assert (await status("GET", "sessions"))[0] == 200
+        assert (await status("POST", "players"))[0] != 403  # a read, though it's a POST
+        assert await status("GET", "market/overview") == (403, "not_allowed")
+        assert await status("PUT", "github/feedback-data/contents/cleared.json") == (403, "not_allowed")
+        # With edit, writes go through.
+        await w.client.put(f"{team}/{friend_pid}", json={"areas": ["edit"]}, headers=w.page(owner))
+        assert (await status("PUT", "github/feedback-data/contents/cleared.json"))[1] != "not_allowed"
+        assert await status("GET", "sessions") == (403, "not_allowed")
+        # Bad areas, and only the owner sets them.
+        response = await w.client.put(f"{team}/{friend_pid}", json={"areas": ["everything"]}, headers=w.page(owner))
+        assert response.status == 400
+        response = await w.client.put(f"{team}/{friend_pid}", json={"areas": list(admin.AREAS)}, headers=w.page(friend))
+        assert (response.status, (await response.json())["error"]) == (403, "not_owner")
+        # The owner has everything.
+        assert (await status("GET", "sessions", owner))[0] == 200
+    run(tmp_path, steps, **ADMIN)
+
+
 def test_the_team_survives_a_restart(tmp_path):
     async def add(w):
         w.steam.profiles[FRIEND] = (FRIEND, "Sam")

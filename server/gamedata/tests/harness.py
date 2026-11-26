@@ -67,8 +67,8 @@ class FakeSteam:
         app.router.add_get("/ISteamUserAuth/AuthenticateUserTicket/v1/", self.authenticate)
         app.router.add_get("/ISteamUser/CheckAppOwnership/v2/", self.ownership)
         app.router.add_post("/openid/login", self.openid)
-        app.router.add_get("/id/{who}/", self.profile)
-        app.router.add_get("/profiles/{who}/", self.profile)
+        app.router.add_get("/ISteamUser/ResolveVanityURL/v1/", self.vanity)
+        app.router.add_get("/ISteamUser/GetPlayerSummaries/v2/", self.summaries)
         return app
 
     async def authenticate(self, request: web.Request) -> web.Response:
@@ -99,14 +99,21 @@ class FakeSteam:
         valid = "true" if self.openid_valid else "false"
         return web.Response(text=f"ns:http://specs.openid.net/auth/2.0\nis_valid:{valid}\n")
 
-    async def profile(self, request: web.Request) -> web.Response:
-        self.calls.append(("profile", {"who": request.match_info["who"], **request.query}))
-        found = self.profiles.get(request.match_info["who"])
+    async def vanity(self, request: web.Request) -> web.Response:
+        self.calls.append(("vanity", dict(request.query)))
+        if self.fail_status:
+            return web.Response(status=self.fail_status)
+        found = self.profiles.get(request.query.get("vanityurl", ""))
         if found is None:
-            return web.Response(text="<?xml version=\"1.0\"?><response><error><![CDATA[The specified profile could not be found.]]></error></response>")
-        steamid, name = found
-        return web.Response(text=f"<?xml version=\"1.0\"?><profile><steamID64>{steamid}</steamID64>"
-                                 f"<steamID><![CDATA[{name}]]></steamID></profile>")
+            return web.json_response({"response": {"success": 42, "message": "No match"}})
+        return web.json_response({"response": {"steamid": found[0], "success": 1}})
+
+    async def summaries(self, request: web.Request) -> web.Response:
+        self.calls.append(("summaries", dict(request.query)))
+        steamid = request.query.get("steamids", "")
+        names = {sid: name for sid, name in self.profiles.values()}
+        players = [{"steamid": steamid, "personaname": names[steamid]}] if steamid in names else []
+        return web.json_response({"response": {"players": players}})
 
     def called(self, name: str) -> list[dict[str, str]]:
         return [params for call, params in self.calls if call == name]
@@ -261,8 +268,7 @@ def run(tmp_path: Path, steps, limits: Limits | None = None, geo_opener=None, **
         await github_server.start_server()
         cfg = config(tmp_path, **env)
         extra = {"geo_opener": geo_opener} if geo_opener else {}
-        app = make_app(cfg, steam_api=base, steam_openid=f"{base}/openid/login", steam_community=base,
-                       run_retention=False,
+        app = make_app(cfg, steam_api=base, steam_openid=f"{base}/openid/login", run_retention=False,
                        limits=limits, github_api=str(github_server.make_url("")).rstrip("/"), **extra)
         client = TestClient(TestServer(app), cookie_jar=aiohttp.DummyCookieJar())
         await client.start_server()

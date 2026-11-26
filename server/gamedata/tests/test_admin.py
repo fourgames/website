@@ -129,7 +129,7 @@ def test_the_owners_team(tmp_path):
         response = await w.client.post(team, json={"who": "nobody"}, headers=w.page(owner))
         assert (response.status, (await response.json())["error"]) == (404, "no_such_profile")
         response = await w.client.post(team, json={"who": STEAMID}, headers=w.page(owner))
-        assert response.status == 404  # (no public profile in the fake)
+        assert response.status == 404  # (no such account in the fake)
         # By profile link.
         response = await w.client.post(team, json={"who": "https://steamcommunity.com/id/samuel/"}, headers=w.page(owner))
         body = await response.json()
@@ -160,6 +160,10 @@ def test_the_owners_team(tmp_path):
         response = await w.client.get("/gamedata/v1/admin/me", headers=w.page(friend))
         assert (response.status, (await response.json())["error"]) == (403, "not_admin")
         assert (await w.client.delete(f"{team}/{friend_pid}", json={}, headers=w.page(owner))).status == 404
+        # Steam down or rate-limiting: said so, nothing added.
+        w.steam.fail_status = 429
+        response = await w.client.post(team, json={"who": "samuel"}, headers=w.page(owner))
+        assert (response.status, (await response.json())["error"]) == (502, "steam_unavailable")
     run(tmp_path, steps, **ADMIN)
 
 

@@ -34,7 +34,7 @@ from .config import Config
 from .geo import Geo, open_mmdb
 from .limits import RateLimiter, Refused, read_json
 from .signing import PID, TokenError, make_pid, short, sign, valid_steamid, verify
-from .steam import COMMUNITY, OPENID_LOGIN, PARTNER_API, SignInFailed, Steam, SteamError, TicketRejected
+from .steam import OPENID_LOGIN, PARTNER_API, SignInFailed, Steam, SteamError, TicketRejected
 from .store import Session, Store, month, write_gzip_json
 
 log = logging.getLogger("gamedata.web")
@@ -708,8 +708,8 @@ async def errors(request: web.Request, handler):
 
 async def _steam(app: web.Application):
     session = aiohttp.ClientSession()
-    api_base, openid_login, community = app[STEAM_URLS]
-    app[STEAM] = Steam(session, app[CONFIG].steam_publisher_key, api_base, openid_login, community)
+    api_base, openid_login = app[STEAM_URLS]
+    app[STEAM] = Steam(session, app[CONFIG].steam_publisher_key, api_base, openid_login)
     yield
     await session.close()
 
@@ -745,7 +745,6 @@ async def _retention(app: web.Application):
 
 
 def make_app(config: Config, *, steam_api: str = PARTNER_API, steam_openid: str = OPENID_LOGIN,
-             steam_community: str = COMMUNITY,
              run_retention: bool = True, limits: Limits | None = None,
              geo_opener=open_mmdb, github_api: str | None = None) -> web.Application:
     # auto_decompress off: read_json unpacks gzip itself, with a cap. aiohttp's own unpacking has
@@ -761,7 +760,7 @@ def make_app(config: Config, *, steam_api: str = PARTNER_API, steam_openid: str 
     app[LOCKS] = weakref.WeakValueDictionary()
     app[DISK] = {}
     app[USAGE] = {}
-    app[STEAM_URLS] = (steam_api, steam_openid, steam_community)
+    app[STEAM_URLS] = (steam_api, steam_openid)
     app[GEO] = Geo(config.geoip_db, opener=geo_opener)
     app[ADMIN_PIDS] = frozenset(make_pid(config.pepper, steamid) for steamid in config.admin_steamids)
     app[TEAM] = admin.Team(config.data_dir)

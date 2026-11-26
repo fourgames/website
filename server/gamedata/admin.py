@@ -244,7 +244,7 @@ async def team_add(request: web.Request) -> web.Response:
         log.info("team add: Steam unavailable (%s)", error)
         raise Refused(502, "steam_unavailable", "Steam didn't answer; try again") from None
     if found is None:
-        raise Refused(404, "no_such_profile", "no Steam profile by that link, id or name")
+        raise Refused(404, "no_such_profile", "no Steam account by that name: paste their profile link instead")
     steamid, name = found
     pid = make_pid(request.app[W.CONFIG].pepper, steamid)
     del steamid

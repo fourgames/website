@@ -360,7 +360,7 @@ function teamDialog() {
     h("p.dlg-sub", "Who else can sign in here with Steam, and what they can open. Changes count at once."),
     list,
     h("label.dlg-label", "Add someone", who),
-    h("p.dlg-hint", "Their Steam profile link, SteamID64 or custom profile name. The profile must be public."),
+    h("p.dlg-hint", "Their Steam profile link (on their profile: right-click, Copy Page URL), SteamID64 or custom profile name."),
     error,
     h("div.actions", h("button.btn", { type: "button", onclick: () => dlg.close() }, "Close"), add));
   const dlg = h("dialog.fb-dialog", form);

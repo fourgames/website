@@ -277,7 +277,7 @@ function formDialog(title, body, submitLabel, check) {
 
 // What this sign-in may open (the owner: everything; a team member: what the owner ticked). The
 // server enforces it; this only hides what would be refused. A test copy (?data=) opens everything.
-const can = (area) => DATA_OVERRIDE || !state.areas || state.areas.includes(area);
+const can = (area) => DATA_OVERRIDE || !state.areas || (state.areas.includes(area) && (area !== "creators" || state.allowedGames == null));
 // The server's refusal of a team member (403 not_allowed), as opposed to a sign-in that isn't the owner's.
 async function notAllowed(res) {
   if (res.status !== 403) return false;
@@ -298,6 +298,8 @@ async function whoAmI() {
       state.preview = body.preview || null;
       return "admin";
     }
+    // Previewing someone who's since been taken off the team: back to your own view.
+    if (VIEW_AS && body.error === "not_on_team") { viewAs(null); return "unreachable"; }
     return res.status === 401 ? "signedOut" : body.error === "not_admin" ? "notAdmin" : body.error === "bad_origin" ? "wrongSite" : "unreachable";
   } catch {
     return "unreachable";
@@ -382,7 +384,7 @@ function teamDialog() {
   // One line: what they see of the games, which games, the studio pages, and whether they can change things.
   const summary = (m) => {
     if (isAdmin(m)) return "Admin: everything";
-    const studio = STUDIO_AREAS.filter((a) => m.areas.includes(a)).map((a) => SHORT[a]);
+    const studio = STUDIO_AREAS.filter((a) => m.areas.includes(a) && (a !== "creators" || m.games == null)).map((a) => SHORT[a]);
     const games = hasGames(m) ? [["Feedback", ...GAME_AREAS.filter((a) => m.areas.includes(a)).map((a) => SHORT[a])].join(", "),
       m.games == null ? "all games" : m.games.length <= 2 ? m.games.map((id) => nameOf(id) || id).join(", ") : plural(m.games.length, "game")] : [];
     if (!games.length && !studio.length) return "Nothing yet: click to choose";
@@ -394,7 +396,8 @@ function teamDialog() {
     const areas = (area) => () => save(m, (now) => ({ areas: flip(now.areas, area) }));
     const ownIds = () => own().map(([id]) => id);
     // A game: ticking off the last one leaves no games (Feedback off), never all of them.
-    const games = (id) => () => save(m, (now) => ({ games: flip(now.games ?? ownIds(), id) }));
+    // From "All games", a click takes that one game out of all of them (research games included).
+    const games = (id) => () => save(m, (now) => ({ games: flip(now.games ?? [...ownIds(), ...research().map(([i]) => i)], id) }));
     const gameChips = (rows) => rows.map(([id, name]) => chip(name, m.games == null || m.games.includes(id), games(id)));
     const picked = research().filter(([id]) => m.games?.includes(id)).length;
     const admin = h("label.team-switch.team-admin", h("input", { type: "checkbox", checked: isAdmin(m), onchange: () =>
@@ -416,7 +419,10 @@ function teamDialog() {
       on && research().length ? h("details.team-more", picked ? { open: true } : null,
         h("summary.dlg-hint", `Research games (${research().length})`), h("div.team-chips", ...gameChips(research()))) : null,
       h("div.team-head", "Studio"),
-      h("div.team-chips", ...STUDIO_AREAS.map((a) => chip(SHORT[a], m.areas.includes(a), areas(a), areaNames[a]))),
+      // Creators (outreach, launch checklists, events) covers every game, so it needs All games.
+      h("div.team-chips", ...STUDIO_AREAS.map((a) => a === "creators" && m.games != null
+        ? chip(SHORT[a], false, null, "Creators covers every game: give them All games first")
+        : chip(SHORT[a], m.areas.includes(a), areas(a), areaNames[a]))),
       h("label.team-switch", h("input", { type: "checkbox", checked: m.areas.includes("edit"), onchange: areas("edit") }),
         h("span", "Can change things ", h("span.dlg-hint", "(mark fixed, ideas, emails)"))));
   };
@@ -702,7 +708,7 @@ async function apiBase() {
   if ((read("apiDownUntil") || 0) > Date.now()) return cached ? applyApi(cached, true) : (DATA = "main");
   let limitedUntil = null;
   // GitHub's API sometimes hangs rather than failing; never wait more than a few seconds for it.
-  const api = (path, repo = SITE_REPO) => fetch(`${repo}/${path}`, { cache: "no-store", credentials: "include", signal: AbortSignal.timeout(5000) })
+  const api = (path, repo = SITE_REPO) => fetch(`${repo}/${path}`, { cache: "no-store", credentials: "include", signal: AbortSignal.timeout(5000), headers: asHeaders() })
     .then((res) => {
       if (!res.ok) limitedUntil = Number(res.headers.get("x-ratelimit-reset")) * 1000 || Date.now() + 10 * 60 * 1000;
       return res.json();
@@ -745,7 +751,7 @@ function applyApi(answer, stale = false) {
 
 // Not signed in as the owner: say why there's nothing here, with what to do about it.
 const LOCKED = {
-  signedOut: "The feedback and the players' game data are private: sign in with the owner's Steam account.",
+  signedOut: "The feedback and the players' game data are private: sign in with your Steam account.",
   signedOutNow: "Signed out. Sign in with Steam to open the dashboard again.",
   expired: "Your sign-in has run out (it lasts 30 days): sign in with Steam again.",
   failed: "Steam's sign-in didn't go through: try again.",

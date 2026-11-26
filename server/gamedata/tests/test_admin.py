@@ -174,7 +174,9 @@ def test_what_a_team_member_may_open(tmp_path):
         owner = await w.sign_in()
         friend = await w.sign_in(steamid=FRIEND)
         friend_pid = make_pid(ENV["GAMEDATA_PEPPER"], FRIEND)
-        assert (await w.client.post(team, json={"who": "samuel"}, headers=w.page(owner))).status == 201
+        added = await w.client.post(team, json={"who": "samuel"}, headers=w.page(owner))
+        assert (await added.json())["member"]["games"] == [], "new members start with nothing"
+        await w.client.put(f"{team}/{friend_pid}", json={"games": None}, headers=w.page(owner))
 
         async def status(method, path, cookie=friend):
             response = await w.client.request(method, f"/gamedata/v1/admin/{path}", headers=w.page(cookie),
@@ -241,13 +243,16 @@ def test_a_team_member_limited_to_some_games(tmp_path):
         name = call["path"].split("/contents/", 1)[-1]
         if call["method"] == "PUT":
             puts.append(call["body"])
-            return 200, {"commit": {"sha": SHA}, "content": {"sha": "new"}}, {}
+            return 200, {"commit": {"sha": SHA}, "content": {"sha": "new", "download_url": "https://raw.example/whole?token=k"}}, {}
         if "/contents/" in call["path"] and name in files:
             content = base64.b64encode(json.dumps(files[name]).encode()).decode()
             return 200, {"name": name, "path": name, "sha": SHA, "type": "file", "content": content,
                          "encoding": "base64", "download_url": "x"}, {"ETag": '"e"'}
+        if call["path"].endswith("/commits"):
+            return 200, [{"sha": SHA, "commit": {"message": 'Feedback: fixed "secret bug" in 20', "committer": {"date": "2026-01-01T00:00:00Z"}}}], {"ETag": '"c"'}
         if "/contents/games/" in call["path"]:
-            return 200, {"name": name, "content": base64.b64encode(b"{}").decode(), "sha": "g"}, {}
+            game = {"appId": 10, "items": {}, "refundStats": {"sold": 5}}
+            return 200, {"name": name, "content": base64.b64encode(json.dumps(game).encode()).decode(), "sha": "g"}, {}
         return 404, {"message": "Not Found"}, {}
 
     async def steps(w):
@@ -273,10 +278,14 @@ def test_a_team_member_limited_to_some_games(tmp_path):
         assert sales["days"] == {"2026-01-01": {"10": {"gross": 1}}} and sales["apps"] == {"10": "Ten"}
         assert (await read("wishlists.json"))[1] == {"apps": {"10": {"days": {}}}}
         assert (await read("cleared.json"))[1] == {"10": {"I1": {"as": "fixed"}}}
-        assert (await read("games/10.json"))[0] == 200
+        assert (await read("games/10.json"))[1]["refundStats"] == {"sold": 5}  # (they have sales)
+        assert (await read("refunds.json"))[1]["error"] == "not_allowed"
         assert (await read("games/20.json"))[1]["error"] == "not_allowed"
         assert (await read("refunds.json"))[1]["error"] == "not_allowed"
         # The owner sees it all.
+        response = await w.client.get(f"{GH}/feedback-data/commits?per_page=1", headers=w.page(friend))
+        assert await response.json() == [{"sha": SHA, "commit": {"committer": {"date": "2026-01-01T00:00:00Z"}}}]
+        assert "ETag" not in response.headers
         assert len((await read("index.json", owner))[1]["games"]) == 2
         # Their save is merged: their game's entries from them, the rest as it is.
         sent = {"10": {"I1": {"as": "fixed"}, "I3": {"as": "wontfix"}}, "20": {}}
@@ -284,6 +293,7 @@ def test_a_team_member_limited_to_some_games(tmp_path):
                "content": base64.b64encode(json.dumps(sent).encode()).decode()}
         response = await w.client.put(f"{GH}/feedback-data/contents/cleared.json", json=put, headers=w.page(friend))
         assert response.status == 200, await response.text()
+        assert "whole" not in await response.text(), "no link to the whole file"
         saved = json.loads(base64.b64decode(puts[-1]["content"]))
         assert saved == {"10": sent["10"], "20": {"I2": {"as": "fixed"}}}
         # Out of date: 409, so the dashboard reads again.
@@ -299,6 +309,13 @@ def test_a_team_member_limited_to_some_games(tmp_path):
         assert response.status == 200
         response = await w.client.post("/gamedata/v1/admin/players", json={"steamids": [], "app_id": 20}, headers=w.page(friend))
         assert response.status == 403
+        # Someone who only played another game: not shown to them (the owner sees it).
+        player = "76561197960287930"
+        w.store.start_session(make_pid(ENV["GAMEDATA_PEPPER"], player), 20, {}, None, None)
+        ask = {"steamids": [player], "app_id": 10}
+        mine = await (await w.client.post("/gamedata/v1/admin/players", json=ask, headers=w.page(friend))).json()
+        theirs = await (await w.client.post("/gamedata/v1/admin/players", json=ask, headers=w.page(owner))).json()
+        assert mine["players"] == {} and theirs["players"][player]["other_games_sessions"] == 1
 
         # The owner's "View as": the member's view, and nothing saved.
         view = {"X-View-As": friend_pid}
@@ -311,9 +328,17 @@ def test_a_team_member_limited_to_some_games(tmp_path):
         assert (await w.client.get(team, headers=w.page(owner, **view))).status == 200
         me = await (await w.client.get("/gamedata/v1/admin/me", headers=w.page(friend, **view))).json()
         assert me["preview"] is None
+        # Creators covers every game: not for someone limited to some.
+        await w.client.put(f"{team}/{friend_pid}", json={"areas": ["creators"]}, headers=w.page(owner))
+        response = await w.client.get("/gamedata/v1/admin/outreach", headers=w.page(friend))
+        assert (response.status, (await response.json())["error"]) == (403, "not_allowed")
+        # Without sales: a game's file comes without its sales numbers, and no refunds.
+        assert "refundStats" not in (await read("games/10.json"))[1]
         # Every game again.
         await w.client.put(f"{team}/{friend_pid}", json={"games": None}, headers=w.page(owner))
         assert len((await read("index.json"))[1]["games"]) == 2
+        assert "refundStats" not in (await read("games/20.json"))[1]
+        assert (await read("refunds.json"))[1]["error"] == "not_allowed"
     run(tmp_path, steps, **ADMIN)
 
 

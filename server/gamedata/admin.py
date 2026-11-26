@@ -54,6 +54,7 @@ from urllib.parse import urlencode
 
 import aiohttp
 from aiohttp import web
+from multidict import CIMultiDict
 
 from . import export, ideas, outreach, summary, tagcheck
 from . import web as W
@@ -130,7 +131,7 @@ AREAS = {
 }
 VIEW_AS = "X-View-As"
 VIEWER = web.RequestKey("viewer", dict) if hasattr(web, "RequestKey") else "viewer"
-SALES_FILES = re.compile(r"^github/feedback-data/contents/(sales|wishlists|steamworks|traffic)\.json$")
+SALES_FILES = re.compile(r"^github/feedback-data/contents/(sales|wishlists|steamworks|traffic|refunds)\.json$")
 
 
 def area_of(path: str) -> str | None:
@@ -223,6 +224,9 @@ def require_admin(request: web.Request, areas: bool = True) -> str:
         area = area_of(path)
         if area and area not in given:
             raise Refused(403, "not_allowed", f"you don't have access to {AREAS[area].split(' (')[0].lower()}")
+        # The creators' pages (outreach, launch checklists, events) cover every game at once.
+        if area == "creators" and team.games(viewer["pid"]) is not None:
+            raise Refused(403, "not_allowed", "creators cover every game: only for someone with all games")
         if request.method not in ("GET", "HEAD") and path != "players":
             if viewer["preview"]:
                 raise Refused(403, "not_allowed", "a preview: nothing is changed")
@@ -300,7 +304,7 @@ async def team_add(request: web.Request) -> web.Response:
         raise Refused(409, "is_owner", "that's one of the owner's own accounts")
     members = request.app[W.TEAM]
     if pid not in members:
-        members.members[pid] = {"name": name or "Steam user", "added": int(time.time()), "areas": []}
+        members.members[pid] = {"name": name or "Steam user", "added": int(time.time()), "areas": [], "games": []}
         members.save()
         log.info("%s added %s to the team", short(owner), short(pid))
     return W.ok({"member": {"id": pid, **members.members[pid]}, "members": members.list()}, 201)
@@ -454,6 +458,9 @@ def _sales(data: Any, ok) -> Any:
     return {**data, "days": {d: apps for d, apps in days.items() if apps}, "apps": _keys(data.get("apps"), ok)}
 
 
+# What a game's own file (games/<id>.json) holds that belongs to "sales".
+SALES_KEYS = ("refundStats",)
+
 CUT_DOWN = {
     "index": lambda data, games, ok: _game_list(data, games),
     "research-index": lambda data, games, ok: _game_list(data, games),
@@ -502,7 +509,10 @@ async def limited_file(request: web.Request, games: frozenset[int] | None, name:
     """A data file, read for a team member: cut down to their games (None: every game), and the
     game list without the services' state unless they have "status"."""
     github = github_of(request)
-    status, meta, data = await read_file(github, url)
+    try:
+        status, meta, data = await read_file(github, url)
+    except ValueError:
+        raise Refused(502, "github_unavailable", "GitHub sent something that isn't JSON; try again") from None
     if meta is None:
         if status == 404:
             raise Refused(404, "not_found", "no such file yet")
@@ -515,6 +525,35 @@ async def limited_file(request: web.Request, games: frozenset[int] | None, name:
     out = {k: meta.get(k) for k in ("name", "path", "sha", "type")}
     out.update({"content": content, "encoding": "base64", "size": len(content), "download_url": None})
     return web.json_response(out, headers={"Cache-Control": "no-store"})
+
+
+async def game_file_without_sales(request: web.Request, url: str) -> web.Response:
+    """A game's file for someone without "sales": its sales numbers taken out. Only a file too big
+    to read here (a research game's, over 8 MB, which has none) goes as it is, by its link."""
+    github = github_of(request)
+    status, _, data = await ask_github(github, "GET", url, {"Accept": "application/vnd.github.object+json"})
+    if status != 200:
+        raise Refused(404 if status == 404 else 502, "not_found" if status == 404 else "github_unavailable",
+                      "no such file yet" if status == 404 else f"GitHub had a problem (HTTP {status}); try again")
+    try:
+        meta = json.loads(data)
+        game = None
+        if meta.get("content"):
+            game = file_json(meta)
+        elif meta.get("download_url") and (meta.get("size") or 0) <= GITHUB_MAX_BODY:
+            raw_status, _, raw = await ask_github(github, "GET", meta["download_url"], {"Accept": "application/vnd.github.raw"})
+            if raw_status != 200:
+                raise Refused(502, "github_unavailable", f"GitHub had a problem (HTTP {raw_status}); try again")
+            game = json.loads(raw)
+        if game is not None:
+            if isinstance(game, dict):
+                for key in SALES_KEYS:
+                    game.pop(key, None)
+            meta = {**{k: meta.get(k) for k in ("name", "path", "sha", "type")},
+                    "content": encode(game), "encoding": "base64", "download_url": None}
+    except ValueError:
+        raise Refused(502, "github_unavailable", "GitHub sent something that isn't JSON; try again") from None
+    return web.json_response(meta, headers={"Cache-Control": "no-store"})
 
 
 async def merged_save(request: web.Request, games: frozenset[int], name: str, path: str,
@@ -555,6 +594,9 @@ async def github_proxy(request: web.Request) -> web.StreamResponse:
         if name.startswith("games/"):
             if games is not None:
                 check_game(request, int(name[len("games/"):]))
+            if request.method == "GET" and "sales" not in request.app[W.TEAM].areas(request[VIEWER]["pid"]):
+                url = f"{github.base}/repos/{GITHUB_OWNER}/{repo}/{path}" + (f"?{urlencode(query)}" if query else "")
+                return await game_file_without_sales(request, url)
         elif request.method == "GET":
             if games is not None and name not in CUT_DOWN:
                 raise Refused(403, "not_allowed", "you don't have access to this file")
@@ -579,6 +621,23 @@ async def github_proxy(request: web.Request) -> web.StreamResponse:
     url = f"{github.base}/repos/{GITHUB_OWNER}/{repo}/{path}" + (f"?{urlencode(query)}" if query else "")
     status, upstream, data = await ask_github(github, request.method, url, headers, body)
     log.info("github %s %s/%s for %s: %d, %d bytes", request.method, repo, path, short(pid), status, len(data))
+    if request.method == "PUT" and not request[VIEWER]["owner"] and status in (200, 201):
+        # GitHub's answer links to the whole saved file (with a key): not for a team member.
+        try:
+            answer = json.loads(data)
+            answer["content"] = {"sha": (answer.get("content") or {}).get("sha")}
+            data = json.dumps(answer).encode()
+        except (ValueError, AttributeError, TypeError):
+            data = b"{}"
+    if games is not None and repo == "feedback-data" and path == "commits" and status == 200:
+        # Only when the data last changed: a commit's message can name another game's bug.
+        try:
+            data = json.dumps([{"sha": c["sha"], "commit": {"committer": {"date": c["commit"]["committer"]["date"]}}}
+                               for c in json.loads(data)]).encode()
+        except (ValueError, KeyError, TypeError):
+            data = b"[]"
+        upstream = CIMultiDict(upstream)
+        upstream.popall("ETag", None)
 
     reset = upstream.get("X-RateLimit-Reset")
     # The hourly limit (403 with none remaining) or a "secondary" one (403 or 429 with Retry-After).
@@ -750,6 +809,9 @@ async def players(request: web.Request) -> web.Response:
             raise Refused(400, "bad_steamid", f"steamids[{index}] isn't a SteamID64 (17 digits)")
         by_pid[make_pid(pepper, steamid)] = steamid
     found = request.app[W.STORE].players(list(by_pid), app_id, RECENT)
+    if allowed_games(request) is not None:
+        # Someone limited to some games doesn't learn who plays the others.
+        found = {p: entry for p, entry in found.items() if "other_games_sessions" not in entry}
     log.info("players for %s: %d steamids, %d with data or an opt-out", short(pid), len(by_pid), len(found))
     return W.ok({"players": {by_pid[p]: entry for p, entry in found.items()}})
 

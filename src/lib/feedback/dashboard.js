@@ -349,45 +349,67 @@ async function teamApi(method, path = "", body) {
 }
 function teamDialog() {
   let areaNames = {};
+  let members = [];
+  const opened = new Set(); // whose access is open for editing (one click on their row)
   const list = h("ul.team-list");
   const error = h("p.dlg-error", { hidden: true });
   const fail = (err) => { error.textContent = err.name === "TimeoutError" ? "The server didn't answer; try again." : err.message; error.hidden = false; };
-  const save = async (m, change, box) => {
-    box.disabled = true;
-    try { show((await teamApi("PUT", `/${m.id}`, change)).members); toast(`Saved for ${m.name}`); } catch (err) { fail(err); box.checked = !box.checked; box.disabled = false; }
+  const save = async (m, change, el) => {
+    el.disabled = true;
+    error.hidden = true;
+    try { show((await teamApi("PUT", `/${m.id}`, change)).members); } catch (err) { fail(err); el.disabled = false; }
   };
-  // Each person, with what they may open (the areas) and which games: every game, or the ticked ones.
-  const areaBox = (m, area) => h("label.team-area", h("input", { type: "checkbox", checked: m.areas.includes(area), onchange: (e) =>
-    save(m, { areas: Object.keys(areaNames).filter((a) => a === area ? e.target.checked : m.areas.includes(a)) }, e.target) }), h("span", areaNames[area]));
-  const allGames = () => [...(state.index?.games || []).map((g) => [g.appId, g.name]), ...(state.index?.research || []).map((g) => [g.appId, `${g.name} (research)`])];
-  const gameBoxes = (m) => {
-    const every = h("label.team-area", h("input", { type: "checkbox", checked: m.games == null, onchange: (e) =>
-      save(m, { games: e.target.checked ? null : [] }, e.target) }), h("span", "Every game, also new ones"));
-    if (m.games == null) return [every];
-    return [every, ...allGames().map(([id, name]) => h("label.team-area.team-game", h("input", { type: "checkbox", checked: m.games.includes(id), onchange: (e) =>
-      save(m, { games: e.target.checked ? [...m.games, id] : m.games.filter((g) => g !== id) }, e.target) }), h("span", name)))];
+  // Short names for the chips; the server's longer ones are the tooltips.
+  const SHORT = { sales: "Sales", gamedata: "Game data", market: "Market", creators: "Creators", status: "Services" };
+  const chip = (label, on, onclick, title) => h("button.team-chip", { type: "button", "aria-pressed": String(on), title, onclick, disabled: !onclick }, on ? "✓ " : "", label);
+  const own = () => (state.index?.games || []).map((g) => [g.appId, g.name]);
+  const research = () => (state.index?.research || []).map((g) => [g.appId, g.name]);
+  const nameOf = (id) => [...own(), ...research()].find(([i]) => i === id)?.[1];
+  // One line: what they see, which games, and whether they can change things.
+  const summary = (m) => [["Feedback", ...m.areas.filter((a) => SHORT[a]).map((a) => SHORT[a])].join(", "),
+    m.games == null ? "all games" : !m.games.length ? "no games yet" : m.games.length <= 2 ? m.games.map((id) => nameOf(id) || id).join(", ") : plural(m.games.length, "game"),
+    m.areas.includes("edit") ? "can change things" : "view only"].join(" · ");
+  const editor = (m) => {
+    const areas = (area) => (e) => save(m, { areas: Object.keys(areaNames).filter((a) => a === area ? !m.areas.includes(a) : m.areas.includes(a)) }, e.currentTarget);
+    const games = (id) => (e) => save(m, { games: m.games.includes(id) ? m.games.filter((g) => g !== id) : [...m.games, id] }, e.currentTarget);
+    const gameChips = (rows) => rows.map(([id, name]) => chip(name, m.games.includes(id), games(id)));
+    const picked = research().filter(([id]) => m.games?.includes(id)).length;
+    return h("div.team-edit",
+      h("div.team-head", "Sees"),
+      h("div.team-chips", chip("Feedback", true, null, "The games' reviews, bugs and ideas: always on"),
+        ...Object.keys(areaNames).filter((a) => SHORT[a]).map((a) => chip(SHORT[a], m.areas.includes(a), areas(a), areaNames[a]))),
+      h("div.team-head", "Games"),
+      h("div.team-chips", chip("All games", m.games == null, (e) => save(m, { games: m.games == null ? [] : null }, e.currentTarget), "Every game, new ones too"),
+        ...(m.games == null ? [] : gameChips(own()))),
+      m.games == null || !research().length ? null : h("details.team-more", picked ? { open: true } : null,
+        h("summary.dlg-hint", `Research games (${research().length})`), h("div.team-chips", ...gameChips(research()))),
+      h("label.team-switch", h("input", { type: "checkbox", checked: m.areas.includes("edit"), onchange: areas("edit") }),
+        h("span", "Can change things ", h("span.dlg-hint", "(mark fixed, ideas, emails)"))));
   };
-  const show = (members) => list.replaceChildren(...(members.length ? members.map((m) => h("li",
-    h("div.team-row",
-      h("span", m.name, h("span.dlg-hint", ` · added ${fmtDate(m.added)}`)),
-      h("span.team-actions",
-        h("button.linkish", { type: "button", title: "See the dashboard as they do (nothing you do is saved)", onclick: () => viewAs(m) }, "View as"),
-        h("button.linkish", { type: "button", onclick: async (e) => {
-          e.target.disabled = true;
-          try { show((await teamApi("DELETE", `/${m.id}`)).members); toast(`${m.name} removed`); } catch (err) { fail(err); e.target.disabled = false; }
-        } }, "Remove"))),
-    h("div.team-cols",
-      h("div.team-areas", h("div.team-head", "Can open"), h("span.dlg-hint", "The games' feedback (always)"), ...Object.keys(areaNames).map((a) => areaBox(m, a))),
-      h("div.team-areas", h("div.team-head", "Games"), ...gameBoxes(m))))) : [h("li.dlg-hint", "Only you so far.")]));
-  const who = h("input.dlg-input", { type: "text", required: true, placeholder: "steamcommunity.com/id/… or a profile name", "aria-label": "Steam profile" });
+  const show = (got) => {
+    members = got;
+    list.replaceChildren(...(members.length ? members.map((m) => h("li",
+      h("div.team-row",
+        h("button.team-who", { type: "button", "aria-expanded": String(opened.has(m.id)), onclick: () => { opened.has(m.id) ? opened.delete(m.id) : opened.add(m.id); show(members); } },
+          h("span.team-name", m.name, h("span.team-caret", opened.has(m.id) ? " ▴" : " ▾")), h("span.dlg-hint", summary(m))),
+        h("span.team-actions",
+          h("button.linkish", { type: "button", title: "See the dashboard as they do (nothing you do is saved)", onclick: () => viewAs(m) }, "View as"),
+          h("button.linkish", { type: "button", onclick: async (e) => {
+            if (!confirm(`Remove ${m.name}? They're signed out at once.`)) return;
+            e.target.disabled = true;
+            try { show((await teamApi("DELETE", `/${m.id}`)).members); toast(`${m.name} removed`); } catch (err) { fail(err); e.target.disabled = false; }
+          } }, "Remove"))),
+      opened.has(m.id) ? editor(m) : null)) : [h("li.dlg-hint", "Only you so far.")]));
+  };
+  const who = h("input.dlg-input", { type: "text", required: true, placeholder: "Their Steam profile link", "aria-label": "Steam profile link",
+    title: "On their Steam profile: right-click, Copy Page URL. A SteamID64 or custom profile name works too." });
   const add = h("button.btn.primary", { type: "submit" }, "Add");
   const form = h("form", h("h3", "Team"),
-    h("p.dlg-sub", "Who else can sign in here with Steam, what they can open and which games. Changes count at once; View as shows you their dashboard."),
-    list,
-    h("label.dlg-label", "Add someone", who),
-    h("p.dlg-hint", "Their Steam profile link (on their profile: right-click, Copy Page URL), SteamID64 or custom profile name."),
+    h("p.dlg-sub", "Who else can open this dashboard. Click a name to choose what they see."),
+    h("div.team-add", who, add),
     error,
-    h("div.actions", h("button.btn", { type: "button", onclick: () => dlg.close() }, "Close"), add));
+    list,
+    h("div.actions", h("button.btn", { type: "button", onclick: () => dlg.close() }, "Close")));
   const dlg = h("dialog.fb-dialog", form);
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -395,8 +417,9 @@ function teamDialog() {
     error.hidden = true;
     try {
       const data = await teamApi("POST", "", { who: who.value });
+      opened.add(data.member.id);
       show(data.members);
-      toast(`${data.member.name} added: tick what they can open`);
+      toast(`${data.member.name} added: choose what they see`);
       who.value = "";
     } catch (err) { fail(err); }
     add.disabled = false;

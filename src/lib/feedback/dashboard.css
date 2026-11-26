@@ -2917,44 +2917,104 @@
 .fb-dialog .team-list {
 	list-style: none;
 	padding: 0;
-	margin: 8px 0 14px;
+	margin: 12px 0 4px;
 }
-.fb-dialog .team-list li {
-	padding: 8px 0;
-	border-bottom: 1px solid var(--fb-line);
+.fb-dialog .team-list > li {
+	padding: 10px 0;
+	border-top: 1px solid var(--fb-line);
 }
 .fb-dialog .team-row {
 	display: flex;
 	justify-content: space-between;
-	align-items: baseline;
-	gap: 10px;
+	align-items: flex-start;
+	gap: 12px;
 }
-.fb-dialog .team-areas {
+.fb-dialog .team-who {
+	all: unset;
+	cursor: pointer;
 	display: flex;
 	flex-direction: column;
-	gap: 4px;
-	margin-top: 6px;
-	font-size: 0.85rem;
+	gap: 2px;
+	min-width: 0;
 }
-.fb-dialog .team-area {
-	display: flex;
-	align-items: center;
-	gap: 6px;
-	cursor: pointer;
+.fb-dialog .team-who:focus-visible {
+	outline: 2px solid var(--fb-accent, currentColor);
+	outline-offset: 2px;
+}
+.fb-dialog .team-name {
+	font-weight: 600;
+}
+.fb-dialog .team-caret {
+	color: var(--fb-muted);
+	font-weight: 400;
 }
 .fb-dialog .team-actions {
 	display: flex;
 	gap: 12px;
+	flex-shrink: 0;
 }
-.fb-dialog .team-cols {
-	display: grid;
-	grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-	gap: 4px 20px;
+.fb-dialog .team-add {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+}
+.fb-dialog .team-add .dlg-input {
+	flex: 1;
+	margin: 0;
+}
+.fb-dialog .team-edit {
+	margin-top: 10px;
+	padding: 10px 12px;
+	border-radius: 10px;
+	background: rgba(127, 127, 127, 0.08);
 }
 .fb-dialog .team-head {
 	font-weight: 600;
+	font-size: 0.75rem;
+	color: var(--fb-muted);
+	text-transform: uppercase;
+	letter-spacing: 0.04em;
+	margin: 8px 0 6px;
+}
+.fb-dialog .team-head:first-child {
+	margin-top: 0;
+}
+.fb-dialog .team-chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+}
+.fb-dialog .team-chip {
+	font: inherit;
 	font-size: 0.8rem;
-	margin-top: 4px;
+	padding: 3px 10px;
+	border-radius: 99px;
+	border: 1px solid var(--fb-line);
+	background: none;
+	color: var(--fb-muted);
+	cursor: pointer;
+}
+.fb-dialog .team-chip[aria-pressed="true"] {
+	border-color: var(--fb-link, #6cb4ff);
+	color: var(--fb-link, #6cb4ff);
+	background: rgba(108, 180, 255, 0.1);
+}
+.fb-dialog .team-chip:disabled {
+	cursor: default;
+}
+.fb-dialog .team-more {
+	margin-top: 8px;
+}
+.fb-dialog .team-more summary {
+	cursor: pointer;
+	margin-bottom: 6px;
+}
+.fb-dialog .team-switch {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin-top: 12px;
+	cursor: pointer;
 }
 .fb #fb-account .view-as {
 	color: var(--fb-text, inherit);

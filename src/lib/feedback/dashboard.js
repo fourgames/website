@@ -359,30 +359,45 @@ function teamDialog() {
     error.hidden = true;
     try { show((await teamApi("PUT", `/${m.id}`, change)).members); } catch (err) { fail(err); el.disabled = false; }
   };
-  // Short names for the chips; the server's longer ones are the tooltips.
+  // Short names for the chips; the server's longer ones are the tooltips. Grouped like the sidebar:
+  // what they see of each game, and the studio's own pages.
   const SHORT = { sales: "Sales", gamedata: "Game data", market: "Market", creators: "Creators", status: "Services" };
+  const GAME_AREAS = ["sales", "gamedata"], STUDIO_AREAS = ["market", "creators", "status"];
   const chip = (label, on, onclick, title) => h("button.team-chip", { type: "button", "aria-pressed": String(on), title, onclick, disabled: !onclick }, on ? "✓ " : "", label);
   const own = () => (state.index?.games || []).map((g) => [g.appId, g.name]);
   const research = () => (state.index?.research || []).map((g) => [g.appId, g.name]);
   const nameOf = (id) => [...own(), ...research()].find(([i]) => i === id)?.[1];
-  // One line: what they see, which games, and whether they can change things.
-  const summary = (m) => [["Feedback", ...m.areas.filter((a) => SHORT[a]).map((a) => SHORT[a])].join(", "),
-    m.games == null ? "all games" : !m.games.length ? "no games yet" : m.games.length <= 2 ? m.games.map((id) => nameOf(id) || id).join(", ") : plural(m.games.length, "game"),
-    m.areas.includes("edit") ? "can change things" : "view only"].join(" · ");
+  // Admin: every area, changes included, and every game (managing the team stays yours).
+  const isAdmin = (m) => m.games == null && Object.keys(areaNames).every((a) => m.areas.includes(a));
+  // One line: what they see of the games, which games, the studio pages, and whether they can change things.
+  const summary = (m) => {
+    if (isAdmin(m)) return "Admin: everything";
+    const studio = STUDIO_AREAS.filter((a) => m.areas.includes(a)).map((a) => SHORT[a]);
+    return [["Feedback", ...GAME_AREAS.filter((a) => m.areas.includes(a)).map((a) => SHORT[a])].join(", "),
+      m.games == null ? "all games" : !m.games.length ? "no games yet" : m.games.length <= 2 ? m.games.map((id) => nameOf(id) || id).join(", ") : plural(m.games.length, "game"),
+      studio.length ? `Studio: ${studio.join(", ")}` : null,
+      m.areas.includes("edit") ? "can change things" : "view only"].filter(Boolean).join(" · ");
+  };
   const editor = (m) => {
     const areas = (area) => (e) => save(m, { areas: Object.keys(areaNames).filter((a) => a === area ? !m.areas.includes(a) : m.areas.includes(a)) }, e.currentTarget);
     const games = (id) => (e) => save(m, { games: m.games.includes(id) ? m.games.filter((g) => g !== id) : [...m.games, id] }, e.currentTarget);
     const gameChips = (rows) => rows.map(([id, name]) => chip(name, m.games.includes(id), games(id)));
     const picked = research().filter(([id]) => m.games?.includes(id)).length;
-    return h("div.team-edit",
-      h("div.team-head", "Sees"),
-      h("div.team-chips", chip("Feedback", true, null, "The games' reviews, bugs and ideas: always on"),
-        ...Object.keys(areaNames).filter((a) => SHORT[a]).map((a) => chip(SHORT[a], m.areas.includes(a), areas(a), areaNames[a]))),
+    const admin = h("label.team-switch.team-admin", h("input", { type: "checkbox", checked: isAdmin(m), onchange: (e) =>
+      save(m, e.target.checked ? { areas: Object.keys(areaNames), games: null } : { areas: [] }, e.target) }),
+      h("span", "Admin ", h("span.dlg-hint", "(sees and changes everything; only you manage the team)")));
+    if (isAdmin(m)) return h("div.team-edit", admin);
+    return h("div.team-edit", admin,
       h("div.team-head", "Games"),
+      h("div.team-chips", chip("Feedback", true, null, "The games' reviews, bugs and ideas: always on"),
+        ...GAME_AREAS.map((a) => chip(SHORT[a], m.areas.includes(a), areas(a), areaNames[a]))),
+      h("div.team-sub", "Which games"),
       h("div.team-chips", chip("All games", m.games == null, (e) => save(m, { games: m.games == null ? [] : null }, e.currentTarget), "Every game, new ones too"),
         ...(m.games == null ? [] : gameChips(own()))),
       m.games == null || !research().length ? null : h("details.team-more", picked ? { open: true } : null,
         h("summary.dlg-hint", `Research games (${research().length})`), h("div.team-chips", ...gameChips(research()))),
+      h("div.team-head", "Studio"),
+      h("div.team-chips", ...STUDIO_AREAS.map((a) => chip(SHORT[a], m.areas.includes(a), areas(a), areaNames[a]))),
       h("label.team-switch", h("input", { type: "checkbox", checked: m.areas.includes("edit"), onchange: areas("edit") }),
         h("span", "Can change things ", h("span.dlg-hint", "(mark fixed, ideas, emails)"))));
   };

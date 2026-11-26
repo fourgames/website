@@ -2974,10 +2974,7 @@
 	color: var(--fb-muted);
 	text-transform: uppercase;
 	letter-spacing: 0.04em;
-	margin: 8px 0 6px;
-}
-.fb-dialog .team-head:first-child {
-	margin-top: 0;
+	margin: 12px 0 6px;
 }
 .fb-dialog .team-chips {
 	display: flex;
@@ -3001,6 +2998,21 @@
 }
 .fb-dialog .team-chip:disabled {
 	cursor: default;
+}
+.fb-dialog .team-sub {
+	font-size: 0.75rem;
+	color: var(--fb-muted);
+	margin: 10px 0 6px;
+}
+.fb-dialog .team-admin {
+	margin: 0 0 4px;
+	padding-bottom: 10px;
+	border-bottom: 1px solid var(--fb-line);
+}
+.fb-dialog .team-edit > .team-admin:only-child {
+	border-bottom: none;
+	padding-bottom: 0;
+	margin: 0;
 }
 .fb-dialog .team-more {
 	margin-top: 8px;

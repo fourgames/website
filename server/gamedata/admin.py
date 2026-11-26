@@ -1,12 +1,17 @@
 """The owner's endpoints, /v1/admin/*, for the feedback dashboard (fourgames.se/fb-dash).
 
 Signing in is the privacy page's Steam sign-in (web.auth_steam, ?return=/fb-dash): an admin is a
-valid fg_privacy cookie whose pid is one of GAMEDATA_ADMIN_STEAMIDS' pids, worked out again at every
-request, so taking a steamid out of the list (and restarting) ends its access at once. Every admin
+valid fg_privacy cookie whose pid is one of GAMEDATA_ADMIN_STEAMIDS' pids (the owner) or on the
+owner's team list (DATA_DIR/team.json), worked out again at every request, so taking someone off
+the team (or a steamid out of the env list, and restarting) ends their access at once. Their
+sign-in lasts 30 days. Every admin
 request, GET included, must come from the site (Origin: SITE_ORIGIN); a PUT or POST also needs a JSON body.
 401 not_signed_in / 403 not_admin otherwise.
 
-- GET /v1/admin/me: who's signed in (an admin, and until when).
+- GET /v1/admin/me: who's signed in (an admin, whether the owner, and until when).
+- GET, POST /v1/admin/team and DELETE /v1/admin/team/<pid>: the owner's team list (owner only):
+  who else may open the dashboard. Added by Steam profile link, SteamID64 or custom profile name;
+  only the pid and the profile's display name are kept, never the steamid.
 - The GitHub proxy, /v1/admin/github/<repo>/<path>: the dashboard's reads and saves of
   fourgames/feedback-data (and its look at fourgames/website's workflow runs), with the server's
   token instead of one kept in the browser. Only the calls the dashboard makes are forwarded
@@ -38,7 +43,9 @@ import json
 import logging
 import os
 import re
+import secrets
 import time
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
@@ -48,7 +55,8 @@ from aiohttp import web
 from . import export, ideas, outreach, summary, tagcheck
 from . import web as W
 from .limits import Refused, read_json
-from .signing import make_pid, short, valid_steamid
+from .signing import PID, make_pid, short, valid_steamid
+from .steam import SteamError
 
 log = logging.getLogger("gamedata.admin")
 
@@ -107,6 +115,35 @@ class GitHub:
 # Who may
 
 
+class Team:
+    """The owner's team: {pid: {"name", "added"}}, kept in DATA_DIR/team.json."""
+
+    def __init__(self, data_dir: str | Path):
+        self.path = Path(data_dir) / "team.json"
+        try:
+            data = json.loads(self.path.read_text())
+        except FileNotFoundError:
+            data = {}
+        self.members: dict[str, dict[str, Any]] = {
+            pid: m for pid, m in data.items() if isinstance(pid, str) and PID.match(pid) and isinstance(m, dict)}
+
+    def __contains__(self, pid: object) -> bool:
+        return pid in self.members
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temp = self.path.with_name(f".team.{secrets.token_hex(4)}.tmp")
+        temp.write_text(json.dumps(self.members, indent=1, sort_keys=True))
+        os.replace(temp, self.path)
+
+    def list(self) -> list[dict[str, Any]]:
+        return sorted(({"id": pid, **m} for pid, m in self.members.items()), key=lambda m: m.get("added", 0))
+
+
+# A Steam profile link (…/profiles/<steamid64> or …/id/<name>), a SteamID64 or a custom profile name.
+PROFILE_LINK = re.compile(r"^(?:https?://)?(?:www\.)?steamcommunity\.com/(?:profiles|id)/([^/?#]+)/?(?:[?#].*)?$", re.I)
+
+
 def require_admin(request: web.Request) -> str:
     """The admin's pid. Every admin route goes through here first."""
     limits = request.app[W.LIMITS]
@@ -118,17 +155,74 @@ def require_admin(request: web.Request) -> str:
     pid = W.signed_in_pid(request)
     if pid is None:
         raise Refused(401, "not_signed_in", "sign in with Steam first")
-    if pid not in request.app[W.ADMIN_PIDS]:
+    if not W.is_admin(request.app, pid):
         log.info("admin call from %s, who isn't an admin", short(pid))
         raise Refused(403, "not_admin", "this Steam account isn't one of the owner's")
     W.check_rate(limits.admin_pid, pid, f"admin calls for {short(pid)}")
     return pid
 
 
+def require_owner(request: web.Request) -> str:
+    pid = require_admin(request)
+    if pid not in request.app[W.ADMIN_PIDS]:
+        raise Refused(403, "not_owner", "only the owner can do this")
+    return pid
+
+
 async def me(request: web.Request) -> web.Response:
-    require_admin(request)
+    pid = require_admin(request)
     claims = W.cookie_claims(request) or {}
-    return W.ok({"admin": True, "until": claims.get("e")})
+    return W.ok({"admin": True, "owner": pid in request.app[W.ADMIN_PIDS], "until": claims.get("e")})
+
+
+# The team
+
+
+async def team(request: web.Request) -> web.Response:
+    require_owner(request)
+    return W.ok({"members": request.app[W.TEAM].list()})
+
+
+async def team_add(request: web.Request) -> web.Response:
+    owner = require_owner(request)
+    body = await read_json(request, 4 * KB, 4 * KB, require_json_type=True)
+    who = body.get("who")
+    if not isinstance(who, str) or not who.strip() or len(who) > 200:
+        raise Refused(400, "bad_request", 'send {"who": "<Steam profile link, SteamID64 or profile name>"}')
+    who = who.strip()
+    link = PROFILE_LINK.match(who)
+    if link:
+        who = link.group(1)
+    try:
+        found = await request.app[W.STEAM].profile(who)
+    except SteamError as error:
+        log.info("team add: Steam unavailable (%s)", error)
+        raise Refused(502, "steam_unavailable", "Steam didn't answer; try again") from None
+    if found is None:
+        raise Refused(404, "no_such_profile", "no Steam profile by that link, id or name")
+    steamid, name = found
+    pid = make_pid(request.app[W.CONFIG].pepper, steamid)
+    del steamid
+    if pid in request.app[W.ADMIN_PIDS]:
+        raise Refused(409, "is_owner", "that's one of the owner's own accounts")
+    members = request.app[W.TEAM]
+    if pid not in members:
+        members.members[pid] = {"name": name or "Steam user", "added": int(time.time())}
+        members.save()
+        log.info("%s added %s to the team", short(owner), short(pid))
+    return W.ok({"member": {"id": pid, **members.members[pid]}, "members": members.list()}, 201)
+
+
+async def team_remove(request: web.Request) -> web.Response:
+    owner = require_owner(request)
+    pid = request.match_info["pid"]
+    members = request.app[W.TEAM]
+    if pid not in members:
+        raise Refused(404, "not_on_team", "not on the team")
+    del members.members[pid]
+    members.save()
+    log.info("%s took %s off the team", short(owner), short(pid))
+    return W.ok({"members": members.list()})
 
 
 # The GitHub proxy
@@ -474,6 +568,9 @@ def add_routes(app: web.Application, prefix: str) -> None:
     v1 = f"{prefix}/v1/admin"
     add = app.router.add_route
     add("GET", f"{v1}/me", me)
+    add("GET", f"{v1}/team", team)
+    add("POST", f"{v1}/team", team_add)
+    add("DELETE", f"{v1}/team/{{pid}}", team_remove)
     add("GET", f"{v1}/github-check", github_check)
     add("GET", f"{v1}/github/{{repo}}/{{path:.+}}", github_proxy)
     add("PUT", f"{v1}/github/{{repo}}/{{path:.+}}", github_proxy)

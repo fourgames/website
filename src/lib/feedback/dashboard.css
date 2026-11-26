@@ -2937,3 +2937,17 @@
 .fb .sg-step.is-done { opacity: 1; color: var(--fb-good-text); border-color: var(--fb-good-text); }
 .fb .sg-step.is-next { opacity: 1; color: var(--fb-title); border: 2px solid var(--fb-warning); }
 .fb .sg-step.is-big { opacity: 0.85; color: var(--fb-warning); }
+/* The owner's team list */
+.fb-dialog .team-list {
+	list-style: none;
+	padding: 0;
+	margin: 8px 0 14px;
+}
+.fb-dialog .team-list li {
+	display: flex;
+	justify-content: space-between;
+	align-items: baseline;
+	gap: 10px;
+	padding: 6px 0;
+	border-bottom: 1px solid var(--fb-line, rgba(127, 127, 127, 0.2));
+}

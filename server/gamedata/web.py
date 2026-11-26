@@ -34,7 +34,7 @@ from .config import Config
 from .geo import Geo, open_mmdb
 from .limits import RateLimiter, Refused, read_json
 from .signing import PID, TokenError, make_pid, short, sign, valid_steamid, verify
-from .steam import OPENID_LOGIN, PARTNER_API, SignInFailed, Steam, SteamError, TicketRejected
+from .steam import COMMUNITY, OPENID_LOGIN, PARTNER_API, SignInFailed, Steam, SteamError, TicketRejected
 from .store import Session, Store, month, write_gzip_json
 
 log = logging.getLogger("gamedata.web")
@@ -52,11 +52,14 @@ STEAM_URLS = web.AppKey("steam_urls", tuple)
 GEO = web.AppKey("geo", Geo)
 # The pids of GAMEDATA_ADMIN_STEAMIDS: a signed-in cookie with one of them is the owner (admin.py).
 ADMIN_PIDS = web.AppKey("admin_pids", frozenset)
+# The owner's team (admin.Team, DATA_DIR/team.json): they open the dashboard too, the owner picks who.
+TEAM = web.AppKey("team", object)
 
 COOKIE = "fg_privacy"
 COOKIE_TTL = 3600
-# An admin's sign-in (the dashboard stays open all day, on a TV say) lasts longer.
-ADMIN_COOKIE_TTL = 12 * 3600
+# The owner's and the team's sign-in lasts 30 days: the dashboard is only theirs, and a removed
+# team member loses access at once anyway (checked at every request).
+ADMIN_COOKIE_TTL = 30 * 24 * 3600
 # The browser half of the sign-in's state: it ties Steam's answer to the browser that started it.
 STATE_COOKIE = "fg_openid"
 STATE_TTL = 600
@@ -400,6 +403,11 @@ async def crash(request: web.Request) -> web.Response:
 # The privacy page's side
 
 
+def is_admin(app: web.Application, pid: str) -> bool:
+    """The owner (GAMEDATA_ADMIN_STEAMIDS) or someone on the owner's team list."""
+    return pid in app[ADMIN_PIDS] or pid in app[TEAM]
+
+
 def cookie_claims(request: web.Request) -> dict[str, Any] | None:
     """The sign-in cookie's contents (p: the pid, e: its expiry), if it's valid."""
     try:
@@ -551,7 +559,7 @@ async def auth_callback(request: web.Request) -> web.Response:
         return failed(f"Steam unavailable ({error})")
     pid = make_pid(cfg.pepper, steamid)
     del steamid
-    ttl = ADMIN_COOKIE_TTL if pid in request.app[ADMIN_PIDS] else COOKIE_TTL
+    ttl = ADMIN_COOKIE_TTL if is_admin(request.app, pid) else COOKIE_TTL
     log.info("signed in %s%s", short(pid), " (admin)" if ttl == ADMIN_COOKIE_TTL else "")
     response = redirect(site_url(cfg, back))
     set_cookie(response, cfg, sign(cfg.cookie_secret, "cookie", {"p": pid}, ttl), ttl)
@@ -659,20 +667,20 @@ async def on_prepare(request: web.Request, response: web.StreamResponse) -> None
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("Referrer-Policy", "no-referrer")
     path = bare_path(request.path)
-    is_admin = path.startswith(ADMIN_PREFIX)
-    if path in PLAYER_PATHS or is_admin:
+    admin_path = path.startswith(ADMIN_PREFIX)
+    if path in PLAYER_PATHS or admin_path:
         cfg = request.app[CONFIG]
         # The admin answers differ by who's signed in, and a GitHub file may be kept a minute.
-        response.headers["Vary"] = "Origin, Cookie" if is_admin else "Origin"
+        response.headers["Vary"] = "Origin, Cookie" if admin_path else "Origin"
         if request.headers.get("Origin", "").rstrip("/") == cfg.site_origin:
             response.headers["Access-Control-Allow-Origin"] = cfg.site_origin
             response.headers["Access-Control-Allow-Credentials"] = "true"
             if request.method == "OPTIONS":
-                response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS" if is_admin else "GET, POST, OPTIONS"
+                response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS" if admin_path else "GET, POST, OPTIONS"
                 response.headers["Access-Control-Allow-Headers"] = "Content-Type"
                 response.headers["Access-Control-Max-Age"] = "600"
             else:
-                response.headers["Access-Control-Expose-Headers"] = ADMIN_EXPOSED if is_admin else "Content-Disposition"
+                response.headers["Access-Control-Expose-Headers"] = ADMIN_EXPOSED if admin_path else "Content-Disposition"
 
 
 HTTP_ERRORS = {400: "bad_request", 404: "not_found", 405: "method_not_allowed", 413: "too_large"}
@@ -700,8 +708,8 @@ async def errors(request: web.Request, handler):
 
 async def _steam(app: web.Application):
     session = aiohttp.ClientSession()
-    api_base, openid_login = app[STEAM_URLS]
-    app[STEAM] = Steam(session, app[CONFIG].steam_publisher_key, api_base, openid_login)
+    api_base, openid_login, community = app[STEAM_URLS]
+    app[STEAM] = Steam(session, app[CONFIG].steam_publisher_key, api_base, openid_login, community)
     yield
     await session.close()
 
@@ -737,6 +745,7 @@ async def _retention(app: web.Application):
 
 
 def make_app(config: Config, *, steam_api: str = PARTNER_API, steam_openid: str = OPENID_LOGIN,
+             steam_community: str = COMMUNITY,
              run_retention: bool = True, limits: Limits | None = None,
              geo_opener=open_mmdb, github_api: str | None = None) -> web.Application:
     # auto_decompress off: read_json unpacks gzip itself, with a cap. aiohttp's own unpacking has
@@ -752,9 +761,10 @@ def make_app(config: Config, *, steam_api: str = PARTNER_API, steam_openid: str 
     app[LOCKS] = weakref.WeakValueDictionary()
     app[DISK] = {}
     app[USAGE] = {}
-    app[STEAM_URLS] = (steam_api, steam_openid)
+    app[STEAM_URLS] = (steam_api, steam_openid, steam_community)
     app[GEO] = Geo(config.geoip_db, opener=geo_opener)
     app[ADMIN_PIDS] = frozenset(make_pid(config.pepper, steamid) for steamid in config.admin_steamids)
+    app[TEAM] = admin.Team(config.data_dir)
     app.cleanup_ctx.append(_steam)
     app.cleanup_ctx.append(admin.github_context(github_api or admin.GITHUB_API))
     if run_retention:

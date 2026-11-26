@@ -63,12 +63,13 @@ def test_signing_in_for_the_dashboard(tmp_path):
         response = await w.client.get("/gamedata/v1/admin/me", headers=w.page(cookie))
         body = await response.json()
         assert response.status == 200 and body["ok"] and body["admin"] is True
-        assert abs(body["until"] - (time.time() + 12 * 3600)) < 60
-        # The admin's cookie lasts 12 hours, anyone else's an hour (wherever they signed in).
+        assert body["owner"] is True
+        assert abs(body["until"] - (time.time() + 30 * 86400)) < 60
+        # The admin's cookie lasts 30 days, anyone else's an hour (wherever they signed in).
         location, nonce = await w.begin_sign_in("/fb-dash")
         response = await w.finish_sign_in(location, nonce)
         assert response.headers["Location"] == f"{SITE}/fb-dash"
-        assert cookies(response)["fg_privacy"]["max-age"] == str(12 * 3600)
+        assert cookies(response)["fg_privacy"]["max-age"] == str(30 * 86400)
         location, nonce = await w.begin_sign_in("/fb-dash")
         response = await w.finish_sign_in(location, nonce, steamid=FRIEND)
         assert response.headers["Location"] == f"{SITE}/fb-dash"
@@ -113,6 +114,68 @@ def test_only_the_owner_signed_in_from_the_site(tmp_path, path):
         assert not w.github.calls or w.github.calls[-1]["path"].startswith("/repos/fourgames/")
         # Nobody has admin rights without GAMEDATA_ADMIN_STEAMIDS: see the next test.
     run(tmp_path, steps, **ADMIN)
+
+
+def test_the_owners_team(tmp_path):
+    async def steps(w):
+        team = "/gamedata/v1/admin/team"
+        w.steam.profiles["samuel"] = (FRIEND, "Samuel")
+        owner = await w.sign_in()
+        friend = await w.sign_in(steamid=FRIEND)
+        assert (await w.client.get("/gamedata/v1/admin/me", headers=w.page(friend))).status == 403
+        response = await w.client.get(team, headers=w.page(owner))
+        assert (await response.json())["members"] == []
+        # Not found, by any form.
+        response = await w.client.post(team, json={"who": "nobody"}, headers=w.page(owner))
+        assert (response.status, (await response.json())["error"]) == (404, "no_such_profile")
+        response = await w.client.post(team, json={"who": STEAMID}, headers=w.page(owner))
+        assert response.status == 404  # (no public profile in the fake)
+        # By profile link.
+        response = await w.client.post(team, json={"who": "https://steamcommunity.com/id/samuel/"}, headers=w.page(owner))
+        body = await response.json()
+        assert response.status == 201, body
+        friend_pid = make_pid(ENV["GAMEDATA_PEPPER"], FRIEND)
+        assert body["member"]["id"] == friend_pid and body["member"]["name"] == "Samuel"
+        assert FRIEND not in Path(w.cfg.data_dir, "team.json").read_text()
+        # Now they're in, with a 30-day sign-in, but not the owner.
+        response = await w.client.get("/gamedata/v1/admin/me", headers=w.page(friend))
+        body = await response.json()
+        assert response.status == 200 and body["owner"] is False
+        location, nonce = await w.begin_sign_in("/fb-dash")
+        response = await w.finish_sign_in(location, nonce, steamid=FRIEND)
+        assert cookies(response)["fg_privacy"]["max-age"] == str(30 * 86400)
+        # Only the owner manages the team.
+        for call in (w.client.get(team, headers=w.page(friend)),
+                     w.client.post(team, json={"who": "samuel"}, headers=w.page(friend)),
+                     w.client.delete(f"{team}/{friend_pid}", json={}, headers=w.page(friend))):
+            response = await call
+            assert (response.status, (await response.json())["error"]) == (403, "not_owner")
+        # The owner can't add themselves.
+        w.steam.profiles["me"] = (STEAMID, "Danny")
+        response = await w.client.post(team, json={"who": "me"}, headers=w.page(owner))
+        assert response.status == 409
+        # Removing ends their access at once, cookie or not.
+        response = await w.client.delete(f"{team}/{friend_pid}", json={}, headers=w.page(owner))
+        assert response.status == 200 and (await response.json())["members"] == []
+        response = await w.client.get("/gamedata/v1/admin/me", headers=w.page(friend))
+        assert (response.status, (await response.json())["error"]) == (403, "not_admin")
+        assert (await w.client.delete(f"{team}/{friend_pid}", json={}, headers=w.page(owner))).status == 404
+    run(tmp_path, steps, **ADMIN)
+
+
+def test_the_team_survives_a_restart(tmp_path):
+    async def add(w):
+        w.steam.profiles[FRIEND] = (FRIEND, "Sam")
+        owner = await w.sign_in()
+        response = await w.client.post("/gamedata/v1/admin/team", json={"who": f"https://steamcommunity.com/profiles/{FRIEND}"},
+                                       headers=w.page(owner))
+        assert response.status == 201
+
+    async def check(w):
+        friend = await w.sign_in(steamid=FRIEND)
+        assert (await w.client.get("/gamedata/v1/admin/me", headers=w.page(friend))).status == 200
+    run(tmp_path, add, **ADMIN)
+    run(tmp_path, check, **ADMIN)
 
 
 def test_without_admin_steamids_nobody_is_the_owner(tmp_path):

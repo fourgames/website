@@ -21,14 +21,17 @@ work. Errors are JSON, `{"ok": false, "error": "<code>", "message": "…"}`, wit
 | `POST /v1/session/end` | the game (Bearer) | `seq`, `playtime_s`, `summary`, `active_s`, `idle_s`, `first_session`, `last_scene`, `last_screen` (the last five from `summary` when not beside it). A second end answers `duplicate`; the first stays. |
 | `POST /v1/crash` | the game (Bearer token of the *new* session) | The previous launch's crash. One per session (a retry answers `duplicate`). `crashed_session_id` is only kept if it's the same player's session. |
 | `GET /v1/auth/steam?return=/privacy` | the page | Redirects to Steam's sign-in (OpenID 2.0). `return` is a path on the site (`/privacy`, `/ja/privacy`, …, `/fb-dash` for the dashboard, an optional `?query`; no scheme, no `//`). |
-| `GET /v1/auth/callback` | Steam | Checks Steam's answer (below), sets the `fg_privacy` cookie (1 hour; 12 for an admin) and redirects to `https://fourgames.se<return>`. On failure it redirects there with `?signin=failed` (or `?signin=cancelled`), without a cookie. |
+| `GET /v1/auth/callback` | Steam | Checks Steam's answer (below), sets the `fg_privacy` cookie (1 hour; 30 days for the owner and their team) and redirects to `https://fourgames.se<return>`. On failure it redirects there with `?signin=failed` (or `?signin=cancelled`), without a cookie. |
 | `GET /v1/me` | the page (cookie) | `{"ok": true, "signed_in": false}`, or `signed_in: true` with `opted_out` and `games` (below). |
 | `POST /v1/me/optout` | the page | `{"opted_out": true\|false}`; works before a player's first session too. |
 | `GET /v1/me/export` | the page | `fourgames-data.zip`: everything stored for the player as JSON, plus a README.txt explaining every field. Streamed from a temporary file; one is built at a time. |
 | `POST /v1/me/anonymise` | the page | `{"confirm": true}`: anonymises (below) and clears the cookie. |
 | `POST /v1/auth/signout` | the page | Clears the cookie. |
 | `POST /v1/internal/lookup` | our tools, on this machine | Game data for public steamids (a Steam review's or discussion post's author), below. |
-| `GET /v1/admin/me` | the dashboard (admin cookie) | `{"ok": true, "admin": true, "until": <the sign-in's expiry, unix seconds>}`. |
+| `GET /v1/admin/me` | the dashboard (admin cookie) | `{"ok": true, "admin": true, "owner": <true for GAMEDATA_ADMIN_STEAMIDS, false for the team>, "until": <the sign-in's expiry, unix seconds>}`. |
+| `GET /v1/admin/team` | the dashboard (owner only) | The owner's team: `{"members": [{"id": <pid>, "name", "added"}]}`. Others get `403 not_owner`. |
+| `POST /v1/admin/team` | the dashboard (owner only) | `{"who": <Steam profile link, SteamID64 or custom profile name>}`: looks the public profile up on steamcommunity.com and adds its pid and display name (never the steamid) to `DATA_DIR/team.json`. `201 {"member", "members"}`; `404 no_such_profile`; `409 is_owner`. |
+| `DELETE /v1/admin/team/<pid>` | the dashboard (owner only) | Takes them off the team; their cookie stops working at once. |
 | `GET, PUT /v1/admin/github/<repo>/<path>` | the dashboard | The GitHub proxy (below). |
 | `GET /v1/admin/github-check` | the dashboard | What the server's GitHub token can do: `{"statuses", "scopes", "can": {"read_data", "read_runs", "write_data"}, "message"}`. |
 | `GET /v1/admin/sessions` | the dashboard | The sessions, newest first (below). |
@@ -90,7 +93,7 @@ GAMEDATA_TEST_STEAMIDS=76561198xxxxxxxxx
 `/v1/admin/*` (`admin.py`) are for the feedback dashboard on fourgames.se/fb-dash. Signing in is the
 privacy page's Steam sign-in with `?return=/fb-dash`; an admin is a valid `fg_privacy` cookie whose pid is
 one of `GAMEDATA_ADMIN_STEAMIDS`' (worked out again at every request, so taking an id out and restarting
-ends its access at once). An admin's cookie lasts 12 hours, wherever they signed in (anyone else's 1).
+ends its access at once). An admin's cookie (the owner's, or a team member's) lasts 30 days, wherever they signed in (anyone else's 1 hour). The owner adds and removes team members from the dashboard's Team button.
 Every admin request, GETs included, must carry `Origin: https://fourgames.se` (so no other site, link or
 script tag can use the cookie), and a PUT or POST a JSON body. Not signed in: `401 not_signed_in`; signed in as
 someone else: `403 not_admin`; another origin: `403 bad_origin`. `POST /v1/auth/signout` signs out. The

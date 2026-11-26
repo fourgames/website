@@ -19,6 +19,10 @@ from .signing import valid_steamid
 PARTNER_API = "https://partner.steam-api.com"
 OPENID_LOGIN = "https://steamcommunity.com/openid/login"
 OPENID_NS = "http://specs.openid.net/auth/2.0"
+COMMUNITY = "https://steamcommunity.com"
+VANITY = re.compile(r"^[A-Za-z0-9_-]{2,32}$")
+PROFILE_ID = re.compile(r"<steamID64>(\d{17})</steamID64>")
+PROFILE_NAME = re.compile(r"<steamID><!\[CDATA\[(.*?)\]\]></steamID>", re.S)
 IDENTIFIER_SELECT = "http://specs.openid.net/auth/2.0/identifier_select"
 CLAIMED_ID = re.compile(r"^https://steamcommunity\.com/openid/id/(\d{17})$")
 # The identity the game asks its ticket for: Steam.getAuthTicketForWebApi("fourgames-gamedata").
@@ -43,13 +47,15 @@ class SignInFailed(Exception):
 
 class Steam:
     def __init__(self, session: aiohttp.ClientSession, publisher_key: str,
-                 api_base: str = PARTNER_API, openid_login: str = OPENID_LOGIN):
+                 api_base: str = PARTNER_API, openid_login: str = OPENID_LOGIN,
+                 community: str = COMMUNITY):
         self.session = session
         self.key = publisher_key
         self.api_base = api_base.rstrip("/")
         # Where check_authentication is posted. Tests point it at a fake; the sign-in itself must
         # still name the real Steam endpoint (op_endpoint).
         self.openid_login = openid_login
+        self.community = community.rstrip("/")
         self.timeout = aiohttp.ClientTimeout(total=10)
 
     async def _get(self, path: str, params: dict[str, str]) -> dict:
@@ -104,6 +110,32 @@ class Steam:
         if owner == steamid:
             return steamid, True
         return steamid, await self.owns_app(steamid, app_id)
+
+    # A public profile (the dashboard's team list)
+
+    async def profile(self, who: str) -> tuple[str, str] | None:
+        """(steamid, display name) of a SteamID64 or a custom profile name (steamcommunity.com/id/<name>),
+        read from the profile's public XML. None when there's no such profile; SteamError if Steam
+        couldn't be asked."""
+        path = f"profiles/{who}" if valid_steamid(who) else f"id/{who}" if VANITY.match(who) else None
+        if path is None:
+            return None
+        try:
+            async with self.session.get(f"{self.community}/{path}/", params={"xml": "1"},
+                                        timeout=self.timeout) as response:
+                if response.status == 404:
+                    return None
+                if response.status != 200:
+                    raise SteamError(f"HTTP {response.status} from the profile")
+                body = await response.text()
+        except (aiohttp.ClientError, TimeoutError, UnicodeDecodeError) as error:
+            raise SteamError(type(error).__name__) from None
+        found = PROFILE_ID.search(body)
+        steamid = valid_steamid(found.group(1)) if found else None
+        if steamid is None:
+            return None
+        name = PROFILE_NAME.search(body)
+        return steamid, (name.group(1).strip()[:64] if name else "")
 
     # Sign-in (OpenID 2.0)
 

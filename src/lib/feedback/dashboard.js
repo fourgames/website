@@ -274,6 +274,7 @@ async function whoAmI() {
     const body = await res.json().catch(() => ({}));
     if (res.ok) {
       state.signedInUntil = body.until || null;
+      state.isOwner = !!body.owner;
       return "admin";
     }
     return res.status === 401 ? "signedOut" : body.error === "not_admin" ? "notAdmin" : body.error === "bad_origin" ? "wrongSite" : "unreachable";
@@ -309,7 +310,55 @@ function renderAccount() {
   const el = document.getElementById("fb-account");
   if (!el) return;
   if (DATA_OVERRIDE || !state.signedInUntil) return el.replaceChildren();
-  el.replaceChildren(h("span", `Signed in with Steam until ${fmtTime(state.signedInUntil)}`), h("button.linkish", { type: "button", onclick: signOut }, "Sign out"));
+  el.replaceChildren(h("span", `Signed in with Steam until ${fmtDateTime(state.signedInUntil)}`),
+    state.isOwner ? h("button.linkish", { type: "button", onclick: teamDialog }, "Team") : null,
+    h("button.linkish", { type: "button", onclick: signOut }, "Sign out"));
+}
+
+// Who else may open the dashboard (the owner only): add by Steam profile link or name, remove at once.
+async function teamApi(method, path = "", body) {
+  const res = await fetch(`${ADMIN}/team${path}`, { method, credentials: "include", cache: "no-store", signal: AbortSignal.timeout(15000),
+    ...(method === "GET" ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
+  return data;
+}
+function teamDialog() {
+  const list = h("ul.team-list");
+  const error = h("p.dlg-error", { hidden: true });
+  const fail = (err) => { error.textContent = err.name === "TimeoutError" ? "The server didn't answer; try again." : err.message; error.hidden = false; };
+  const show = (members) => list.replaceChildren(...(members.length ? members.map((m) => h("li",
+    h("span", m.name, h("span.dlg-hint", ` · added ${fmtDate(m.added)}`)),
+    h("button.linkish", { type: "button", onclick: async (e) => {
+      e.target.disabled = true;
+      try { show((await teamApi("DELETE", `/${m.id}`)).members); toast(`${m.name} removed`); } catch (err) { fail(err); e.target.disabled = false; }
+    } }, "Remove"))) : [h("li.dlg-hint", "Only you so far.")]));
+  const who = h("input.dlg-input", { type: "text", required: true, placeholder: "steamcommunity.com/id/… or a profile name", "aria-label": "Steam profile" });
+  const add = h("button.btn.primary", { type: "submit" }, "Add");
+  const form = h("form", h("h3", "Team"),
+    h("p.dlg-sub", "Who else can sign in here with Steam. Removing someone signs them out at once."),
+    list,
+    h("label.dlg-label", "Add someone", who),
+    h("p.dlg-hint", "Their Steam profile link, SteamID64 or custom profile name. The profile must be public."),
+    error,
+    h("div.actions", h("button.btn", { type: "button", onclick: () => dlg.close() }, "Close"), add));
+  const dlg = h("dialog.fb-dialog", form);
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    add.disabled = true;
+    error.hidden = true;
+    try {
+      const data = await teamApi("POST", "", { who: who.value });
+      show(data.members);
+      toast(`${data.member.name} added`);
+      who.value = "";
+    } catch (err) { fail(err); }
+    add.disabled = false;
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  document.querySelector(".fb:has(#fb-view)").append(dlg);
+  dlg.showModal();
+  teamApi("GET").then((d) => show(d.members), fail);
 }
 
 // What you changed and where, for Claude to judge like a patch-notes line.

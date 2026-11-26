@@ -125,6 +125,7 @@ AREAS = {
     "gamedata": "Game data (players' sessions)",
     "market": "Market and ideas",
     "creators": "Creators and outreach",
+    "status": "Services and status (what runs, Claude credit)",
     "edit": "Change things (mark fixed, credit, ideas, emails)",
 }
 VIEW_AS = "X-View-As"
@@ -143,6 +144,8 @@ def area_of(path: str) -> str | None:
         return "market"
     if first in ("creators", "outreach", "news", "launch", "events"):
         return "creators"
+    if first == "github-check" or path == "github/feedback-data/contents/credit.json":
+        return "status"
     return None
 
 
@@ -438,8 +441,8 @@ def _apps(data: Any, ok) -> Any:
     return data
 
 
-def _game_list(data: Any, games: frozenset[int]) -> Any:
-    if isinstance(data, dict) and isinstance(data.get("games"), list):
+def _game_list(data: Any, games: frozenset[int] | None) -> Any:
+    if games is not None and isinstance(data, dict) and isinstance(data.get("games"), list):
         data = {**data, "games": [g for g in data["games"] if isinstance(g, dict) and g.get("appId") in games]}
     return data
 
@@ -495,15 +498,19 @@ def encode(value: Any) -> str:
     return base64.b64encode((json.dumps(value, indent=1, ensure_ascii=False) + "\n").encode()).decode()
 
 
-async def limited_file(request: web.Request, games: frozenset[int], name: str, url: str) -> web.Response:
-    """A data file, read for a game-limited team member: cut down to their games."""
+async def limited_file(request: web.Request, games: frozenset[int] | None, name: str, url: str) -> web.Response:
+    """A data file, read for a team member: cut down to their games (None: every game), and the
+    game list without the services' state unless they have "status"."""
     github = github_of(request)
     status, meta, data = await read_file(github, url)
     if meta is None:
         if status == 404:
             raise Refused(404, "not_found", "no such file yet")
         raise Refused(502, "github_unavailable", f"GitHub had a problem (HTTP {status}); try again")
-    data = CUT_DOWN[name](data, games, key_ok(games))
+    data = CUT_DOWN[name](data, games, key_ok(games) if games is not None else (lambda key: True))
+    viewer = request[VIEWER]
+    if name == "index" and isinstance(data, dict) and "status" not in request.app[W.TEAM].areas(viewer["pid"]):
+        data = {k: v for k, v in data.items() if k not in ("status", "creditAlert")}
     content = encode(data)
     out = {k: meta.get(k) for k in ("name", "path", "sha", "type")}
     out.update({"content": content, "encoding": "base64", "size": len(content), "download_url": None})
@@ -543,16 +550,20 @@ async def github_proxy(request: web.Request) -> web.StreamResponse:
     body = await save_body(request) if request.method == "PUT" else None
     games = allowed_games(request)
     file = DATA_FILE.match(path) if repo == "feedback-data" else None
-    if games is not None and file:
+    if file and not request[VIEWER]["owner"]:
         name = file.group(1)
         if name.startswith("games/"):
-            check_game(request, int(name[len("games/"):]))
+            if games is not None:
+                check_game(request, int(name[len("games/"):]))
         elif request.method == "GET":
-            if name not in CUT_DOWN:
+            if games is not None and name not in CUT_DOWN:
                 raise Refused(403, "not_allowed", "you don't have access to this file")
-            url = f"{github.base}/repos/{GITHUB_OWNER}/{repo}/{path}" + (f"?{urlencode(query)}" if query else "")
-            log.info("github GET %s/%s for %s, cut down to %d games", repo, path, short(pid), len(games))
-            return await limited_file(request, games, name, url)
+            if games is not None or name == "index":
+                url = f"{github.base}/repos/{GITHUB_OWNER}/{repo}/{path}" + (f"?{urlencode(query)}" if query else "")
+                log.info("github GET %s/%s for %s, cut down", repo, path, short(pid))
+                return await limited_file(request, games, name, url)
+        elif games is None:
+            pass
         elif name in MERGED:
             body = await merged_save(request, games, name, path, body)
         else:

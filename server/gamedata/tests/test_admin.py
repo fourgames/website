@@ -181,8 +181,16 @@ def test_what_a_team_member_may_open(tmp_path):
                                               **({} if method == "GET" else {"json": {}}))
             return response.status, (await response.json()).get("error") if response.content_type == "application/json" else None
 
+        index = {"games": [{"appId": 10}], "status": {"claude": {"ok": True}}, "creditAlert": 1, "discord": {}}
+        w.github.answer = lambda call: (200, {"sha": SHA, "content": base64.b64encode(json.dumps(index).encode()).decode()}, {}) \
+            if call["path"].endswith("/contents/index.json") else (200, {"path": call["path"]}, {})
         me = await (await w.client.get("/gamedata/v1/admin/me", headers=w.page(friend))).json()
         assert me["areas"] == []
+        # Without "status", the game list comes without the services' state.
+        response = await w.client.get(f"{GH}/feedback-data/contents/index.json?ref=main", headers=w.page(friend))
+        assert json.loads(base64.b64decode((await response.json())["content"])) == {"games": [{"appId": 10}], "discord": {}}
+        assert await status("GET", "github-check") == (403, "not_allowed")
+        assert await status("GET", "github/feedback-data/contents/credit.json?ref=main") == (403, "not_allowed")
         owner_me = await (await w.client.get("/gamedata/v1/admin/me", headers=w.page(owner))).json()
         assert owner_me["areas"] == list(admin.AREAS)
         # New: the games' feedback only, to read.
@@ -200,6 +208,10 @@ def test_what_a_team_member_may_open(tmp_path):
         assert (await status("POST", "players"))[0] != 403  # a read, though it's a POST
         assert await status("GET", "market/overview") == (403, "not_allowed")
         assert await status("PUT", "github/feedback-data/contents/cleared.json") == (403, "not_allowed")
+        await w.client.put(f"{team}/{friend_pid}", json={"areas": ["status"]}, headers=w.page(owner))
+        response = await w.client.get(f"{GH}/feedback-data/contents/index.json?ref=main", headers=w.page(friend))
+        assert json.loads(base64.b64decode((await response.json())["content"])) == index
+        assert (await status("GET", "github-check"))[0] == 200
         # With edit, writes go through.
         await w.client.put(f"{team}/{friend_pid}", json={"areas": ["edit"]}, headers=w.page(owner))
         assert (await status("PUT", "github/feedback-data/contents/cleared.json"))[1] != "not_allowed"

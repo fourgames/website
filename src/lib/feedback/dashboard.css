@@ -83,6 +83,9 @@
 	flex-direction: column;
 	gap: 2px;
 }
+.fb .side-card[hidden] {
+	display: none;
+}
 .fb .side-label {
 	color: var(--fb-muted);
 	font-family: var(--font-heading);

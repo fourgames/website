@@ -294,7 +294,7 @@ async function whoAmI() {
       state.signedInUntil = body.until || null;
       state.isOwner = !!body.owner;
       state.areas = body.areas || [];
-      state.games = body.games ?? null;
+      state.allowedGames = body.games ?? null;
       state.preview = body.preview || null;
       return "admin";
     }
@@ -747,7 +747,7 @@ async function init() {
   state.tab = NAV.some(([, tabs]) => tabs.some(([id]) => id === hash.get("tab"))) ? hash.get("tab") : state.tab;
   // All games first, unless a game was asked for (or was the last one open), or the game data.
   if (wanted === "gamedata" && can("gamedata")) pickGameData();
-  else if (wanted === "status") pickUptime();
+  else if (wanted === "status" && can("status")) pickUptime();
   else if (wanted === "market" && can("market")) pickMarket();
   else if (wanted === "creators" && can("creators")) pickCreators();
   else if (games.some((g) => g.appId === Number(wanted))) pickGame(Number(wanted));
@@ -944,6 +944,8 @@ function costPanel() {
 function renderStatus() {
   const el = document.getElementById("fb-status");
   if (!el || !state.index) return;
+  // A team member without "Services and status" gets a calmer page: no service cards at all.
+  if (!can("status")) return el.replaceChildren();
   const status = { ...(state.index.status || {}) };
   // GitHub's state comes from the server's status file or the workflow runs (unknown when its API
   // limit is used up; see collector); its last change from the data itself, or the newest data commit.
@@ -1123,18 +1125,21 @@ function renderGames() {
     g.capsule ? h("img.g-thumb", { src: g.capsule, alt: "", loading: "lazy" }) : h("span.g-thumb"),
     h("span.g-name", g.name, h("span.g-sub", researchStatus(g))));
   // Adding a research game is a save every game shares: not for someone limited to some games.
-  const add = () => state.games != null || !can("edit") || VIEW_AS ? null : h("button.g-item.g-add", { type: "button", onclick: askResearch }, h("span.g-thumb.g-all", "+"), h("span.g-name", "Add a research game", h("span.g-sub", "another studio's game, to learn from")));
+  const add = () => state.allowedGames != null || !can("edit") || VIEW_AS ? null : h("button.g-item.g-add", { type: "button", onclick: askResearch }, h("span.g-thumb.g-all", "+"), h("span.g-name", "Add a research game", h("span.g-sub", "another studio's game, to learn from")));
   // Ungrouped research games under "Research", then each group under its own heading.
   const groups = [...new Set(research.map((g) => g.group))].sort((a, b) => (a || "").localeCompare(b || ""));
   // Status and Market aren't about one of your games, so they get their own card above the games.
   const mkt = can("market") ? market() : null, crs = can("creators") ? creators() : null, dat = can("gamedata") ? data() : null;
-  document.getElementById("fb-studio-side").replaceChildren(...[h("div.side-label", "Studio"), uptime(), mkt, crs].filter(Boolean));
+  const up = can("status") ? uptime() : null;
+  const studio = [up, mkt, crs].filter(Boolean);
+  document.getElementById("fb-studio-side").replaceChildren(...(studio.length ? [h("div.side-label", "Studio"), ...studio] : []));
+  document.getElementById("fb-studio-side").hidden = !studio.length;
   document.getElementById("fb-games-side").replaceChildren(...[h("div.side-label", "Games"), home(), dat, ...games.map(item)].filter(Boolean));
   // Research games go in their own card at the bottom, under the views.
   document.getElementById("fb-research-side").replaceChildren(
     ...groups.flatMap((name) => [h("div.side-label", name ? `Research · ${name}` : "Research"), ...research.filter((g) => g.group === name).map(researchItem)]),
     ...[add()].filter(Boolean));
-  document.getElementById("fb-games-strip").replaceChildren(...[uptime(), can("market") ? market() : null, can("creators") ? creators() : null, home(), can("gamedata") ? data() : null, ...games.map(item), ...research.map(researchItem), add()].filter(Boolean));
+  document.getElementById("fb-games-strip").replaceChildren(...[can("status") ? uptime() : null, can("market") ? market() : null, can("creators") ? creators() : null, home(), can("gamedata") ? data() : null, ...games.map(item), ...research.map(researchItem), add()].filter(Boolean));
 }
 
 async function pickGame(appId) {

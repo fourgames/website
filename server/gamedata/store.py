@@ -567,13 +567,16 @@ class Store:
     # The owner's dashboard (GET /v1/admin/sessions, POST /v1/admin/players)
 
     def list_sessions(self, app_id: int | None = None, test: bool | None = None, limit: int = 50,
-                      before: tuple[int, str] | None = None) -> tuple[list[dict[str, Any]], tuple[int, str] | None]:
+                      before: tuple[int, str] | None = None, app_ids: list[int] | None = None) -> tuple[list[dict[str, Any]], tuple[int, str] | None]:
         """Sessions, newest first: (rows, the cursor for the next page or None). `before` is a
         (started, session_id) cursor; only the first 8 characters of a pid are shown."""
         where, args = [], []
         if app_id is not None:
             where.append("app_id = ?")
             args.append(app_id)
+        if app_ids is not None:
+            where.append(f"app_id IN ({','.join('?' * len(app_ids))})" if app_ids else "0")
+            args += app_ids
         if test is not None:
             where.append("test = ?")
             args.append(int(test))

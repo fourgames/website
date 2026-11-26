@@ -34,6 +34,15 @@ const store = {
   del(k) { try { localStorage.removeItem("fb-dash:" + k); } catch {} },
 };
 
+// The owner's "View as" (Team): every call to the server carries the team member's id, and the
+// server answers as if they were signed in (and saves nothing). Kept for this tab only.
+const VIEW_AS = (() => { try { return JSON.parse(sessionStorage.getItem("fb-dash:viewAs")); } catch { return null; } })();
+const asHeaders = (headers = {}) => VIEW_AS ? { ...headers, "X-View-As": VIEW_AS.id } : headers;
+function viewAs(member) {
+  try { member ? sessionStorage.setItem("fb-dash:viewAs", JSON.stringify({ id: member.id, name: member.name })) : sessionStorage.removeItem("fb-dash:viewAs"); } catch {}
+  location.reload();
+}
+
 // DOM helper: h("div.card", {onclick}, child, "text"…). Text always goes in as text nodes.
 function h(tag, props, ...kids) {
   const [name, ...classes] = tag.split(".");
@@ -119,7 +128,7 @@ async function getJson(path) {
   // A commit's files never change, so the browser may keep them; "main" is always asked again.
   const cache = DATA === "main" ? "no-store" : "default";
   const meta = await fetch(`${DATA_REPO}/contents/${path}?ref=${DATA}`, { cache, credentials: "include", signal: AbortSignal.timeout(20000),
-    headers: { Accept: "application/vnd.github.object+json" } });
+    headers: asHeaders({ Accept: "application/vnd.github.object+json" }) });
   if (!meta.ok) throw await failure(path, meta);
   const file = await meta.json();
   // A file under 1 MB comes with the answer. A bigger one (a research game's can be 30 MB) is read
@@ -226,7 +235,7 @@ const b64 = {
 // The data repo, through the game-data server: the browser sends only its sign-in cookie.
 async function github(path, options = {}) {
   return fetch(`${DATA_REPO}/${path}`, { ...options, cache: "no-store", credentials: "include", signal: AbortSignal.timeout(15000),
-    headers: { Accept: "application/vnd.github+json", ...(options.body ? { "Content-Type": "application/json" } : {}) } });
+    headers: asHeaders({ Accept: "application/vnd.github+json", ...(options.body ? { "Content-Type": "application/json" } : {}) }) });
 }
 
 // An Error for a refused call, with its status and what the server (or GitHub) said.
@@ -279,12 +288,14 @@ async function notAllowed(res) {
 // "wrongSite", "unreachable").
 async function whoAmI() {
   try {
-    const res = await fetch(`${ADMIN}/me`, { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(10000) });
+    const res = await fetch(`${ADMIN}/me`, { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(10000), headers: asHeaders() });
     const body = await res.json().catch(() => ({}));
     if (res.ok) {
       state.signedInUntil = body.until || null;
       state.isOwner = !!body.owner;
       state.areas = body.areas || [];
+      state.games = body.games ?? null;
+      state.preview = body.preview || null;
       return "admin";
     }
     return res.status === 401 ? "signedOut" : body.error === "not_admin" ? "notAdmin" : body.error === "bad_origin" ? "wrongSite" : "unreachable";
@@ -321,9 +332,11 @@ function renderAccount() {
   const el = document.getElementById("fb-account");
   if (!el) return;
   if (DATA_OVERRIDE || !state.signedInUntil) return el.replaceChildren();
-  el.replaceChildren(h("span", `Signed in with Steam until ${fmtDateTime(state.signedInUntil)}`),
+  if (VIEW_AS) return el.replaceChildren(h("span.view-as", `Viewing as ${state.preview || VIEW_AS.name}: what they see, nothing is saved`),
+    h("button.linkish", { type: "button", onclick: () => viewAs(null) }, "Stop viewing as"));
+  el.replaceChildren(...[h("span", `Signed in with Steam until ${fmtDateTime(state.signedInUntil)}`),
     state.isOwner ? h("button.linkish", { type: "button", onclick: teamDialog }, "Team") : null,
-    h("button.linkish", { type: "button", onclick: signOut }, "Sign out"));
+    h("button.linkish", { type: "button", onclick: signOut }, "Sign out")].filter(Boolean));
 }
 
 // Who else may open the dashboard (the owner only): add by Steam profile link or name, remove at once.
@@ -339,25 +352,37 @@ function teamDialog() {
   const list = h("ul.team-list");
   const error = h("p.dlg-error", { hidden: true });
   const fail = (err) => { error.textContent = err.name === "TimeoutError" ? "The server didn't answer; try again." : err.message; error.hidden = false; };
-  // Each person, with what they may open: the games' feedback always, the rest as ticked.
-  const areaBox = (m, area) => h("label.team-area", h("input", { type: "checkbox", checked: m.areas.includes(area), onchange: async (e) => {
-    const box = e.target;
-    const want = Object.keys(areaNames).filter((a) => a === area ? box.checked : m.areas.includes(a));
+  const save = async (m, change, box) => {
     box.disabled = true;
-    try { show((await teamApi("PUT", `/${m.id}`, { areas: want })).members); toast(`Saved for ${m.name}`); } catch (err) { fail(err); box.checked = !box.checked; box.disabled = false; }
-  } }), h("span", areaNames[area]));
+    try { show((await teamApi("PUT", `/${m.id}`, change)).members); toast(`Saved for ${m.name}`); } catch (err) { fail(err); box.checked = !box.checked; box.disabled = false; }
+  };
+  // Each person, with what they may open (the areas) and which games: every game, or the ticked ones.
+  const areaBox = (m, area) => h("label.team-area", h("input", { type: "checkbox", checked: m.areas.includes(area), onchange: (e) =>
+    save(m, { areas: Object.keys(areaNames).filter((a) => a === area ? e.target.checked : m.areas.includes(a)) }, e.target) }), h("span", areaNames[area]));
+  const allGames = () => [...(state.index?.games || []).map((g) => [g.appId, g.name]), ...(state.index?.research || []).map((g) => [g.appId, `${g.name} (research)`])];
+  const gameBoxes = (m) => {
+    const every = h("label.team-area", h("input", { type: "checkbox", checked: m.games == null, onchange: (e) =>
+      save(m, { games: e.target.checked ? null : [] }, e.target) }), h("span", "Every game, also new ones"));
+    if (m.games == null) return [every];
+    return [every, ...allGames().map(([id, name]) => h("label.team-area.team-game", h("input", { type: "checkbox", checked: m.games.includes(id), onchange: (e) =>
+      save(m, { games: e.target.checked ? [...m.games, id] : m.games.filter((g) => g !== id) }, e.target) }), h("span", name)))];
+  };
   const show = (members) => list.replaceChildren(...(members.length ? members.map((m) => h("li",
     h("div.team-row",
       h("span", m.name, h("span.dlg-hint", ` · added ${fmtDate(m.added)}`)),
-      h("button.linkish", { type: "button", onclick: async (e) => {
-        e.target.disabled = true;
-        try { show((await teamApi("DELETE", `/${m.id}`)).members); toast(`${m.name} removed`); } catch (err) { fail(err); e.target.disabled = false; }
-      } }, "Remove")),
-    h("div.team-areas", h("span.dlg-hint", "Games' feedback (always)"), ...Object.keys(areaNames).map((a) => areaBox(m, a))))) : [h("li.dlg-hint", "Only you so far.")]));
+      h("span.team-actions",
+        h("button.linkish", { type: "button", title: "See the dashboard as they do (nothing you do is saved)", onclick: () => viewAs(m) }, "View as"),
+        h("button.linkish", { type: "button", onclick: async (e) => {
+          e.target.disabled = true;
+          try { show((await teamApi("DELETE", `/${m.id}`)).members); toast(`${m.name} removed`); } catch (err) { fail(err); e.target.disabled = false; }
+        } }, "Remove"))),
+    h("div.team-cols",
+      h("div.team-areas", h("div.team-head", "Can open"), h("span.dlg-hint", "The games' feedback (always)"), ...Object.keys(areaNames).map((a) => areaBox(m, a))),
+      h("div.team-areas", h("div.team-head", "Games"), ...gameBoxes(m))))) : [h("li.dlg-hint", "Only you so far.")]));
   const who = h("input.dlg-input", { type: "text", required: true, placeholder: "steamcommunity.com/id/… or a profile name", "aria-label": "Steam profile" });
   const add = h("button.btn.primary", { type: "submit" }, "Add");
   const form = h("form", h("h3", "Team"),
-    h("p.dlg-sub", "Who else can sign in here with Steam, and what they can open. Changes count at once."),
+    h("p.dlg-sub", "Who else can sign in here with Steam, what they can open and which games. Changes count at once; View as shows you their dashboard."),
     list,
     h("label.dlg-label", "Add someone", who),
     h("p.dlg-hint", "Their Steam profile link (on their profile: right-click, Copy Page URL), SteamID64 or custom profile name."),
@@ -1097,18 +1122,19 @@ function renderGames() {
   const researchItem = (g) => h("button.g-item", { type: "button", title: g.name, "aria-current": String(!state.home && state.game?.appId === g.appId), onclick: () => pickGame(g.appId) },
     g.capsule ? h("img.g-thumb", { src: g.capsule, alt: "", loading: "lazy" }) : h("span.g-thumb"),
     h("span.g-name", g.name, h("span.g-sub", researchStatus(g))));
-  const add = () => h("button.g-item.g-add", { type: "button", onclick: askResearch }, h("span.g-thumb.g-all", "+"), h("span.g-name", "Add a research game", h("span.g-sub", "another studio's game, to learn from")));
+  // Adding a research game is a save every game shares: not for someone limited to some games.
+  const add = () => state.games != null || !can("edit") || VIEW_AS ? null : h("button.g-item.g-add", { type: "button", onclick: askResearch }, h("span.g-thumb.g-all", "+"), h("span.g-name", "Add a research game", h("span.g-sub", "another studio's game, to learn from")));
   // Ungrouped research games under "Research", then each group under its own heading.
   const groups = [...new Set(research.map((g) => g.group))].sort((a, b) => (a || "").localeCompare(b || ""));
   // Status and Market aren't about one of your games, so they get their own card above the games.
   const mkt = can("market") ? market() : null, crs = can("creators") ? creators() : null, dat = can("gamedata") ? data() : null;
-  document.getElementById("fb-studio-side").replaceChildren(h("div.side-label", "Studio"), uptime(), mkt, crs);
-  document.getElementById("fb-games-side").replaceChildren(h("div.side-label", "Games"), home(), dat, ...games.map(item));
+  document.getElementById("fb-studio-side").replaceChildren(...[h("div.side-label", "Studio"), uptime(), mkt, crs].filter(Boolean));
+  document.getElementById("fb-games-side").replaceChildren(...[h("div.side-label", "Games"), home(), dat, ...games.map(item)].filter(Boolean));
   // Research games go in their own card at the bottom, under the views.
   document.getElementById("fb-research-side").replaceChildren(
     ...groups.flatMap((name) => [h("div.side-label", name ? `Research · ${name}` : "Research"), ...research.filter((g) => g.group === name).map(researchItem)]),
-    add());
-  document.getElementById("fb-games-strip").replaceChildren(uptime(), can("market") ? market() : null, can("creators") ? creators() : null, home(), can("gamedata") ? data() : null, ...games.map(item), ...research.map(researchItem), add());
+    ...[add()].filter(Boolean));
+  document.getElementById("fb-games-strip").replaceChildren(...[uptime(), can("market") ? market() : null, can("creators") ? creators() : null, home(), can("gamedata") ? data() : null, ...games.map(item), ...research.map(researchItem), add()].filter(Boolean));
 }
 
 async function pickGame(appId) {
@@ -3933,7 +3959,7 @@ const gd = { app: "all", test: "all", list: null, next: null, apps: [], error: n
 
 // One of the owner's endpoints. A sign-in that ran out (or isn't the owner's) shows the sign-in.
 async function adminGet(path) {
-  const res = await fetch(`${ADMIN}/${path}`, { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(30000) });
+  const res = await fetch(`${ADMIN}/${path}`, { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(30000), headers: asHeaders() });
   if ((res.status === 401 || res.status === 403) && !(await notAllowed(res))) {
     gd.list = null;
     locked(res.status === 401 ? "expired" : "notAdmin");
@@ -3945,7 +3971,7 @@ async function adminGet(path) {
 // A write to the admin API (POST, PUT or DELETE, with a JSON body), signed in like adminGet.
 async function adminSend(path, method, body, timeout = 120000) {
   const res = await fetch(`${ADMIN}/${path}`, { method, credentials: "include", cache: "no-store", signal: AbortSignal.timeout(timeout),
-    headers: body === undefined ? {} : { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+    headers: asHeaders(body === undefined ? {} : { "Content-Type": "application/json" }), body: body === undefined ? undefined : JSON.stringify(body) });
   if ((res.status === 401 || res.status === 403) && !(await notAllowed(res))) {
     gd.list = null;
     locked(res.status === 401 ? "expired" : "notAdmin");
@@ -4174,7 +4200,7 @@ async function askPlayers() {
       keys.forEach((key) => gdAsking.add(key));
       try {
         const res = await fetch(`${ADMIN}/players`, { method: "POST", credentials: "include", cache: "no-store", signal: AbortSignal.timeout(20000),
-          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ steamids: batch, app_id: game.appId }) });
+          headers: asHeaders({ "Content-Type": "application/json" }), body: JSON.stringify({ steamids: batch, app_id: game.appId }) });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const found = (await res.json()).players || {};
         batch.forEach((id) => gdPlayers.set(playerKey(game.appId, id), found[id] || null));

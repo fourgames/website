@@ -110,7 +110,7 @@ def test_only_the_owner_signed_in_from_the_site(tmp_path, path):
         assert response.status in (200, 404), await response.text()  # (the session doesn't exist)
         assert response.headers["Access-Control-Allow-Origin"] == SITE
         assert response.headers["Access-Control-Allow-Credentials"] == "true"
-        assert response.headers["Vary"] == "Origin, Cookie"
+        assert response.headers["Vary"] == "Origin, Cookie, X-View-As"
         assert not w.github.calls or w.github.calls[-1]["path"].startswith("/repos/fourgames/")
         # Nobody has admin rights without GAMEDATA_ADMIN_STEAMIDS: see the next test.
     run(tmp_path, steps, **ADMIN)
@@ -214,6 +214,97 @@ def test_what_a_team_member_may_open(tmp_path):
     run(tmp_path, steps, **ADMIN)
 
 
+def test_a_team_member_limited_to_some_games(tmp_path):
+    files = {
+        "index.json": {"schemaVersion": 1, "games": [{"appId": 10, "name": "Ten"}, {"appId": 20, "name": "Twenty"}], "status": {"x": 1}},
+        "sales.json": {"highwatermark": "1", "days": {"2026-01-01": {"10": {"gross": 1}, "20": {"gross": 2}}, "2026-01-02": {"20": {"gross": 3}}},
+                       "apps": {"10": "Ten", "20": "Twenty"}},
+        "wishlists.json": {"apps": {"10": {"days": {}}, "20": {"days": {}}}},
+        "cleared.json": {"10": {"I1": {"as": "fixed"}}, "20": {"I2": {"as": "fixed"}}},
+        "refunds.json": {"packages": {}},
+    }
+    puts = []
+
+    def answer(call):
+        name = call["path"].split("/contents/", 1)[-1]
+        if call["method"] == "PUT":
+            puts.append(call["body"])
+            return 200, {"commit": {"sha": SHA}, "content": {"sha": "new"}}, {}
+        if "/contents/" in call["path"] and name in files:
+            content = base64.b64encode(json.dumps(files[name]).encode()).decode()
+            return 200, {"name": name, "path": name, "sha": SHA, "type": "file", "content": content,
+                         "encoding": "base64", "download_url": "x"}, {"ETag": '"e"'}
+        if "/contents/games/" in call["path"]:
+            return 200, {"name": name, "content": base64.b64encode(b"{}").decode(), "sha": "g"}, {}
+        return 404, {"message": "Not Found"}, {}
+
+    async def steps(w):
+        w.github.answer = answer
+        team = "/gamedata/v1/admin/team"
+        w.steam.profiles["samuel"] = (FRIEND, "Samuel")
+        owner = await w.sign_in()
+        friend = await w.sign_in(steamid=FRIEND)
+        friend_pid = make_pid(ENV["GAMEDATA_PEPPER"], FRIEND)
+        await w.client.post(team, json={"who": "samuel"}, headers=w.page(owner))
+        response = await w.client.put(f"{team}/{friend_pid}", json={"games": [10], "areas": ["sales", "edit", "gamedata"]},
+                                      headers=w.page(owner))
+        member = (await response.json())["members"][0]
+        assert member["games"] == [10] and member["areas"] == ["sales", "gamedata", "edit"]
+
+        async def read(name, cookie=friend, **headers):
+            response = await w.client.get(f"{GH}/feedback-data/contents/{name}?ref=main", headers=w.page(cookie, **headers))
+            body = await response.json()
+            return response.status, (json.loads(base64.b64decode(body["content"])) if response.status == 200 else body)
+
+        assert (await read("index.json"))[1]["games"] == [{"appId": 10, "name": "Ten"}]
+        status, sales = await read("sales.json")
+        assert sales["days"] == {"2026-01-01": {"10": {"gross": 1}}} and sales["apps"] == {"10": "Ten"}
+        assert (await read("wishlists.json"))[1] == {"apps": {"10": {"days": {}}}}
+        assert (await read("cleared.json"))[1] == {"10": {"I1": {"as": "fixed"}}}
+        assert (await read("games/10.json"))[0] == 200
+        assert (await read("games/20.json"))[1]["error"] == "not_allowed"
+        assert (await read("refunds.json"))[1]["error"] == "not_allowed"
+        # The owner sees it all.
+        assert len((await read("index.json", owner))[1]["games"]) == 2
+        # Their save is merged: their game's entries from them, the rest as it is.
+        sent = {"10": {"I1": {"as": "fixed"}, "I3": {"as": "wontfix"}}, "20": {}}
+        put = {"message": "m", "branch": "main", "sha": SHA,
+               "content": base64.b64encode(json.dumps(sent).encode()).decode()}
+        response = await w.client.put(f"{GH}/feedback-data/contents/cleared.json", json=put, headers=w.page(friend))
+        assert response.status == 200, await response.text()
+        saved = json.loads(base64.b64decode(puts[-1]["content"]))
+        assert saved == {"10": sent["10"], "20": {"I2": {"as": "fixed"}}}
+        # Out of date: 409, so the dashboard reads again.
+        response = await w.client.put(f"{GH}/feedback-data/contents/cleared.json", json={**put, "sha": "f" * 40}, headers=w.page(friend))
+        assert response.status == 409
+        response = await w.client.put(f"{GH}/feedback-data/contents/credit.json", json=put, headers=w.page(friend))
+        assert response.status == 403
+
+        # Game data: only their games' sessions.
+        response = await w.client.get("/gamedata/v1/admin/sessions?app_id=20", headers=w.page(friend))
+        assert response.status == 403
+        response = await w.client.get("/gamedata/v1/admin/sessions", headers=w.page(friend))
+        assert response.status == 200
+        response = await w.client.post("/gamedata/v1/admin/players", json={"steamids": [], "app_id": 20}, headers=w.page(friend))
+        assert response.status == 403
+
+        # The owner's "View as": the member's view, and nothing saved.
+        view = {"X-View-As": friend_pid}
+        me = await (await w.client.get("/gamedata/v1/admin/me", headers=w.page(owner, **view))).json()
+        assert me["owner"] is False and me["games"] == [10] and me["preview"] == "Samuel"
+        assert (await read("index.json", owner, **view))[1]["games"] == [{"appId": 10, "name": "Ten"}]
+        response = await w.client.put(f"{GH}/feedback-data/contents/cleared.json", json=put, headers=w.page(owner, **view))
+        assert (response.status, (await response.json())["message"]) == (403, "a preview: nothing is changed")
+        # The team list still opens while previewing; a friend can't view as anyone.
+        assert (await w.client.get(team, headers=w.page(owner, **view))).status == 200
+        me = await (await w.client.get("/gamedata/v1/admin/me", headers=w.page(friend, **view))).json()
+        assert me["preview"] is None
+        # Every game again.
+        await w.client.put(f"{team}/{friend_pid}", json={"games": None}, headers=w.page(owner))
+        assert len((await read("index.json"))[1]["games"]) == 2
+    run(tmp_path, steps, **ADMIN)
+
+
 def test_the_team_survives_a_restart(tmp_path):
     async def add(w):
         w.steam.profiles[FRIEND] = (FRIEND, "Sam")
@@ -245,7 +336,7 @@ def test_preflight(tmp_path):
         assert response.headers["Access-Control-Allow-Origin"] == SITE
         assert response.headers["Access-Control-Allow-Credentials"] == "true"
         assert "PUT" in response.headers["Access-Control-Allow-Methods"]
-        assert response.headers["Access-Control-Allow-Headers"] == "Content-Type"
+        assert response.headers["Access-Control-Allow-Headers"] == "Content-Type, X-View-As"
         response = await w.client.options(f"{GH}/feedback-data/contents/cleared.json", headers={
             "Origin": "https://evil.example", "Access-Control-Request-Method": "PUT"})
         assert "Access-Control-Allow-Origin" not in response.headers

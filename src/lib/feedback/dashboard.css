@@ -2966,3 +2966,21 @@
 	gap: 6px;
 	cursor: pointer;
 }
+.fb-dialog .team-actions {
+	display: flex;
+	gap: 12px;
+}
+.fb-dialog .team-cols {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+	gap: 4px 20px;
+}
+.fb-dialog .team-head {
+	font-weight: 600;
+	font-size: 0.8rem;
+	margin-top: 4px;
+}
+.fb #fb-account .view-as {
+	color: var(--fb-text, inherit);
+	font-weight: 600;
+}

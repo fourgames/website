@@ -41,6 +41,7 @@ The logs show the first 8 characters of the admin's pid, paths and sizes; never 
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import logging
 import os
@@ -126,6 +127,8 @@ AREAS = {
     "creators": "Creators and outreach",
     "edit": "Change things (mark fixed, credit, ideas, emails)",
 }
+VIEW_AS = "X-View-As"
+VIEWER = web.RequestKey("viewer", dict) if hasattr(web, "RequestKey") else "viewer"
 SALES_FILES = re.compile(r"^github/feedback-data/contents/(sales|wishlists|steamworks|traffic)\.json$")
 
 
@@ -165,8 +168,13 @@ class Team:
         os.replace(temp, self.path)
 
     def list(self) -> list[dict[str, Any]]:
-        return sorted(({"id": pid, **m, "areas": self.areas(pid)} for pid, m in self.members.items()),
+        return sorted(({"id": pid, **m, "areas": self.areas(pid), "games": self.games(pid)} for pid, m in self.members.items()),
                       key=lambda m: m.get("added", 0))
+
+    def games(self, pid: str) -> list[int] | None:
+        """The app ids they may see, None for every game."""
+        got = self.members.get(pid, {}).get("games")
+        return None if got is None else sorted({g for g in got if isinstance(g, int) and not isinstance(g, bool)})
 
     def areas(self, pid: str) -> list[str]:
         got = self.members.get(pid, {}).get("areas")
@@ -193,16 +201,50 @@ def require_admin(request: web.Request, areas: bool = True) -> str:
         log.info("admin call from %s, who isn't an admin", short(pid))
         raise Refused(403, "not_admin", "this Steam account isn't one of the owner's")
     W.check_rate(limits.admin_pid, pid, f"admin calls for {short(pid)}")
-    if areas and pid not in request.app[W.ADMIN_PIDS]:
+    owner = pid in request.app[W.ADMIN_PIDS]
+    team = request.app[W.TEAM]
+    # The owner previewing a team member's view (the dashboard's "View as"): treated as them, and
+    # nothing they do is saved.
+    view_as = request.headers.get(VIEW_AS, "").strip()
+    if owner and view_as and areas:
+        if view_as not in team:
+            raise Refused(404, "not_on_team", "that person isn't on the team any more")
+        request[VIEWER] = {"pid": view_as, "owner": False, "preview": True}
+    else:
+        request[VIEWER] = {"pid": pid, "owner": owner, "preview": False}
+    viewer = request[VIEWER]
+    if areas and not viewer["owner"]:
         # A team member: only the areas the owner gave them.
         path = W.bare_path(request.path).removeprefix(W.ADMIN_PREFIX)
-        areas = request.app[W.TEAM].areas(pid)
+        given = team.areas(viewer["pid"])
         area = area_of(path)
-        if area and area not in areas:
+        if area and area not in given:
             raise Refused(403, "not_allowed", f"you don't have access to {AREAS[area].split(' (')[0].lower()}")
-        if request.method not in ("GET", "HEAD") and path != "players" and "edit" not in areas:
-            raise Refused(403, "not_allowed", "you can look here, but not change things")
+        if request.method not in ("GET", "HEAD") and path != "players":
+            if viewer["preview"]:
+                raise Refused(403, "not_allowed", "a preview: nothing is changed")
+            if "edit" not in given:
+                raise Refused(403, "not_allowed", "you can look here, but not change things")
     return pid
+
+
+def allowed_games(request: web.Request) -> frozenset[int] | None:
+    """The app ids the signed-in person (or the one the owner views as) may see: None for every
+    game. A demo comes with its game (GAMEDATA_DEMO_APP_IDS)."""
+    viewer = request.get(VIEWER) or {}
+    if viewer.get("owner", True):
+        return None
+    games = request.app[W.TEAM].games(viewer["pid"])
+    if games is None:
+        return None
+    demos = {demo for demo, game in request.app[W.CONFIG].demo_of.items() if game in games}
+    return frozenset(games) | demos
+
+
+def check_game(request: web.Request, app_id: object) -> None:
+    games = allowed_games(request)
+    if games is not None and app_id not in games:
+        raise Refused(403, "not_allowed", "you don't have access to this game")
 
 
 def require_owner(request: web.Request) -> str:
@@ -213,11 +255,14 @@ def require_owner(request: web.Request) -> str:
 
 
 async def me(request: web.Request) -> web.Response:
-    pid = require_admin(request)
+    require_admin(request)
     claims = W.cookie_claims(request) or {}
-    owner = pid in request.app[W.ADMIN_PIDS]
-    return W.ok({"admin": True, "owner": owner, "until": claims.get("e"),
-                 "areas": list(AREAS) if owner else request.app[W.TEAM].areas(pid)})
+    viewer = request[VIEWER]
+    team = request.app[W.TEAM]
+    games = None if viewer["owner"] else team.games(viewer["pid"])
+    return W.ok({"admin": True, "owner": viewer["owner"], "until": claims.get("e"),
+                 "areas": list(AREAS) if viewer["owner"] else team.areas(viewer["pid"]), "games": games,
+                 "preview": team.members[viewer["pid"]]["name"] if viewer["preview"] else None})
 
 
 # The team
@@ -264,13 +309,24 @@ async def team_update(request: web.Request) -> web.Response:
     members = request.app[W.TEAM]
     if pid not in members:
         raise Refused(404, "not_on_team", "not on the team")
-    body = await read_json(request, 4 * KB, 4 * KB, require_json_type=True)
-    areas = body.get("areas")
-    if not isinstance(areas, list) or not all(a in AREAS for a in areas):
-        raise Refused(400, "bad_request", f'send {{"areas": [...]}}, each one of {", ".join(AREAS)}')
-    members.members[pid]["areas"] = [a for a in AREAS if a in areas]
+    body = await read_json(request, 16 * KB, 16 * KB, require_json_type=True)
+    if not body or not set(body) <= {"areas", "games"}:
+        raise Refused(400, "bad_request", 'send {"areas": [...]} and/or {"games": [app ids] or null}')
+    member = members.members[pid]
+    if "areas" in body:
+        areas = body["areas"]
+        if not isinstance(areas, list) or not all(a in AREAS for a in areas):
+            raise Refused(400, "bad_request", f'areas: a list, each one of {", ".join(AREAS)}')
+        member["areas"] = [a for a in AREAS if a in areas]
+    if "games" in body:
+        games = body["games"]
+        if games is not None and (not isinstance(games, list) or len(games) > 500 or not all(
+                isinstance(g, int) and not isinstance(g, bool) and 0 < g < 10**10 for g in games)):
+            raise Refused(400, "bad_request", "games: a list of Steam app ids, or null for every game")
+        member["games"] = None if games is None else sorted(set(games))
     members.save()
-    log.info("%s gave %s: %s", short(owner), short(pid), ", ".join(members.members[pid]["areas"]) or "the games only")
+    log.info("%s gave %s: %s; games %s", short(owner), short(pid), ", ".join(members.areas(pid)) or "the feedback only",
+             "all" if members.games(pid) is None else len(members.games(pid)))
     return W.ok({"members": members.list()})
 
 
@@ -370,6 +426,112 @@ def github_message(body: bytes) -> str:
     return message[:300] if isinstance(message, str) else ""
 
 
+# A team member limited to some games gets the shared data files cut down to those games, and
+# their saves merged into the rest (so they can't wipe what they can't see).
+def _keys(data: Any, ok) -> Any:
+    return {k: v for k, v in data.items() if ok(k)} if isinstance(data, dict) else {}
+
+
+def _apps(data: Any, ok) -> Any:
+    if isinstance(data, dict):
+        data = {**data, "apps": _keys(data.get("apps"), ok)}
+    return data
+
+
+def _game_list(data: Any, games: frozenset[int]) -> Any:
+    if isinstance(data, dict) and isinstance(data.get("games"), list):
+        data = {**data, "games": [g for g in data["games"] if isinstance(g, dict) and g.get("appId") in games]}
+    return data
+
+
+def _sales(data: Any, ok) -> Any:
+    if not isinstance(data, dict):
+        return data
+    days = {d: _keys(apps, ok) for d, apps in (data.get("days") or {}).items()}
+    return {**data, "days": {d: apps for d, apps in days.items() if apps}, "apps": _keys(data.get("apps"), ok)}
+
+
+CUT_DOWN = {
+    "index": lambda data, games, ok: _game_list(data, games),
+    "research-index": lambda data, games, ok: _game_list(data, games),
+    "cleared": lambda data, games, ok: _keys(data, ok),
+    "competitors": lambda data, games, ok: _keys(data, ok),
+    "bundles": lambda data, games, ok: _keys(data, ok),
+    "research": lambda data, games, ok: _keys(data, ok),
+    "sales": lambda data, games, ok: _sales(data, ok),
+    "wishlists": lambda data, games, ok: _apps(data, ok),
+    "traffic": lambda data, games, ok: _apps(data, ok),
+    "steamworks": lambda data, games, ok: _apps(data, ok),
+    "credit": lambda data, games, ok: data,
+}
+# The files kept per game ({app id: …}) that a game-limited team member may save to.
+MERGED = frozenset({"cleared", "competitors", "bundles", "research"})
+
+
+def key_ok(games: frozenset[int]):
+    return lambda key: isinstance(key, str) and key.isdigit() and int(key) in games
+
+
+def file_json(meta: dict[str, Any]) -> Any:
+    return json.loads(base64.b64decode(meta.get("content") or ""))
+
+
+async def read_file(github: GitHub, url: str) -> tuple[int, dict[str, Any] | None, Any]:
+    """(status, contents meta, parsed file) of a data file, read in full (a big one from its
+    download link) so it can be cut down or merged."""
+    status, _, data = await ask_github(github, "GET", url, {"Accept": "application/vnd.github.object+json"})
+    if status != 200:
+        return status, None, None
+    meta = json.loads(data)
+    if not meta.get("content") and meta.get("download_url"):
+        raw_status, _, raw = await ask_github(github, "GET", meta["download_url"], {"Accept": "application/vnd.github.raw"})
+        if raw_status != 200:
+            raise Refused(502, "github_unavailable", f"GitHub had a problem (HTTP {raw_status}); try again")
+        return status, meta, json.loads(raw)
+    return status, meta, file_json(meta)
+
+
+def encode(value: Any) -> str:
+    return base64.b64encode((json.dumps(value, indent=1, ensure_ascii=False) + "\n").encode()).decode()
+
+
+async def limited_file(request: web.Request, games: frozenset[int], name: str, url: str) -> web.Response:
+    """A data file, read for a game-limited team member: cut down to their games."""
+    github = github_of(request)
+    status, meta, data = await read_file(github, url)
+    if meta is None:
+        if status == 404:
+            raise Refused(404, "not_found", "no such file yet")
+        raise Refused(502, "github_unavailable", f"GitHub had a problem (HTTP {status}); try again")
+    data = CUT_DOWN[name](data, games, key_ok(games))
+    content = encode(data)
+    out = {k: meta.get(k) for k in ("name", "path", "sha", "type")}
+    out.update({"content": content, "encoding": "base64", "size": len(content), "download_url": None})
+    return web.json_response(out, headers={"Cache-Control": "no-store"})
+
+
+async def merged_save(request: web.Request, games: frozenset[int], name: str, path: str,
+                      body: dict[str, Any]) -> dict[str, Any]:
+    """A game-limited team member's save: their games' entries from what they sent, everything
+    else as it is on GitHub now. 409 when the file changed since they read it (the dashboard reads
+    it again and retries)."""
+    github = github_of(request)
+    url = f"{github.base}/repos/{GITHUB_OWNER}/feedback-data/{path}?ref=main"
+    status, meta, current = await read_file(github, url)
+    if status not in (200, 404):
+        raise Refused(502, "github_unavailable", f"GitHub had a problem (HTTP {status}); try again")
+    sha = meta.get("sha") if meta else None
+    if body.get("sha") != sha:
+        raise Refused(409, "changed", "the file changed in the meantime; try again")
+    try:
+        sent = file_json(body)
+    except ValueError:
+        raise Refused(400, "bad_request", "content must be base64 of a JSON object") from None
+    ok = key_ok(games)
+    merged = {**{k: v for k, v in (current or {}).items() if not ok(k)}, **_keys(sent, ok)}
+    return {**body, "content": encode(merged), **({"sha": sha} if sha else {})}
+
+
 async def github_proxy(request: web.Request) -> web.StreamResponse:
     pid = require_admin(request)
     github = github_of(request)
@@ -379,6 +541,22 @@ async def github_proxy(request: web.Request) -> web.StreamResponse:
         raise Refused(404, "not_proxied", "the dashboard's proxy doesn't forward that")
     query = allowed(request.method, repo, path, request.rel_url.query)
     body = await save_body(request) if request.method == "PUT" else None
+    games = allowed_games(request)
+    file = DATA_FILE.match(path) if repo == "feedback-data" else None
+    if games is not None and file:
+        name = file.group(1)
+        if name.startswith("games/"):
+            check_game(request, int(name[len("games/"):]))
+        elif request.method == "GET":
+            if name not in CUT_DOWN:
+                raise Refused(403, "not_allowed", "you don't have access to this file")
+            url = f"{github.base}/repos/{GITHUB_OWNER}/{repo}/{path}" + (f"?{urlencode(query)}" if query else "")
+            log.info("github GET %s/%s for %s, cut down to %d games", repo, path, short(pid), len(games))
+            return await limited_file(request, games, name, url)
+        elif name in MERGED:
+            body = await merged_save(request, games, name, path, body)
+        else:
+            raise Refused(403, "not_allowed", "only the owner can change this")
 
     accept = request.headers.get("Accept", "")
     headers = {"Accept": accept if accept in ACCEPT else "application/vnd.github+json"}
@@ -497,10 +675,14 @@ def list_query(request: web.Request) -> dict[str, Any]:
 async def sessions(request: web.Request) -> web.Response:
     pid = require_admin(request)
     store = request.app[W.STORE]
-    rows, more = store.list_sessions(**list_query(request))
+    query = list_query(request)
+    games = allowed_games(request)
+    if query["app_id"] is not None:
+        check_game(request, query["app_id"])
+    rows, more = store.list_sessions(**query, app_ids=None if games is None else sorted(games))
     log.info("sessions list for %s: %d", short(pid), len(rows))
-    return W.ok({"sessions": rows, "next": f"{more[0]}:{more[1]}" if more else None,
-                 "apps": store.session_apps()})
+    apps = [a for a in store.session_apps() if games is None or a["app_id"] in games]
+    return W.ok({"sessions": rows, "next": f"{more[0]}:{more[1]}" if more else None, "apps": apps})
 
 
 async def one_session(request: web.Request) -> dict[str, Any]:
@@ -513,6 +695,7 @@ async def one_session(request: web.Request) -> dict[str, Any]:
         raise Refused(413, "too_large", "this session's events are too large to put together here") from None
     if found is None:
         raise Refused(404, "not_found", "no session with that id")
+    check_game(request, found.get("app_id"))
     return found
 
 
@@ -546,6 +729,8 @@ async def players(request: web.Request) -> web.Response:
     app_id = body.get("app_id")
     if app_id is not None and (not isinstance(app_id, int) or isinstance(app_id, bool) or not 0 < app_id < 10**10):
         raise Refused(400, "bad_request", "app_id must be a Steam app id")
+    if allowed_games(request) is not None:
+        check_game(request, app_id)
     pepper = request.app[W.CONFIG].pepper
     by_pid: dict[str, str] = {}
     for index, value in enumerate(steamids):

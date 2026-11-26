@@ -2999,6 +2999,10 @@
 .fb-dialog .team-chip:disabled {
 	cursor: default;
 }
+.fb-dialog .team-busy .team-edit {
+	opacity: 0.6;
+	pointer-events: none;
+}
 .fb-dialog .team-sub {
 	font-size: 0.75rem;
 	color: var(--fb-muted);

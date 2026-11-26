@@ -354,10 +354,18 @@ function teamDialog() {
   const list = h("ul.team-list");
   const error = h("p.dlg-error", { hidden: true });
   const fail = (err) => { error.textContent = err.name === "TimeoutError" ? "The server didn't answer; try again." : err.message; error.hidden = false; };
-  const save = async (m, change, el) => {
-    el.disabled = true;
+  // One save at a time, each worked out from the member as the server last said (so quick clicks
+  // can't overwrite each other); the person's box is dimmed meanwhile.
+  let busy = false;
+  const save = async (m, change) => {
+    if (busy) return;
+    busy = true;
     error.hidden = true;
-    try { show((await teamApi("PUT", `/${m.id}`, change)).members); } catch (err) { fail(err); el.disabled = false; }
+    list.classList.add("team-busy");
+    const now = members.find((x) => x.id === m.id) || m;
+    try { show((await teamApi("PUT", `/${m.id}`, typeof change === "function" ? change(now) : change)).members); }
+    catch (err) { fail(err); show(members); }
+    finally { busy = false; list.classList.remove("team-busy"); }
   };
   // Short names for the chips; the server's longer ones are the tooltips. Grouped like the sidebar:
   // what they see of each game, and the studio's own pages.
@@ -368,34 +376,45 @@ function teamDialog() {
   const research = () => (state.index?.research || []).map((g) => [g.appId, g.name]);
   const nameOf = (id) => [...own(), ...research()].find(([i]) => i === id)?.[1];
   // Admin: every area, changes included, and every game (managing the team stays yours).
+  // No games ticked: nothing of the games at all (Feedback off).
+  const hasGames = (m) => m.games == null || m.games.length > 0;
   const isAdmin = (m) => m.games == null && Object.keys(areaNames).every((a) => m.areas.includes(a));
   // One line: what they see of the games, which games, the studio pages, and whether they can change things.
   const summary = (m) => {
     if (isAdmin(m)) return "Admin: everything";
     const studio = STUDIO_AREAS.filter((a) => m.areas.includes(a)).map((a) => SHORT[a]);
-    return [["Feedback", ...GAME_AREAS.filter((a) => m.areas.includes(a)).map((a) => SHORT[a])].join(", "),
-      m.games == null ? "all games" : !m.games.length ? "no games yet" : m.games.length <= 2 ? m.games.map((id) => nameOf(id) || id).join(", ") : plural(m.games.length, "game"),
-      studio.length ? `Studio: ${studio.join(", ")}` : null,
+    const games = hasGames(m) ? [["Feedback", ...GAME_AREAS.filter((a) => m.areas.includes(a)).map((a) => SHORT[a])].join(", "),
+      m.games == null ? "all games" : m.games.length <= 2 ? m.games.map((id) => nameOf(id) || id).join(", ") : plural(m.games.length, "game")] : [];
+    if (!games.length && !studio.length) return "Nothing yet: click to choose";
+    return [...games, studio.length ? `Studio: ${studio.join(", ")}` : null,
       m.areas.includes("edit") ? "can change things" : "view only"].filter(Boolean).join(" · ");
   };
   const editor = (m) => {
-    const areas = (area) => (e) => save(m, { areas: Object.keys(areaNames).filter((a) => a === area ? !m.areas.includes(a) : m.areas.includes(a)) }, e.currentTarget);
-    const games = (id) => (e) => save(m, { games: m.games.includes(id) ? m.games.filter((g) => g !== id) : [...m.games, id] }, e.currentTarget);
-    const gameChips = (rows) => rows.map(([id, name]) => chip(name, m.games.includes(id), games(id)));
+    const flip = (list, x) => list.includes(x) ? list.filter((y) => y !== x) : [...list, x];
+    const areas = (area) => () => save(m, (now) => ({ areas: flip(now.areas, area) }));
+    const ownIds = () => own().map(([id]) => id);
+    // A game: ticking off the last one leaves no games (Feedback off), never all of them.
+    const games = (id) => () => save(m, (now) => ({ games: flip(now.games ?? ownIds(), id) }));
+    const gameChips = (rows) => rows.map(([id, name]) => chip(name, m.games == null || m.games.includes(id), games(id)));
     const picked = research().filter(([id]) => m.games?.includes(id)).length;
-    const admin = h("label.team-switch.team-admin", h("input", { type: "checkbox", checked: isAdmin(m), onchange: (e) =>
-      save(m, e.target.checked ? { areas: Object.keys(areaNames), games: null } : { areas: [] }, e.target) }),
+    const admin = h("label.team-switch.team-admin", h("input", { type: "checkbox", checked: isAdmin(m), onchange: () =>
+      save(m, (now) => isAdmin(now) ? { areas: [], games: [] } : { areas: Object.keys(areaNames), games: null }) }),
       h("span", "Admin ", h("span.dlg-hint", "(sees and changes everything; only you manage the team)")));
     if (isAdmin(m)) return h("div.team-edit", admin);
+    const on = hasGames(m);
+    // Feedback is the games' part as a whole: off takes away the games (and their sales and game
+    // data); on gives your own games back, to trim below.
+    const feedback = chip("Feedback", on, () => save(m, (now) => hasGames(now)
+      ? { games: [], areas: now.areas.filter((a) => !GAME_AREAS.includes(a)) } : { games: ownIds() }), "The games' reviews, bugs and ideas");
     return h("div.team-edit", admin,
       h("div.team-head", "Games"),
-      h("div.team-chips", chip("Feedback", true, null, "The games' reviews, bugs and ideas: always on"),
-        ...GAME_AREAS.map((a) => chip(SHORT[a], m.areas.includes(a), areas(a), areaNames[a]))),
-      h("div.team-sub", "Which games"),
-      h("div.team-chips", chip("All games", m.games == null, (e) => save(m, { games: m.games == null ? [] : null }, e.currentTarget), "Every game, new ones too"),
-        ...(m.games == null ? [] : gameChips(own()))),
-      m.games == null || !research().length ? null : h("details.team-more", picked ? { open: true } : null,
-        h("summary.dlg-hint", `Research games (${research().length})`), h("div.team-chips", ...gameChips(research()))),
+      h("div.team-chips", feedback, ...(on ? GAME_AREAS.map((a) => chip(SHORT[a], m.areas.includes(a), areas(a), areaNames[a])) : [])),
+      on ? h("div.team-sub", "Which games") : null,
+      on ? h("div.team-chips", chip("All games", m.games == null, () => save(m, (now) => ({ games: now.games == null ? ownIds() : null })),
+        m.games == null ? "Every game, new ones too: click to pick games instead" : "Every game, new ones too"),
+        ...gameChips(own())) : null,
+      on && research().length ? h("details.team-more", picked ? { open: true } : null,
+        h("summary.dlg-hint", `Research games (${research().length})`), h("div.team-chips", ...gameChips(research()))) : null,
       h("div.team-head", "Studio"),
       h("div.team-chips", ...STUDIO_AREAS.map((a) => chip(SHORT[a], m.areas.includes(a), areas(a), areaNames[a]))),
       h("label.team-switch", h("input", { type: "checkbox", checked: m.areas.includes("edit"), onchange: areas("edit") }),
@@ -789,6 +808,17 @@ async function init() {
   else if (wanted === "creators" && can("creators")) pickCreators();
   else if (games.some((g) => g.appId === Number(wanted))) pickGame(Number(wanted));
   else if (games.length) pickHome(wanted === "all" && hash.get("tab") === "sales" && can("sales"));
+  // No games shared with this team member: their first studio page, or a note.
+  else if (can("market")) pickMarket();
+  else if (can("creators")) pickCreators();
+  else if (can("status") && !DATA_OVERRIDE) pickUptime();
+  else {
+    renderGames();
+    document.querySelector(".fb .side-views").hidden = true;
+    document.getElementById("fb-nav-top").hidden = true;
+    document.getElementById("fb-title").textContent = "Nothing here yet";
+    document.getElementById("fb-view").replaceChildren(h("p.empty", "Nothing's shared with you yet. Ask the owner to give you a game or a page."));
+  }
 }
 
 // Brand marks for the service cards: Steam, Discord and GitHub as in the site's Icon.vue, Claude
@@ -1171,12 +1201,16 @@ function renderGames() {
   const studio = [up, mkt, crs].filter(Boolean);
   document.getElementById("fb-studio-side").replaceChildren(...(studio.length ? [h("div.side-label", "Studio"), ...studio] : []));
   document.getElementById("fb-studio-side").hidden = !studio.length;
-  document.getElementById("fb-games-side").replaceChildren(...[h("div.side-label", "Games"), home(), dat, ...games.map(item)].filter(Boolean));
+  // A team member with no games shared: no Games card at all.
+  const anyGames = games.length || research.length;
+  document.getElementById("fb-games-side").replaceChildren(...(anyGames ? [h("div.side-label", "Games"), home(), dat, ...games.map(item)].filter(Boolean) : []));
+  document.getElementById("fb-games-side").hidden = !anyGames;
   // Research games go in their own card at the bottom, under the views.
   document.getElementById("fb-research-side").replaceChildren(
     ...groups.flatMap((name) => [h("div.side-label", name ? `Research · ${name}` : "Research"), ...research.filter((g) => g.group === name).map(researchItem)]),
     ...[add()].filter(Boolean));
-  document.getElementById("fb-games-strip").replaceChildren(...[can("status") ? uptime() : null, can("market") ? market() : null, can("creators") ? creators() : null, home(), can("gamedata") ? data() : null, ...games.map(item), ...research.map(researchItem), add()].filter(Boolean));
+  document.getElementById("fb-research-side").hidden = !document.getElementById("fb-research-side").childNodes.length;
+  document.getElementById("fb-games-strip").replaceChildren(...[can("status") ? uptime() : null, can("market") ? market() : null, can("creators") ? creators() : null, anyGames ? home() : null, anyGames && can("gamedata") ? data() : null, ...games.map(item), ...research.map(researchItem), add()].filter(Boolean));
 }
 
 async function pickGame(appId) {

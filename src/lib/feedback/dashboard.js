@@ -565,7 +565,6 @@ const ICONS = {
   updates: "M12 19V5M5 12l7-7 7 7M4 21h16",
   achievements: "M8 21h8M12 17v4M7 4h10v5a5 5 0 0 1-10 0zM17 5h3v2a3 3 0 0 1-3 3M7 5H4v2a3 3 0 0 0 3 3",
   bundles: "M16.5 9.4 7.5 4.2M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM3.3 7 12 12l8.7-5M12 22V12",
-  soon: "M6 11h4M8 9v4M15 12h.01M18 10h.01M17.32 5H6.68a4 4 0 0 0-3.98 3.59L2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.41-1.41A2 2 0 0 1 9.83 16h4.34a2 2 0 0 1 1.41.59L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3l-.7-7.41A4 4 0 0 0 17.32 5z",
   competitors: "M3 3v18h18M7 15l4-4 3 3 6-6",
   sales: "M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6",
   stats: "M3 3v18h18M7 16v-5M12 16V8M17 16v-8",
@@ -1499,7 +1498,7 @@ const NAV = [
   ["Players", [["issues", "Bugs"], ["suggestions", "Ideas"], ["loved", "Loved"], ["feed", "All posts"]]],
   ["Game", [["updates", "Updates"], ["achievements", "Achievements"], ["stats", "Steam stats"], ["media", "Media"], ["curators", "Curators"]]],
   ["Business", [["sales", "Sales"], ["bundles", "Bundles"], ["competitors", "Competitors"]]],
-  ["Later", [["more", "More data"], ["soon", "Coming soon"]]],
+  ["Later", [["more", "More data"]]],
 ];
 
 // A view's explanation, folded away so the view itself comes first; one click opens it.
@@ -1548,7 +1547,7 @@ function render() {
     return;
   }
   if (isResearch() && !RESEARCH_TABS.includes(state.tab)) state.tab = "issues";
-  if (state.tab === "sales" && !can("sales")) state.tab = "issues";
+  if ((state.tab === "sales" && !can("sales")) || !NAV.some(([, tabs]) => tabs.some(([id]) => id === state.tab))) state.tab = "issues";
   const nav = NAV.map(([group, tabs]) => [group, tabs.filter(([id]) => (!isResearch() || RESEARCH_TABS.includes(id)) && (id !== "sales" || can("sales")))]).filter(([, tabs]) => tabs.length);
   renderHeader();
   renderStats();
@@ -1561,7 +1560,6 @@ function render() {
     curators: state.game.curators?.list?.length || null,
     bundles: bundleWith().length || null,
     competitors: competitors().length || null,
-    soon: soonCount(),
     stats: belowAverage() || null,
     media: liveNow().length ? `${liveNow().length} live` : talk().filter((m) => m.at > now() - 7 * DAY).length || null,
   };
@@ -1570,13 +1568,13 @@ function render() {
   store.set(`seen:${state.game.appId}:${state.tab}`, now());
   const button = ([id, label]) =>
     h("button.nav-btn", { type: "button", "aria-current": String(state.tab === id), onclick: () => { state.tab = id; render(); } },
-      icon(id), h("span", label), id !== state.tab && hasNew(id) ? h("span.pc-new.nav-new", "New") : null, counts[id] != null ? h(`span.count${id === "media" && liveNow().length ? ".count-live" : id === "soon" ? ".count-soon" : id === "stats" ? ".count-bad" : ""}`, counts[id]) : null);
+      icon(id), h("span", label), id !== state.tab && hasNew(id) ? h("span.pc-new.nav-new", "New") : null, counts[id] != null ? h(`span.count${id === "media" && liveNow().length ? ".count-live" : id === "stats" ? ".count-bad" : ""}`, counts[id]) : null);
   // The side card lists the views under their group's name; the phone tabs keep them in one row,
   // with a gap between groups.
   document.getElementById("fb-nav-side").replaceChildren(...nav.flatMap(([group, tabs]) => [...(group ? [h("div.nav-group", group)] : []), ...tabs.map(button)]));
   document.getElementById("fb-nav-top").replaceChildren(...nav.flatMap(([, tabs], i) => [...(i ? [h("span.nav-gap")] : []), ...tabs.map(button)]));
   setHash();
-  const view = { issues: () => issueView("bug"), suggestions: () => issueView("suggestion"), loved: lovedView, updates: updatesView, media: mediaView, achievements: achievementsView, curators: curatorsView, stats: steamStatsView, bundles: bundlesView, competitors: competitorsView, sales: salesView, soon: soonView, more: moreView, feed: feedView }[state.tab]();
+  const view = { issues: () => issueView("bug"), suggestions: () => issueView("suggestion"), loved: lovedView, updates: updatesView, media: mediaView, achievements: achievementsView, curators: curatorsView, stats: steamStatsView, bundles: bundlesView, competitors: competitorsView, sales: salesView, more: moreView, feed: feedView }[state.tab]();
   document.getElementById("fb-view").replaceChildren(view);
 }
 
@@ -2194,30 +2192,6 @@ function setCompareWith(appId, fields, done) {
     if (!Object.keys(list).length) delete data[game];
     return data;
   }, `Feedback: compare with ${appId} ${fields ? "added" : "removed"} [skip ci]`, done);
-}
-
-// Ideas for later, each with what it would show and what it needs, so none gets forgotten. Nothing
-// here is collected yet.
-const SOON = [
-  {
-    title: "Data from inside the game",
-    why: "Reviews say what players think; this would show what they do.",
-    shows: ["Per player (those who say yes): their whole journey across sessions, so you see what kept a player going after something went wrong, and who your biggest fans are",
-      "A/B tests: two versions of a level, tutorial or price, and which keeps more players (bold changes show first: there are few players per version)",
-      "From everyone: where players quit, how long sessions last, crashes with Godot's error logs grouped like bugs, and hardware and settings"],
-    needs: "A small add-on in each Godot game and a place to receive the events. At first launch it asks once: \"Help make the game better? Share your gameplay with Four Games so we can see how people play. [Sure!] [Only anonymous stats]\". Yes: events carry a random ID per install (not the Steam ID). No: events carry no ID, nothing is saved on the player's computer and the server keeps no IP addresses, so they can't be linked to anyone. Plus a privacy policy page saying what's collected and how to have it deleted; worth a check by someone who knows EU privacy law before launch.",
-  },
-];
-const soonCount = () => SOON.length;
-
-function soonView() {
-  return h("div",
-    about( "Ideas for later: what each would show and what it needs. Nothing here is collected yet."),
-    ...SOON.map((idea) => h("div.card.soon",
-      h("h3", idea.title, h("span.count.count-soon", "Soon")),
-      h("p", idea.why),
-      h("ul.soon-list", ...idea.shows.map((line) => h("li", line))),
-      h("p.ov-calm", h("b", "Needs: "), idea.needs, idea.link ? [" ", h("a", { href: idea.link[0], target: "_blank", rel: "noopener" }, idea.link[1], " ↗")] : null))));
 }
 
 // Everything else the collector keeps, by topic, each folded away: numbers that aren't worth a view

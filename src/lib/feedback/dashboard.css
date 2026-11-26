@@ -2331,33 +2331,6 @@
 	color: var(--fb-negative);
 }
 
-/* Ideas for later (dashboard.js soonView) */
-.fb .count-soon {
-	padding: 0 6px;
-	border: 1px dashed var(--fb-muted);
-	border-radius: 99px;
-	font-size: 0.625rem;
-	text-transform: uppercase;
-	letter-spacing: 0.04em;
-}
-.fb .soon {
-	border: 1px dashed var(--fb-line);
-	box-shadow: none;
-}
-.fb .soon p {
-	margin: 0 0 6px;
-}
-.fb .soon h3 {
-	display: flex;
-	align-items: center;
-	gap: 8px;
-}
-.fb .soon-list {
-	margin: 0 0 8px;
-	padding-left: 18px;
-	color: var(--fb-ink-2);
-}
-
 /* Bundles (dashboard.js bundlesView): a capsule, then the name, details and what to do */
 .fb .bundle {
 	display: flex;

@@ -64,9 +64,19 @@ def cost(model_id, tokens_in, tokens_out):
 USAGE = {"input": 0, "output": 0, "calls": 0, "cost": 0.0, "tasks": {}}
 
 
+class Paused(Exception):
+    """Claude is paused for this run: the free credit is used up (billing.py)."""
+
+
+# Set by run.py before any call when billing.py says to stop: the reason, shown on the dashboard.
+PAUSED = None
+
+
 def _parse(task, **kwargs):
     """messages.parse on the newest Haiku at low effort, counting what the call used under `task` (a
     failed parse was still billed)."""
+    if PAUSED:
+        raise Paused(PAUSED)
     m = model()
     if m["effort"]:
         kwargs["output_config"] = {"effort": "low"}
@@ -84,6 +94,8 @@ def describe_error(error):
     """(message for the dashboard, whether retrying this run is pointless) for a failed Claude call."""
     import anthropic
 
+    if isinstance(error, Paused):
+        return str(error), True
     if isinstance(error, anthropic.BadRequestError) and "credit balance" in str(error):
         return "Out of Anthropic API credit.", True
     if isinstance(error, anthropic.AuthenticationError):

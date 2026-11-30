@@ -520,7 +520,7 @@ async def limited_file(request: web.Request, games: frozenset[int] | None, name:
     data = CUT_DOWN[name](data, games, key_ok(games) if games is not None else (lambda key: True))
     viewer = request[VIEWER]
     if name == "index" and isinstance(data, dict) and "status" not in request.app[W.TEAM].areas(viewer["pid"]):
-        data = {k: v for k, v in data.items() if k not in ("status", "creditAlert")}
+        data = {k: v for k, v in data.items() if k not in ("status", "creditAlert", "claudeBilling")}
     content = encode(data)
     out = {k: meta.get(k) for k in ("name", "path", "sha", "type")}
     out.update({"content": content, "encoding": "base64", "size": len(content), "download_url": None})

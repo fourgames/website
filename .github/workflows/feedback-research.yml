@@ -67,6 +67,7 @@ jobs:
           FEEDBACK_RESORT: ${{ inputs.resort }}
           STEAM_PUBLISHER_KEY: ${{ secrets.STEAM_PUBLISHER_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ANTHROPIC_ADMIN_KEY: ${{ secrets.ANTHROPIC_ADMIN_KEY }}  # optional: real cost and credit left (feedback/billing.py)
           GH_TOKEN: ${{ github.token }}
 
       - name: Start the next run

@@ -1887,6 +1887,13 @@
 	justify-content: flex-end;
 	margin-top: 14px;
 }
+.fb-dialog .dlg-check {
+	display: flex;
+	gap: 8px;
+	align-items: center;
+	margin-top: 12px;
+	color: var(--fb-ink-2);
+}
 .fb-dialog textarea.dlg-input {
 	resize: vertical;
 	min-height: 4.5em;

@@ -891,8 +891,10 @@ function collector(checks, server, t) {
 // (record_usage) and, once, estimates the time before counting started from the saved posts
 // (estimate_past_usage); each game's summary is in index.json. The cost is estimated from the
 // token counts at list price, which matches the bill when the collector is all that uses the key.
-// Your credit: set it from the billing page (data/credit.json: {balance, at, spent}, `spent` being
-// every game's counted cost then); what's left is that minus what's been counted since.
+// Your credit: set once from the billing page (data/credit.json: {at, spent, free: {left, until,
+// name}, own, onlyFree}, see feedback/billing.py). Each run works out what's left (index.json
+// claudeBilling): from Anthropic's real cost per product when the collector has an admin key, else
+// from its own count. Free credit goes first; Claude pauses before it would use your own.
 // ---------------------------------------------------------------------------
 
 const TASKS = { sort: "Sorting posts", translate: "Translating your posts", patch: "Checking patch notes and your fixes", merge: "Merging duplicates", reply: "Drafting replies" };
@@ -920,10 +922,24 @@ function dailyRate(days) {
   const from = isoDay(now() - (span - 1) * DAY);
   return Object.entries(days).filter(([d]) => d >= from).reduce((n, [, v]) => n + v.counted + v.past, 0) / span;
 }
-function creditLeft() {
-  if (!state.credit) return null;
+// What's left: the last run's numbers for the credit you last set, or until the next run, an estimate
+// from the collector's own count, free credit first.
+function billing() {
+  const c = state.credit;
+  if (!c) return null;
+  const b = state.index?.claudeBilling;
+  if (b && b.creditAt === c.at) return b;
   const counted = claudeGames().reduce((n, g) => n + (g.claude.cost || 0), 0);
-  return state.credit.balance - (counted - (state.credit.spent || 0));
+  const used = Math.max(counted - (c.spent || 0), 0);
+  if (!("own" in c)) return { source: "estimate", free: null, own: { left: c.balance - used, spent: used }, paused: null };
+  const free = c.free ? { ...c.free, left: now() >= c.free.until ? 0 : Math.max(c.free.left - used, 0) } : null;
+  const overflow = c.free ? Math.max(used - c.free.left, 0) : used;
+  return { source: "estimate", free, own: { left: c.own - overflow, spent: overflow }, paused: null };
+}
+// The money Claude spends next: the free credit while there is one, else your own.
+function creditLeft() {
+  const b = billing();
+  return !b ? null : b.free && now() < b.free.until ? b.free.left : b.own.left;
 }
 function lasts(left, rate) {
   if (!rate) return null;
@@ -940,32 +956,58 @@ function gameCost(c) {
     `Claude: ${fmtCost(totalCost(c))} total · ${fmtCost(monthCost(days))} this month · ${fmtTokens((c.input || 0) + (c.past?.input || 0))} tokens in, ${fmtTokens((c.output || 0) + (c.past?.output || 0))} out`);
 }
 
-// In the Claude card: credit left (or a button to set it) and what it's cost.
+// In the Claude card: free credit left and when it expires, your own credit, and what it's cost.
 function claudeCard() {
   const days = costDays();
-  const left = creditLeft();
-  const credit = left == null
-    ? h("button.linkish", { type: "button", onclick: setCredit }, "Set your credit to see what's left")
-    : h(`div.svc-credit${left < 2 ? ".low" : ""}`, h("b", `≈ ${fmtCost(Math.max(left, 0))} left`), lasts(Math.max(left, 0), dailyRate(days)) ? ` · ${lasts(Math.max(left, 0), dailyRate(days))}` : "");
-  return h("div.svc-cost", credit,
+  const b = billing();
+  const source = b?.source === "anthropic"
+    ? `Anthropic's real cost for everything on your account${b.refreshedAt ? `, complete to ${fmtDateTime(b.refreshedAt)}` : ""}, plus what the collector counted since.`
+    : "Estimated from what the feedback collector counted. Add an admin key (ANTHROPIC_ADMIN_KEY) for the real cost of everything on your account.";
+  const lines = [];
+  if (!b) lines.push(h("button.linkish", { type: "button", onclick: setCredit }, "Set your credit to see what's left"));
+  else {
+    if (b.paused) lines.push(h("div.svc-credit.low", h("b", "Paused: "), "free credit used up, your own is untouched"));
+    if (b.free) {
+      const left = Math.max(b.free.left, 0), rate = lasts(left, dailyRate(days));
+      lines.push(h(`div.svc-credit${left < 2 ? ".low" : ""}`, { title: source }, h("b", `≈ ${fmtCost(left)} free`),
+        now() >= b.free.until ? " · expired" : ` · expires ${fmtShort(b.free.until)}`, rate && now() < b.free.until ? ` · ${rate}` : ""));
+    }
+    const ownLeft = Math.max(b.own.left, 0), ownRate = !b.free && lasts(ownLeft, dailyRate(days));
+    lines.push(h(`div.svc-credit${b.own.spent >= 0.01 && b.free ? ".low" : ""}`, { title: source }, b.free ? "Your own: " : "", h("b", `≈ ${fmtCost(ownLeft)}${b.free ? "" : " left"}`),
+      b.free && b.own.spent >= 0.01 ? ` · ${fmtCost(b.own.spent)} used` : ownRate ? ` · ${ownRate}` : ""));
+  }
+  return h("div.svc-cost", ...lines,
     claudeGames().length ? h("div", `${fmtCost(monthCost(days))} this month · ${fmtCost(claudeGames().reduce((n, g) => n + totalCost(g.claude), 0))} total`) : null,
     claudeGames().length ? h("span.kpi-more.svc-more", state.costsOpen ? "Hide chart ▴" : "Chart ▾") : null);
 }
 
 function setCredit() {
-  const input = h("input.dlg-input", { type: "number", min: "0", step: "0.01", required: true, placeholder: "10.00", value: creditLeft() != null ? Math.max(creditLeft(), 0).toFixed(2) : null });
+  const b = billing(), c = state.credit || {};
+  const money = (value, placeholder) => h("input.dlg-input", { type: "number", min: "0", step: "0.01", placeholder, value: value != null ? Math.max(value, 0).toFixed(2) : null });
+  const free = money(b?.free?.left, "87.51");
+  const day = (t) => { const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const until = h("input.dlg-input", { type: "date", value: b?.free ? day(b.free.until) : null });
+  const own = money(b?.own.left, "4.14");
+  const onlyFree = h("input", { type: "checkbox", checked: c.onlyFree !== false });
   formDialog("Your Claude credit", [
-    h("p", "What your ", h("a", { href: "https://platform.claude.com/settings/billing", target: "_blank", rel: "noopener" }, "billing page ↗"), " shows as your credit balance now. Set it again whenever you top up; the dashboard counts down from it, and Discord pings you once when it's below $2."),
-    h("label.dlg-label", "Credit balance ($)", input),
+    h("p", "Copy these from your ", h("a", { href: "https://platform.claude.com/settings/billing", target: "_blank", rel: "noopener" }, "billing page ↗"), " once. After that the dashboard keeps count by itself; set them again only when you top up or get new free credit."),
+    h("label.dlg-label", "Free credit left ($), the promotional credit", free),
+    h("label.dlg-label", "Free credit expires on", until),
+    h("label.dlg-label", "Your own credit ($), the balance you paid for", own),
+    h("label.dlg-check", onlyFree, " Only use free credit: pause Claude before it spends your own"),
   ], "Save", () => {
-    const balance = Number(input.value);
-    if (!(balance >= 0)) throw new Error("Enter the amount, like 10.00.");
-    return balance;
-  }).then((balance) => {
-    if (balance == null) return;
+    const left = free.value === "" ? null : Number(free.value), mine = Number(own.value || 0);
+    if (left != null && !(left >= 0)) throw new Error("Enter the free credit like 87.51, or leave it empty.");
+    if (left != null && !until.value) throw new Error("Enter when the free credit expires.");
+    if (!(mine >= 0)) throw new Error("Enter your own credit like 4.14.");
+    // The start of that day, your time: the billing page's expiry is early that morning.
+    const expires = left != null ? Math.floor(new Date(`${until.value}T00:00`).getTime() / 1000) : null;
+    return { free: left != null ? { left, until: expires, name: c.free?.name || "Promotional credit" } : null, own: mine, onlyFree: onlyFree.checked };
+  }).then((v) => {
+    if (v == null) return;
     const spent = claudeGames().reduce((n, g) => n + (g.claude.cost || 0), 0);
-    saveData("credit", "credit.json", () => ({ balance, at: now(), spent: Math.round(spent * 1e6) / 1e6 }),
-      `Feedback: Claude credit $${balance.toFixed(2)} [skip ci]`, "Credit saved");
+    saveData("credit", "credit.json", () => ({ at: now(), spent: Math.round(spent * 1e6) / 1e6, ...v }),
+      `Feedback: Claude credit${v.free ? ` $${v.free.left.toFixed(2)} free +` : ""} $${v.own.toFixed(2)} own [skip ci]`, "Credit saved");
   });
 }
 

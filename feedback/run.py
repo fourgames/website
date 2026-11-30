@@ -1387,25 +1387,29 @@ def usage_summary(state):
     }
 
 
-def check_credit(index):
-    """Your Claude credit, as you last set it on the dashboard (data/credit.json: {balance, at,
-    spent}, `spent` being every game's counted cost at that moment), minus what's been spent since.
-    Below $2, Discord pings you once for that balance."""
-    import notify
+def check_credit():
+    """Your Claude credit (billing.py): what's left of the free credit and your own, from Anthropic's
+    cost data when there's an admin key. When the free credit is used up and you asked for free credit
+    only, every Claude call of this run stops (triage.PAUSED)."""
+    import billing
+    import triage
 
-    credit = load(DATA / "credit.json", None)
-    if not credit:
-        return
+    days = {}
+    index = load(DATA / "index.json", {})
     research = (load(RESEARCH_INDEX, None) or {}).get("games", [])
-    spent = sum((g.get("claude") or {}).get("cost", 0) for g in index["games"] + research)
-    left = credit["balance"] - (spent - credit.get("spent", 0))
-    alerted = index.setdefault("creditAlert", None)
-    if left < 2 and alerted != credit["at"]:
-        index["creditAlert"] = credit["at"]
-        notify.send([{"title": f"Claude credit is running low: about ${max(left, 0):.2f} left",
-                      "description": "Estimated from what the feedback collector has used since you last set your balance on the dashboard. Top up before it runs out, or posts stop being sorted.",
-                      "url": "https://platform.claude.com/settings/billing", "color": 0xFAB219}], ping=True)
-        print(f"[credit] about ${left:.2f} left: pinged")
+    claude = [g.get("claude") or {} for g in index.get("games", []) + research]
+    for c in claude:
+        for d, v in (c.get("days") or {}).items():
+            days[d] = days.get(d, 0) + v
+    result = billing.compute(load(DATA / "credit.json", None), sum(c.get("cost", 0) for c in claude), days)
+    if result:
+        triage.PAUSED = result["paused"]
+        free = result["free"]
+        print(f"[credit] {result['source']}: free ${free['left']:.2f} left, " if free else f"[credit] {result['source']}: ",
+              f"own ${result['own']['left']:.2f} left (${result['own']['spent']:.2f} used){' - PAUSED' if result['paused'] else ''}", sep="")
+        if result["paused"]:
+            status.fail("claude", result["paused"])
+    return result
 
 
 def full_run(part="all"):
@@ -1417,7 +1421,9 @@ def full_run(part="all"):
     if not triage.DRY_RUN and not os.environ.get("ANTHROPIC_API_KEY"):
         sys.exit("ANTHROPIC_API_KEY is not set (add it as a GitHub secret, or set FEEDBACK_DRY_RUN=1 locally)")
     changed = []
+    billing_now = check_credit()
     if part != "research":
+        import billing
         import notify
 
         notify.check()
@@ -1430,7 +1436,8 @@ def full_run(part="all"):
         index = load(DATA / "index.json", {"schemaVersion": SCHEMA_VERSION, "games": []})
         index.pop("research", None)  # in research-index.json now
         own_run(index, changed)
-        check_credit(index)
+        index["claudeBilling"] = billing_now
+        billing.alert(index, billing_now)
         (index.get("status") or {}).pop("reddit", None)  # Reddit's own API isn't used any more (media.py)
         index["status"] = status.merge(index.get("status"))
         # When anything last changed, for the dashboard's "last change" (it needs no GitHub API call).

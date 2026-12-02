@@ -1540,7 +1540,7 @@ function launchSection() {
   return section(title, null,
     h("p.mm-big", (() => { const q = l.worstList[0].share / l.base; const part = q < 0.4 ? "about a third of" : q < 0.6 ? "about half" : `${pct(q)} of`;
       return `Above all, avoid the bad weeks: a game launched in the worst one had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best weeks are barely above normal (${pct(l.bestList[0].around)}), close to chance: any normal week does about as well.`; })()),
-    launchDays(l), launchHours(l), l.cells ? launchHeat(l) : launchCalendar(l),
+    launchDays(l), launchHours(l), launchDiscounts(st.files.growth?.launchDiscounts), l.cells ? launchHeat(l) : launchCalendar(l),
     l.cells ? fold("launch-weeks", "Week by week, with Steam's events", launchCalendar(l)) : null, fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
 }
 
@@ -1758,6 +1758,37 @@ function launchDays(l) {
         h("div.mm-small", `Median game $${num(d.median)}`),
         h("div.mm-small", `${pct(d.ofAll)} of releases`));
     })));
+}
+
+// Launch discounts: the discount on launch day against reviews in the first week. Only games launched
+// since the daily price history began (Nov 2026), so for now a first look, said loudly.
+function launchDiscounts(d) {
+  const h = C.h;
+  if (!d || !d.games) return null;
+  const since = new Date(d.since * DAY * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+  const weeks = Math.max(1, Math.round((today() - d.since) / 7));
+  const ok = d.bands.filter((b) => b.n >= 50 && b.took != null);
+  const best = ok.length ? ok.reduce((a, b) => (b.took > a.took ? b : a)) : null;
+  // Bands within 3 points of the best are a tie: with this little data, a point or two is chance.
+  const near = best ? ok.filter((b) => best.took - b.took < 0.03) : [];
+  const off = (b) => (b.label === "No discount" ? "full price" : b.label + " off");
+  return h("div.mm-days-wrap",
+    h("h3.mm-lw-h", "Which launch discount?"),
+    h("p.mm-weak", h("b", "⚠ Too early to trust. "),
+      `Only ${num(d.games)} games, launched in the ${weeks} weeks since ${since}, with just their first ${d.days} days of reviews each. `
+      + "Games that pick a discount differ in other ways too (price, size, marketing), so this shows what happened, not what a discount does. "
+      + "It fills in by itself: check again in spring 2027."),
+    best ? h("p.mm-line", near.length > 1
+      ? `So far, ${near.map(off).join(", ").replace(/, ([^,]*)$/, " and $1")} did about the same: ${pct(Math.min(...near.map((b) => b.took)))}–${pct(best.took)} reached ${d.hit} reviews in their first week.`
+      : `So far, games launched at ${off(best)} most often reached ${d.hit} reviews in their first week (${pct(best.took)}).`) : null,
+    h("div.mm-days", ...d.bands.map((b) => h("div.mm-day", { class: near.includes(b) ? "is-good" : null,
+      title: `${b.label}: ${num(b.n)} games (${pct(b.share)} of launches). Median list price $${b.medianPrice ?? "–"}. Average estimated first-week gross $${num(b.meanGross)}.` },
+      h("div.mm-day-name", b.label),
+      h("div.mm-day-pct", b.took == null ? "–" : pct(b.took)),
+      h("span.mm-small", `reached ${d.hit} reviews`),
+      h("div.mm-small", `Median ${b.medianReviews ?? "–"} reviews`),
+      h("div.mm-small", `${num(b.n)} games${b.n < 50 ? ", too few" : ""}`)))),
+    h("p.mm-small", `Each card: games launched at that discount, how many reached ${d.hit} reviews within ${d.days} days, and the typical game's review count by then. Point at a card for its price and first-week sales.`));
 }
 
 // The coming year day by day, like a wall calendar. Each day is coloured by how often paid games
@@ -2191,6 +2222,7 @@ const CSS = `
 .mkv-merged .mm-small { color: var(--fb-muted); font-size: 0.86rem; margin: 6px 0 8px; max-width: 80ch; }
 .mkv-merged .mm-tight { margin: 4px 0 0; }
 .mkv-merged .mm-inline-note { margin: 0; }
+.mkv-merged .mm-weak { border-left: 3px solid var(--fb-negative); background: color-mix(in srgb, var(--fb-negative) 10%, transparent); padding: 8px 12px; border-radius: 6px; margin: 6px 0 10px; }
 .mkv-merged .mm-note { color: var(--fb-ink-2); padding: 10px 0; }
 .mkv-merged .mm-foot { color: var(--fb-muted); font-size: 0.82rem; margin-top: 16px; border-top: 1px solid var(--fb-line); padding-top: 8px; }
 .mkv-merged .mm-big { font-size: 1.02rem; line-height: 1.5; color: var(--fb-ink); margin: 6px 0; max-width: 72ch; }

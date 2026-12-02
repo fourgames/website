@@ -560,6 +560,61 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
     }
 
 
+# Launch discounts: the discount a game had on its launch day (from app_daily, so only for games
+# launched since the daily history began) against how fast it gathered reviews in its first week.
+DISCOUNT_BANDS = ((0, 0, "No discount"), (1, 19, "10–19%"), (20, 29, "20–29%"), (30, 39, "30–39%"),
+                  (40, 49, "40–49%"), (50, 100, "50% or more"))
+DISCOUNT_DAYS = 7      # reviews counted this many days after launch
+DISCOUNT_HIT = 10      # "took off": at least this many reviews by then
+
+
+def launch_day_rows(db: sqlite3.Connection, first: int) -> list[tuple]:
+    """(appid, day, discount, full price, reviews) for paid games launched since the history began; the
+    full price is only stored apart while a discount runs."""
+    return db.execute(
+        "SELECT d.appid, d.day, d.discount, COALESCE(d.price_original, d.price), d.reviews FROM app_daily d"
+        " WHERE d.day >= ? AND d.appid IN (SELECT appid FROM apps WHERE NOT is_free"
+        " AND COALESCE(original_release_ts, release_ts) >= ?)", (first, first * DAY)).fetchall()
+
+
+def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, latest: int) -> dict[str, Any] | None:
+    if first is None:
+        return None
+    by: dict[int, dict[int, tuple]] = defaultdict(dict)
+    for appid, day, disc, orig, reviews in rows:
+        by[appid][day] = (disc or 0, orig, reviews)
+    bands = [{"label": lab, "n": 0, "reviews": [], "took": 0, "price": [], "gross": []} for _, _, lab in DISCOUNT_BANDS]
+    for g in games:
+        d0 = g.release_day
+        if g.is_free or d0 is None or d0 < first or d0 + DISCOUNT_DAYS > latest:
+            continue
+        days = by.get(g.appid)
+        if not days:
+            continue
+        launch = days.get(d0) or days.get(d0 + 1)   # the snapshot can land the day after
+        after = days.get(d0 + DISCOUNT_DAYS)
+        if not launch or not after or not launch[1] or after[2] is None:
+            continue
+        disc, orig, reviews = launch[0], launch[1], after[2]
+        b = next(i for i, (lo, hi, _) in enumerate(DISCOUNT_BANDS) if lo <= disc <= hi)
+        band = bands[b]
+        band["n"] += 1
+        band["reviews"].append(reviews)
+        band["took"] += reviews >= DISCOUNT_HIT
+        band["price"].append(orig / 100)
+        # First-week gross: reviews times sales per review times what buyers paid.
+        year = time.gmtime(d0 * DAY).tm_year
+        band["gross"].append(reviews * sales_per_review(orig, year) * orig * (100 - disc) / 10000)
+    total = sum(b["n"] for b in bands)
+    return {"days": DISCOUNT_DAYS, "hit": DISCOUNT_HIT, "since": first, "games": total,
+            "bands": [{"label": b["label"], "n": b["n"],
+                       "share": round(b["n"] / total, 3) if total else None,
+                       "medianReviews": _median(b["reviews"]),
+                       "took": round(b["took"] / b["n"], 3) if b["n"] else None,
+                       "medianPrice": _median(b["price"]),
+                       "meanGross": _round_money(sum(b["gross"]) / b["n"]) if b["n"] else None} for b in bands]}
+
+
 def growth(games: list[Game], tag_names: dict[int, str], genre_names: dict[int, str], today: int,
            measured: dict[int, int] | None = None) -> dict[str, Any]:
     released = [g for g in games if g.release_day is not None and not g.coming_soon and g.release_day <= today]
@@ -1035,6 +1090,7 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
         add_earn_index(games, today)
         trend = trends(games, tag_names, latest, first, past)
         godot = godot_rows(db, games)
+        discounts = launch_discounts(games, launch_day_rows(db, first) if first is not None else [], first, latest)
     finally:
         db.close()
     measured = fetch_users(os.path.join(out_dir, "steam-users.json"), now) if fetch else {}
@@ -1051,7 +1107,8 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
                 "tags": {str(k): v for k, v in tag_names.items()}, "genres": {str(k): v for k, v in genre_names.items()},
                 "newAlerts": len(fresh)}
     sizes = {
-        "growth": write_json(os.path.join(out_dir, "growth.json.gz"), growth(games, tag_names, genre_names, today, measured)),
+        "growth": write_json(os.path.join(out_dir, "growth.json.gz"),
+                             {**growth(games, tag_names, genre_names, today, measured), "launchDiscounts": discounts}),
         "games": write_json(os.path.join(out_dir, "games.json.gz"), recent_rows(games, today)),
         "godot": write_json(os.path.join(out_dir, "godot.json.gz"), {"games": godot}),
         "upcoming": write_json(os.path.join(out_dir, "upcoming.json.gz"), upcoming_rows(games, today)),

@@ -288,3 +288,23 @@ def test_launch_weeks_top_earners_per_release_year():
     assert my["paid"][0][2] == 10 and my["paid"][2][11] == 0 and my["median"][1][11] == 55
     cells = lw["cells"]
     assert sum(cells["paid"]) == 50 and cells["paid"][xmas * 7 + 4] == 10 and cells["top"][march * 7 + 3] == 4
+
+
+def test_launch_discounts_band_by_launch_day_discount_and_count_first_week_reviews():
+    g = lambda appid, day, free=False: market.Game(appid=appid, release_day=day, is_free=free)
+    games = [g(1, 100), g(2, 100), g(3, 101), g(4, 99), g(5, 100, free=True), g(6, 104)]
+    rows = [
+        (1, 100, 0, 999, 0), (1, 107, 0, 999, 12),        # no discount, took off
+        (2, 101, 40, 499, 1), (2, 107, 40, 499, 3),       # snapshot the day after launch: 40%
+        (3, 101, 15, 999, 0), (3, 108, 0, 999, 5),        # 10–19%
+        (4, 100, 50, 999, 0), (4, 106, 0, 999, 50),       # launched before the history began
+        (6, 104, 20, 999, 0),                             # too new: no day-7 count yet
+    ]
+    out = market.launch_discounts(games, rows, first=100, latest=108)
+    bands = {b["label"]: b for b in out["bands"]}
+    assert out["games"] == 3
+    assert bands["No discount"]["n"] == 1 and bands["No discount"]["took"] == 1.0
+    assert bands["40–49%"]["n"] == 1 and bands["40–49%"]["medianReviews"] == 3
+    assert bands["10–19%"]["n"] == 1 and bands["10–19%"]["took"] == 0.0
+    assert bands["50% or more"]["n"] == 0
+    assert market.launch_discounts(games, [], first=None, latest=108) is None

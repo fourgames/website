@@ -94,6 +94,8 @@ function saleBlock(h, d, { num }) {
   const rows = s.small.filter((r) => r.key !== "Not on sale");
   const best = rows.filter((r) => r.vsNone != null).reduce((a, r) => (!a || r.vsNone > a.vsNone ? r : a), null);
   const money = (r) => r.vsNone == null ? null : r.vsNone * (1 - SALE_MID[r.key]);
+  // green: a real lift (1.2× or more), red: clearly below no sale (0.75× or less), grey between
+  const lift = (v) => v == null ? null : v >= 1.2 ? "is-good" : v <= 0.75 ? "is-avoid" : null;
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "How much does a Steam sale lift a game?"),
     h("p.mm-weak", h("b", "⚠ One sale so far. "), `The sale of ${date(s.start)} – ${date(s.end)}: reviews a day in the sale week against the week before, for games on sale compared with games not on sale (Steam was busier for everyone). `
@@ -102,8 +104,8 @@ function saleBlock(h, d, { num }) {
     h("table.mm-disc-t",
       h("thead", h("tr", h("th", ""), ...rows.map((r) => h("th", r.key)))),
       h("tbody",
-        h("tr", h("th", "Reviews a day, small games"), ...rows.map((r) => h("td", { class: r.vsNone >= 1.2 ? "is-good" : null, title: `${num(r.n)} games` }, x(r.vsNone)))),
-        h("tr", h("th", "Money a day, roughly"), ...rows.map((r) => h("td", { class: money(r) != null && money(r) >= 1 ? "is-good" : null }, x(money(r))))),
+        h("tr", h("th", "Reviews a day, small games"), ...rows.map((r) => h("td", { class: lift(r.vsNone), title: `${num(r.n)} games` }, (r === best ? "★ " : "") + x(r.vsNone)))),
+        h("tr", h("th", "Money a day, roughly"), ...rows.map((r) => h("td", { class: lift(money(r)) }, x(money(r))))),
         h("tr", h("th", "Reviews a day, all games"), ...s.all.filter((r) => r.key !== "Not on sale").map((r) => h("td", { title: `${num(r.n)} games` }, x(r.vsNone)))))),
     h("p.mm-small", "Against games not on sale over the same days (1.0× = no lift). “Money, roughly”: the lift times what's left of the price at that discount, so a sale that doubles reviews at 75% off brings in less than half the money a day: deep sales buy reach (reviews, players, followers) more than money."));
 }
@@ -118,7 +120,7 @@ function langBlock(h, d, { pct, num }) {
     h("table.mm-disc-t.mm-lang-t",
       h("thead", h("tr", h("th", "Language"), h("th", "Games with it"), h("th", "Median game with"), h("th", "without"), h("th", "As a pick"))),
       h("tbody", ...L.map((l) => h("tr", h("th", l.lang), h("td", num(l.n)), h("td", usd(l.median)), h("td", usd(l.medianWithout)),
-        h("td", { class: toneT(l.times) }, l.times == null ? "–" : times(l.times)))))),
+        h("td", { class: toneT(l.times) }, l.times == null ? "–" : (l === L[0] ? "★ " : "") + times(l.times)))))),
     h("p.mm-small", "Among games with English. “As a pick” compares games with the same price and the same number of languages, so a game with this language is one that chose it instead of another. "
       + "Below 1.0× doesn't mean the language loses players: it was a weaker pick than the bigger ones (a game with Italian among three languages usually skipped Chinese). Studios that translate also tend to market more, so it's a hint, not a promise."));
 }

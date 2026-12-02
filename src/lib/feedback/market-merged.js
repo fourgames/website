@@ -1782,7 +1782,7 @@ function launchDiscounts(d) {
     best ? h("p.mm-line", near.length > 1
       ? `So far, ${near.map(off).join(", ").replace(/, ([^,]*)$/, " and $1")} did about the same: ${pct(Math.min(...near.map((b) => b.took)))}–${pct(best.took)} reached ${d.hit} reviews in their first week.`
       : `So far, games launched at ${off(best)} most often reached ${d.hit} reviews in their first week (${pct(best.took)}).`) : null,
-    h("div.mm-days", ...d.bands.map((b) => h("div.mm-day", { class: near.includes(b) ? "is-good" : null,
+    h("div.mm-days", ...d.bands.map((b) => h("div.mm-day", { class: near.includes(b) ? "is-good" : best && b.took != null && b.took <= best.took * 0.6 ? "is-avoid" : null,
       title: `${b.label}: ${num(b.n)} games (${pct(b.share)} of launches). Median list price $${b.medianPrice ?? "–"}. Average estimated first-week gross $${num(b.meanGross)}.` },
       h("div.mm-day-name", b.label),
       h("div.mm-day-pct", b.took == null ? "–" : pct(b.took)),
@@ -1805,7 +1805,7 @@ function discountLength(L) {
     best && week?.took != null && best !== week
       ? h("p.mm-line", `So far, of games whose launch discount ran ${best.label.toLowerCase()}, ${pct(best.took)} reached ${L.hit} reviews by day ${L.days}, against ${pct(week.took)} when it ran about a week (${(best.took / week.took).toFixed(1)}×). It held at every price.`)
       : null,
-    h("div.mm-days", ...L.bands.map((b) => h("div.mm-day", { class: b === best ? "is-good" : null },
+    h("div.mm-days", ...L.bands.map((b) => h("div.mm-day", { class: rateClass(b.took, best?.took) },
       h("div.mm-day-name", b.label),
       h("div.mm-day-pct", b.took == null ? "–" : pct(b.took)),
       h("span.mm-small", `reached ${L.hit} reviews by day ${L.days}`),
@@ -1815,11 +1815,12 @@ function discountLength(L) {
       h("thead", h("tr", h("th", "Full price"), ...L.bands.map((b) => h("th", b.label)))),
       h("tbody", ...L.byPrice.map((row) => {
         const okr = row.bands.filter((b) => b.n >= DISC_CELL_MIN && b.took != null);
-        const top = okr.length ? Math.max(...okr.map((b) => b.took)) : null;
+        // the yardstick: the best of the cells with REF_MIN+ games, so one small lucky cell doesn't paint the rest red
+        const ref = okr.filter((b) => b.n >= REF_MIN), top = (ref.length ? ref : okr).length ? Math.max(...(ref.length ? ref : okr).map((b) => b.took)) : null;
         return h("tr", h("th", row.label), ...row.bands.map((b) => {
           const few = b.n < DISC_CELL_MIN || b.took == null;
-          return h("td", { class: !few && top - b.took < 0.03 ? "is-good" : null, title: `${num(b.n)} games` },
-            few ? h("span.mm-small", b.n ? `few (${b.n})` : "–") : pct(b.took));
+          return h("td", { class: few ? null : rateClass(b.took, top), title: `${num(b.n)} games` },
+            few ? h("span.mm-small", b.n ? `few (${b.n})` : "–") : (b.took === top && b.n >= REF_MIN ? "★ " : "") + pct(b.took));
         }));
       }))),
     h("p.mm-small", `Days the launch discount ran unchanged from launch, and the share of games with ${L.hit}+ reviews by day ${L.days} (when even a two-week discount is over). Same warning as above: weeks of data, not years.`));
@@ -1829,6 +1830,10 @@ function discountLength(L) {
 // DISC_CELL_MIN games in a cell says "few" instead of a share; the best in a row (and any within 3 points
 // of it) is green.
 const DISC_CELL_MIN = 30;
+const REF_MIN = 100;   // fewest games for a cell to set its row's yardstick
+// Like the calendar: green near the best (within 3 points, ★ on the best), red far below it (under 60%
+// of the best), grey between, so a table reads at a glance.
+const rateClass = (v, top) => v == null || top == null ? null : top - v < 0.03 ? "is-good" : v <= top * 0.6 ? "is-avoid" : null;
 function discountByPrice(d) {
   const h = C.h;
   return h("div.mm-disc-price",
@@ -1837,11 +1842,12 @@ function discountByPrice(d) {
       h("thead", h("tr", h("th", "Full price"), ...d.bands.map((b) => h("th", b.label)))),
       h("tbody", ...d.byPrice.map((row) => {
         const ok = row.bands.filter((b) => b.n >= DISC_CELL_MIN && b.took != null);
-        const top = ok.length ? Math.max(...ok.map((b) => b.took)) : null;
+        // the yardstick: the best of the cells with REF_MIN+ games, so one small lucky cell doesn't paint the rest red
+        const ref = ok.filter((b) => b.n >= REF_MIN), top = (ref.length ? ref : ok).length ? Math.max(...(ref.length ? ref : ok).map((b) => b.took)) : null;
         return h("tr", { class: row.exact ? "is-exact" : null }, h("th", row.label), ...row.bands.map((b) => {
           const few = b.n < DISC_CELL_MIN || b.took == null;
-          return h("td", { class: !few && top - b.took < 0.03 ? "is-good" : null, title: `${num(b.n)} games` },
-            few ? h("span.mm-small", b.n ? `few (${b.n})` : "–") : pct(b.took));
+          return h("td", { class: few ? null : rateClass(b.took, top), title: `${num(b.n)} games` },
+            few ? h("span.mm-small", b.n ? `few (${b.n})` : "–") : (b.took === top && b.n >= REF_MIN ? "★ " : "") + pct(b.took));
         }));
       }))),
     h("p.mm-small", `Share that reached ${d.hit} reviews in ${d.days} days. Green: the best in its row, or within 3 points of it.`));
@@ -2304,6 +2310,7 @@ const CSS = `
 .mkv-merged .mm-disc-t th { text-align: left; font-weight: 600; color: var(--fb-muted); padding: 4px 6px; }
 .mkv-merged .mm-disc-t td { text-align: center; padding: 6px; border-radius: 6px; background: var(--fb-card); border: 1px solid var(--fb-line); font-weight: 600; }
 .mkv-merged .mm-disc-t tr.is-exact th { color: var(--fb-ink); }
+.mkv-merged .mm-disc-t td.is-avoid { background: color-mix(in srgb, var(--fb-negative) 20%, var(--fb-card)); border-color: var(--fb-negative); color: var(--fb-negative); }
 .mkv-merged .mm-disc-t td.is-good { background: color-mix(in srgb, var(--fb-good-text) 22%, var(--fb-card)); border-color: var(--fb-good-text); color: var(--fb-good-text); }
 .mkv-merged .mm-weak { border-left: 3px solid var(--fb-negative); background: color-mix(in srgb, var(--fb-negative) 10%, transparent); padding: 8px 12px; border-radius: 6px; margin: 6px 0 10px; }
 .mkv-merged .mm-note { color: var(--fb-ink-2); padding: 10px 0; }

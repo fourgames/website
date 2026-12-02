@@ -605,6 +605,57 @@ def relaunched(db: sqlite3.Connection) -> set[int]:
     return out
 
 
+# How long the launch discount ran: Steam's choices are a week or two, so the bands sit around those.
+LENGTH_BANDS = ((1, 8, "About a week"), (9, 13, "9–13 days"), (14, 99, "Two weeks"))
+LENGTH_DAYS = 14   # reviews counted by this day after launch, when even a two-week discount has ended
+LENGTH_HIT = 10
+
+
+def launch_lengths(games: list[Game], rows: list[tuple], first: int, latest: int,
+                   skip: set[int] = frozenset()) -> dict[str, Any]:
+    """Per length of the launch discount (days it ran unchanged from launch): how many games reached
+    LENGTH_HIT reviews by day LENGTH_DAYS, overall and within full-price groups."""
+    by: dict[int, dict[int, tuple]] = defaultdict(dict)
+    for appid, day, disc, _orig, reviews in rows:
+        by[appid][day] = (disc or 0, reviews)
+    labels = [lab for _, _, lab in LENGTH_BANDS]
+    stats = {lab: [0, 0, []] for lab in labels}                       # games, took, reviews
+    per_price = [{lab: [0, 0] for lab in labels} for _ in DISCOUNT_PRICES]
+    for g in games:
+        d0 = g.release_day
+        if g.is_free or d0 is None or d0 < first or g.appid in skip or d0 + LENGTH_DAYS > latest:
+            continue
+        days = by.get(g.appid)
+        if not days:
+            continue
+        start = d0 if d0 in days else d0 + 1
+        if start not in days or not days[start][0] or days[start][0] > DISCOUNT_MAX:
+            continue
+        n = 0
+        while start + n in days and days[start + n][0] == days[start][0]:
+            n += 1
+        after = days.get(d0 + LENGTH_DAYS)
+        if start + n not in days or not after or after[1] is None:
+            continue              # still running, or a gap in the history
+        lab = next((lab for lo, hi, lab in LENGTH_BANDS if lo <= n <= hi), None)
+        if lab is None:
+            continue
+        took = after[1] >= LENGTH_HIT
+        stats[lab][0] += 1
+        stats[lab][1] += took
+        stats[lab][2].append(after[1])
+        for i, (lo, hi, _) in enumerate(DISCOUNT_PRICES):
+            if g.price and g.price >= lo and (hi is None or g.price < hi):
+                per_price[i][lab][0] += 1
+                per_price[i][lab][1] += took
+    share = lambda n, t: round(t / n, 3) if n else None
+    return {"days": LENGTH_DAYS, "hit": LENGTH_HIT,
+            "bands": [{"label": lab, "n": stats[lab][0], "took": share(stats[lab][0], stats[lab][1]),
+                       "medianReviews": _median(stats[lab][2])} for lab in labels],
+            "byPrice": [{"label": DISCOUNT_PRICES[i][2], "bands": [{"n": c[lab][0], "took": share(*c[lab])} for lab in labels]}
+                        for i, c in enumerate(per_price)]}
+
+
 def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, latest: int,
                      skip: set[int] = frozenset(), split: bool = True) -> dict[str, Any] | None:
     if first is None:
@@ -648,7 +699,8 @@ def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, la
             sub = launch_discounts([g for g in games if g.price == cents], rows, first, latest, skip, split=False)
             by_price.append({"label": f"${cents / 100:.2f} exactly", "exact": True,
                              "bands": [{"n": b["n"], "took": b["took"]} for b in sub["bands"]]})
-    return {"byPrice": by_price, "days": DISCOUNT_DAYS, "hit": DISCOUNT_HIT, "since": first, "games": total,
+    return {"byPrice": by_price, "length": launch_lengths(games, rows, first, latest, skip) if split else None,
+            "days": DISCOUNT_DAYS, "hit": DISCOUNT_HIT, "since": first, "games": total,
             "bands": [{"label": b["label"], "n": b["n"],
                        "share": round(b["n"] / total, 3) if total else None,
                        "medianReviews": _median(b["reviews"]),

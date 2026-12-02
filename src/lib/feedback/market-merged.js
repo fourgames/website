@@ -1790,7 +1790,39 @@ function launchDiscounts(d) {
       h("div.mm-small", `Median ${b.medianReviews ?? "–"} reviews`),
       h("div.mm-small", `${num(b.n)} games${b.n < 50 ? ", too few" : ""}`)))),
     h("p.mm-small", `Each card: games launched at that discount, how many reached ${d.hit} reviews within ${d.days} days, and the typical game's review count by then. Point at a card for its price and first-week sales.`),
-    d.byPrice ? discountByPrice(d) : null);
+    d.byPrice ? discountByPrice(d) : null,
+    d.length ? discountLength(d.length) : null);
+}
+
+// How long the launch discount ran (a week or two), against reviews by day 14, overall and per full price.
+function discountLength(L) {
+  const h = C.h;
+  const ok = L.bands.filter((b) => b.n >= 150 && b.took != null);
+  const best = ok.length ? ok.reduce((a, b) => (b.took > a.took ? b : a)) : null;
+  const week = L.bands.find((b) => b.label === "About a week");
+  return h("div.mm-disc-price",
+    h("h4.mm-disc-h", "How long should the launch discount run?"),
+    best && week?.took != null && best !== week
+      ? h("p.mm-line", `So far, a ${best.label.toLowerCase()} discount: ${pct(best.took)} reached ${L.hit} reviews by day ${L.days}, against ${pct(week.took)} for about a week (${(best.took / week.took).toFixed(1)}×).`)
+      : null,
+    h("div.mm-days", ...L.bands.map((b) => h("div.mm-day", { class: b === best ? "is-good" : null },
+      h("div.mm-day-name", b.label),
+      h("div.mm-day-pct", b.took == null ? "–" : pct(b.took)),
+      h("span.mm-small", `reached ${L.hit} reviews by day ${L.days}`),
+      h("div.mm-small", `Median ${b.medianReviews ?? "–"} reviews`),
+      h("div.mm-small", `${num(b.n)} games`)))),
+    h("table.mm-disc-t",
+      h("thead", h("tr", h("th", "Full price"), ...L.bands.map((b) => h("th", b.label)))),
+      h("tbody", ...L.byPrice.map((row) => {
+        const okr = row.bands.filter((b) => b.n >= DISC_CELL_MIN && b.took != null);
+        const top = okr.length ? Math.max(...okr.map((b) => b.took)) : null;
+        return h("tr", h("th", row.label), ...row.bands.map((b) => {
+          const few = b.n < DISC_CELL_MIN || b.took == null;
+          return h("td", { class: !few && top - b.took < 0.03 ? "is-good" : null, title: `${num(b.n)} games` },
+            few ? h("span.mm-small", b.n ? `few (${b.n})` : "–") : pct(b.took));
+        }));
+      }))),
+    h("p.mm-small", `Days the launch discount ran unchanged from launch, and the share of games with ${L.hit}+ reviews by day ${L.days} (when even a two-week discount is over). Same warning as above: weeks of data, not years.`));
 }
 
 // The same, within full-price groups: a game held against games priced like it. Fewer than

@@ -307,6 +307,14 @@ def test_launch_discounts_band_by_launch_day_discount_and_count_first_week_revie
     assert bands["40%, the most"]["n"] == 1 and bands["40%, the most"]["medianReviews"] == 3
     assert bands["15%"]["n"] == 1 and bands["15%"]["took"] == 0.0
     assert "50% or more" not in bands
+    # Length: game 2's 40% ran from the day after launch; the history stops before it ended, so it isn't counted.
+    assert sum(b["n"] for b in out["length"]["bands"]) == 0
+    two = [(9, d, 20, 999, 12 if d >= 114 else 0) for d in range(100, 114)] + [(9, 114, 0, 999, 12)]
+    week = [(8, d, 20, 999, 0) for d in range(100, 107)] + [(8, d, 0, 999, 3) for d in range(107, 115)]
+    length = market.launch_lengths([g(8, 100), g(9, 100)], two + week, first=100, latest=120)
+    lb = {b["label"]: b for b in length["bands"]}
+    assert lb["Two weeks"]["n"] == 1 and lb["Two weeks"]["took"] == 1.0
+    assert lb["About a week"]["n"] == 1 and lb["About a week"]["took"] == 0.0
     # The same split by full price: all three are $9.99 games.
     prices = {p["label"]: p for p in out["byPrice"]}
     assert sum(b["n"] for b in prices["$8–14.99"]["bands"]) == 3

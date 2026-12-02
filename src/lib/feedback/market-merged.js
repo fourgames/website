@@ -1519,8 +1519,8 @@ function crowdSection() {
     shown.push(crowdBars(s.years, s.rel, s.users, compact, s.partial, tip, s.q, aiYear, aiTop));
     shown.push(h("div.mm-legend",
       h("span", h("i.mm-key", { style: "background:var(--sw-1)" }), "Line: Steam's peak players (growth since " + s.years[0] + ")"),
-      h("span", h("i.mm-key", { style: "background:var(--sw-4)" }), "Games that say they use AI"),
-      h("span", h("i.mm-key", { style: "background:var(--fb-muted)" }), "Other new games"),
+      h("span", h("i.mm-key", { style: "background:var(--sw-4)" }), "Dashed line: games that say they use AI"),
+      h("span", h("i.mm-key", { style: "background:var(--fb-muted)" }), "Pillar: new games a year"),
       s.q ? h("span", h("i.mm-key", { style: "background:var(--fb-text);opacity:.55" }), `Solid: reached ${s.qMin}+ reviews · faded: didn't`) : null,
       h("span", h("i.mm-key", { style: "background:var(--sw-2)" }), "Above the line: more games than players grew for")));
     if (s.partial) shown.push(h("p.mm-small", `${s.years.at(-1)} is still going: its pillar is this year's pace for a whole year (${num(s.sofar)} out so far). Where a pillar rises over the players line, games grew faster than players. Point at a pillar for its numbers.`));
@@ -2232,10 +2232,9 @@ function alertsFold() {
 // --- Charts ----------------------------------------------------------------------------
 
 // Towers: one bar per year with its value on top; a paced (unfinished) year is drawn lighter.
-// One pillar per year (new games, as × its first year), stacked from the bottom: AI games that reached 10+
-// reviews, other AI games, other games that reached 10+ reviews, the rest. Steam's peak players run through
-// the pillars as a line on the same "× first year" scale; the part of a pillar above it is drawn orange:
-// games that grew past the players.
+// One pillar per year (new games, as × its first year): solid at the bottom for the games that reached 10+
+// reviews, faded for the rest. Two lines on the same "× first year" scale: Steam's peak players (the part
+// of a pillar above it is orange, games that grew past the players) and games that say they use AI.
 function crowdBars(years, games, players, fmt, paced, tip = () => "", found = null, ai = [], aiFound = []) {
   const svgEl = C.svgEl, W = 760, H = 260, M = { top: 26, right: 74, bottom: 22, left: 40 };
   const g0 = games[0], p0 = players[0];
@@ -2254,12 +2253,10 @@ function crowdBars(years, games, players, fmt, paced, tip = () => "", found = nu
   years.forEach((yr, i) => {
     if (gx[i] == null) return;
     const cx = M.left + (i + 0.5) * step, x = cx - bw / 2, last = paced && i === n - 1, fade = last ? 0.55 : 1;
-    const total = gx[i], a = ai[i] != null ? ai[i] / g0 : 0, af = aiFound[i] != null ? aiFound[i] / g0 : 0;
-    const f = found?.[i] != null ? found[i] / g0 : 0, of = Math.max(0, f - af);       // other games with 10+ reviews
+    const total = gx[i];
+    const f = found?.[i] != null ? found[i] / g0 : 0;                                   // games with 10+ reviews
     let lo = 0;
-    seg(x, lo, lo + af, "var(--sw-4)", 1 * fade); lo += af;                            // AI, 10+ reviews
-    seg(x, lo, lo + (a - af), "var(--sw-4)", 0.5 * fade); lo += a - af;                // AI, fewer
-    seg(x, lo, lo + of, "var(--fb-muted)", 1 * fade); lo += of;                        // others, 10+ reviews
+    seg(x, lo, lo + f, "var(--fb-muted)", 1 * fade); lo += f;                          // reached 10+ reviews
     const line = px[i] != null ? px[i] : Infinity;
     seg(x, lo, Math.min(total, Math.max(lo, line)), "var(--fb-muted)", 0.45 * fade);   // others under the players line
     seg(x, Math.max(lo, line), total, "var(--sw-2)", 0.75 * fade);                     // the part past the players
@@ -2273,6 +2270,14 @@ function crowdBars(years, games, players, fmt, paced, tip = () => "", found = nu
     hit.append(t); svg.append(hit);
     text({ x: cx, y: H - 6, "text-anchor": "middle", class: "mm-axis" }, i === 0 || i === n - 1 ? String(yr) : `'${String(yr).slice(2)}`);
   });
+  // The AI line: games that say they use AI, on the same scale as the pillars (× the first year's games).
+  const apts = ai.map((v, i) => v == null ? null : [M.left + (i + 0.5) * step, y(v / g0)]).filter(Boolean);
+  if (apts.length > 1) {
+    svg.append(svgEl("polyline", { points: apts.map((q) => q.join(",")).join(" "), fill: "none", stroke: "var(--sw-4)", "stroke-width": 2.5, "stroke-dasharray": "6 4", "stroke-linejoin": "round" }));
+    apts.forEach(([cx, cy]) => svg.append(svgEl("circle", { cx, cy, r: 3, fill: "var(--sw-4)" })));
+    const la = ai.length - 1;
+    if (ai[la] != null) text({ x: M.left + (la + 0.5) * step + bw / 2 + 6, y: y(ai[la] / g0) + 4, class: "mm-axis" }, `AI ${Math.round(ai[la] / games[la] * 100)}%`);
+  }
   // The players line: through the middle of each pillar, so it bends year to year.
   const pts = px.map((v, i) => v == null ? null : `${M.left + (i + 0.5) * step},${y(v)}`).filter(Boolean);
   svg.append(svgEl("polyline", { points: pts.join(" "), fill: "none", stroke: "var(--sw-1)", "stroke-width": 2.5, "stroke-linejoin": "round" }));

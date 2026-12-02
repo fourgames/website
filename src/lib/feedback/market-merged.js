@@ -596,7 +596,10 @@ export function launchWeeks(g) {
     share: lw.months.paid[m] >= LAUNCH_MIN_PAID ? lw.months.top[m] / lw.months.paid[m] : null,
     median: lw.months.median[m], paid: lw.months.paid[m], top: lw.months.top[m], perYear: lw.months.n[m] / lw.years.length,
   })) : null;
-  return { labels, range, share, smooth, perYear, months: mo, median: lw.median, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
+  // Per day of the week, Monday first (older files have none: null).
+  const wd = lw.weekdays, wdTotal = wd ? wd.n.reduce((a, b) => a + b, 0) : 0;
+  const days = wd ? wd.paid.map((p, d) => ({ share: p >= LAUNCH_MIN_PAID ? wd.top[d] / p : null, median: wd.median[d], paid: p, top: wd.top[d], ofAll: wd.n[d] / wdTotal })) : null;
+  return { labels, range, share, smooth, perYear, months: mo, days, median: lw.median, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
     years: lw.years, cut: lw.cut, minAge: lw.minAge || 365, paidTotal: lw.paid.reduce((a, b) => a + b, 0) };
 }
 
@@ -1524,7 +1527,7 @@ function launchSection() {
   return section(title, null,
     h("p.mm-big", (() => { const q = l.worstList[0].share / l.base; const part = q < 0.4 ? "about a third of" : q < 0.6 ? "about half" : `${pct(q)} of`;
       return `Above all, avoid the bad weeks: a game launched in the worst one had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best stretches only add a little (${pct(l.bestList[0].around)}).`; })()),
-    lists, launchCalendar(l), fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
+    lists, launchCalendar(l), launchDays(l), fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
 }
 
 // The year as twelve month boxes, like a wall calendar: a row per week (in the month of its Thursday)
@@ -1573,6 +1576,31 @@ function launchCalendar(l) {
         }));
     })),
     evs.missing.length ? h("p.mm-small", `Steam's sale dates for ${evs.missing.join(", ")} aren't in the list yet.`) : null);
+}
+
+// The seven days of the week, Monday first: how often paid games launched that day became top earners,
+// the median game, and the day's share of all releases. Good and Avoid as in the calendar.
+function launchDays(l) {
+  const h = C.h;
+  if (!l.days) return null;
+  const names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  const base = Math.round(l.base * 100);
+  const kind = (v) => v == null ? "" : Math.round(v * 100) >= base + GOOD_BY ? "good" : Math.round(v * 100) <= base - AVOID_BY ? "avoid" : "";
+  const ok = l.days.map((d, i) => [d.share, i]).filter(([v]) => v != null).sort((a, b) => b[0] - a[0]);
+  const best = ok[0], worst = ok.at(-1);
+  return h("div.mm-days-wrap",
+    h("h3.mm-lw-h", "Which day of the week?"),
+    h("p.mm-line", `Paid games launched on a ${names[best[1]]} became top earners most often (${pct(best[0])}), on a ${names[worst[1]]} least often (${pct(worst[0])}). `
+      + "Part of it is who launches when: bigger studios pick the same days, so it shows when games did well, not only why."),
+    h("div.mm-days", ...l.days.map((d, i) => {
+      const k = kind(d.share);
+      return h("div.mm-day", { class: k ? `is-${k}` : null, title: `${names[i]}: ${num(d.top)} of ${num(d.paid)} paid games became top earners. ${pct(d.ofAll)} of all releases.` },
+        h("div.mm-day-name", names[i]),
+        h("div.mm-day-pct", d.share == null ? "–" : pct(d.share)),
+        k ? h("span.mm-cal-tag", { class: `is-${k}` }, k === "good" ? "Good" : "Avoid") : h("span.mm-small", "normal"),
+        h("div.mm-small", `Median game $${num(d.median)}`),
+        h("div.mm-small", `${pct(d.ofAll)} of releases`));
+    })));
 }
 
 // Columns: new games a year that week (right axis). Line: the share that became top earners (left
@@ -2078,6 +2106,16 @@ const CSS = `
 .mkv-merged .mm-lw-item.is-worst .mm-lw-pct { color: var(--fb-negative); }
 .mkv-merged .mm-lw-n { grid-column: 2 / 4; color: var(--fb-muted); }
 .mkv-merged .mm-cal-how { margin: 10px 0 6px; }
+.mkv-merged .mm-days-wrap { margin: 18px 0 10px; }
+.mkv-merged .mm-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+@media (max-width: 640px) { .mkv-merged .mm-days { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+.mkv-merged .mm-day { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 9px 10px; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
+.mkv-merged .mm-day.is-good { background: color-mix(in srgb, var(--fb-good-text) 16%, var(--fb-card)); border-color: color-mix(in srgb, var(--fb-good-text) 45%, transparent); }
+.mkv-merged .mm-day.is-avoid { background: color-mix(in srgb, var(--fb-negative) 20%, var(--fb-card)); border-color: var(--fb-negative); }
+.mkv-merged .mm-day-name { font-weight: 700; }
+.mkv-merged .mm-day-pct { font-size: 1.4rem; font-weight: 700; }
+.mkv-merged .mm-day.is-good .mm-day-pct { color: var(--fb-good-text); }
+.mkv-merged .mm-day.is-avoid .mm-day-pct { color: var(--fb-negative); }
 .mkv-merged .mm-cal-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 0 0 10px; font-size: 0.85rem; }
 .mkv-merged .mm-cal { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 0 0 10px; }
 .mkv-merged .mm-cal-month { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 10px 10px 8px; }

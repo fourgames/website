@@ -486,6 +486,8 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
     m_n, m_paid, m_top, m_revs = [0] * 12, [0] * 12, [0] * 12, [[] for _ in range(12)]
     # And per day of the week (Monday first), for "which weekday?".
     d_n, d_paid, d_top, d_revs = [0] * 7, [0] * 7, [0] * 7, [[] for _ in range(7)]
+    # And per week and weekday together (index week * 7 + weekday), for the day-by-day calendar.
+    c_paid, c_top = [0] * 364, [0] * 364
     revs: list[list[float]] = [[] for _ in range(52)]
     picked = []  # (release year, ISO week index, calendar month index, weekday index, revenue)
     for g in released:
@@ -516,11 +518,14 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
         d_paid[d] += 1
         d_top[d] += rev >= cut[y]
         d_revs[d].append(rev)
+        c_paid[w * 7 + d] += 1
+        c_top[w * 7 + d] += rev >= cut[y]
     return {
         "years": years, "seenYears": [len(s) for s in seen], "n": n, "paid": paid, "top": top,
         "median": [_round_money(_median(v)) for v in revs], "topShare": LAUNCH_TOP, "minAge": LAUNCH_MIN_AGE,
         "cut": {str(y): _round_money(c) for y, c in sorted(cut.items())},
         "months": {"n": m_n, "paid": m_paid, "top": m_top, "median": [_round_money(_median(v)) for v in m_revs]},
+        "cells": {"paid": c_paid, "top": c_top},
         "weekdays": {"n": d_n, "paid": d_paid, "top": d_top, "median": [_round_money(_median(v)) for v in d_revs]},
     }
 

@@ -11,7 +11,8 @@
 // Contract: insightsSection(C, d, u) returns one element. C is the dashboard context (C.h), d is
 // growth.insights, u = { section, pct, num }.
 
-const GOOD = 0.03;   // a matched gap this big (3 points) is shown as a real difference, in colour
+const GOOD = 0.03;
+const SWEET_STEP = 0.15;   // a longer lead time adding less than this many "× as likely" is past the sweet spot   // a matched gap this big (3 points) is shown as a real difference, in colour
 
 export function insightsSection(C, d, u) {
   const h = C.h, { section, pct } = u;
@@ -34,9 +35,10 @@ const toneT = (t) => t == null ? null : t >= 1.15 ? "is-good" : t <= 0.87 ? "is-
 // Cards: one per group, the share of top earners big, the matched gap under it.
 // Cards: the median game's earnings big, the share of top earners, and how much likelier to be a top
 // earner than alike games in the base group.
-function cards(h, rows, pct, num, base, baseName) {
+function cards(h, rows, pct, num, base, baseName, star) {
   return h("div.mm-days", ...rows.map((b) => h("div.mm-day", { class: toneT(b.times), title: `${num(b.n)} games · ${pct(b.share)} top earners` },
-    h("div.mm-day-name", b.key),
+    h("div.mm-day-name", b.key === star ? "★ " + b.key : b.key),
+    b.key === star ? h("span.mm-cal-tag.is-good.is-top", "Sweet spot") : null,
     h("div.mm-day-pct", usd(b.median)),
     h("span.mm-small", "median game"),
     h("div.mm-small", `${b.share == null ? "–" : pct(b.share)} top earners`),
@@ -48,11 +50,16 @@ function leadBlock(h, d, { pct, num }) {
   const b = d.leadTime?.bands;
   if (!b) return null;
   const first = b.find((x) => x.key === d.leadTime.base) || b[0], last = b.at(-1);
+  // The sweet spot: the first step after which the next one adds less than SWEET_STEP (diminishing returns).
+  const after = b.slice(b.indexOf(first) + 1).filter((x) => x.times != null);
+  const sweet = after.find((x, i) => after[i + 1] && after[i + 1].times - x.times < SWEET_STEP) || null;
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "How long before launch was the game set up on Steam?"),
     h("p.mm-line", `The median game set up on Steam ${last.key.toLowerCase()} before launch earned ${usd(last.median)}, against ${usd(first.median)} for ${first.key.toLowerCase()}`
       + (last.times != null ? `, and was ${times(last.times)} to be a top earner as an alike game.` : ".")),
-    cards(h, b, pct, num, first.key, `set up ${first.key.toLowerCase()} before`),
+    sweet ? h("p.mm-line", h("b", `★ Sweet spot: ${sweet.key.toLowerCase()}. `),
+      `${sweet.times.toFixed(1)}× as likely to be a top earner as 1–3 months. Waiting longer adds little: ${Math.max(...after.map((x) => x.times)).toFixed(1)}× at most, however long.`) : null,
+    cards(h, b, pct, num, first.key, `set up ${first.key.toLowerCase()} before`, sweet?.key),
     h("p.mm-small", "The app id dates when a game was set up only to within a few weeks, so the shortest steps are rough."),
     h("p.mm-weak", h("b", "Mostly says: games that took longer did better. "),
       "Steam doesn't keep when a store page went public, so this uses when the game's Steam app was created (its app id counts up over time), which includes development time. "

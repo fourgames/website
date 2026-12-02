@@ -599,7 +599,7 @@ export function launchWeeks(g) {
   // Per day of the week, Monday first (older files have none: null).
   const wd = lw.weekdays, wdTotal = wd ? wd.n.reduce((a, b) => a + b, 0) : 0;
   const days = wd ? wd.paid.map((p, d) => ({ share: p >= LAUNCH_MIN_PAID ? wd.top[d] / p : null, median: wd.median[d], paid: p, top: wd.top[d], ofAll: wd.n[d] / wdTotal })) : null;
-  return { labels, range, share, smooth, perYear, months: mo, days, median: lw.median, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
+  return { labels, range, share, smooth, perYear, months: mo, days, cells: lw.cells || null, median: lw.median, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
     years: lw.years, cut: lw.cut, minAge: lw.minAge || 365, paidTotal: lw.paid.reduce((a, b) => a + b, 0) };
 }
 
@@ -1452,10 +1452,36 @@ function gapBlock() {
 // --- 3. How is Steam doing? ------------------------------------------------------------
 
 function steamView() {
-  const h = C.h, g = st.files.growth, s = growthNow();
-  const out = [];
-  if (!s) out.push(h("p.mm-note", "No player numbers yet."));
-  else {
+  const h = C.h;
+  return h("div", crowdSection(), launchSection(), priceSection(), releasesSection(), alertsFold());
+}
+
+// A big number with a label over it and a line under it.
+const tile = (label, value, sub, cls = null) => C.h("div.mm-tile", { class: cls }, C.h("div.mm-tile-l", label), C.h("div.mm-tile-v", value), sub ? C.h("div.mm-tile-s", sub) : null);
+
+// The AI share over the three months up to `back` months before the newest one, pooled so one
+// thin month doesn't swing it. { all, top, label } (null when too few games were read).
+function aiRecent(a, back) {
+  const last = a.all.findLastIndex((v) => v != null) - back;
+  if (last < 2) return { all: null, top: null, label: "" };
+  const ix = [last - 2, last - 1, last];
+  const sum = (k) => ix.reduce((t, i) => t + (a[k][i] || 0), 0);
+  const read = sum("read"), topRead = sum("topRead");
+  return { all: read >= AI_MIN_READ ? sum("disclosed") / read : null, top: topRead >= AI_MIN_READ ? sum("topDisclosed") / topRead : null,
+    label: `${a.labels[ix[0]]} – ${a.labels[last]}`, read, topRead };
+}
+
+// Steam's growth (games against players) and the AI share, as a row of plain numbers; the charts fold away.
+function crowdSection() {
+  const h = C.h, g = st.files.growth, s = growthNow(), title = "Is Steam getting more crowded?";
+  const a = memo("aiShare", () => aiShare(g));
+  if (!s && !a) return section(title, null, h("p.mm-note", "No numbers yet."));
+  const tiles = [], folds = [];
+  if (s) {
+    const lastUsers = s.users.filter((v) => v != null).at(-1);
+    tiles.push(tile("New games a year", num(s.rel.at(-1)), `${times(s.gr)} since ${s.years[0]}${s.partial ? ", at this year's pace" : ""}`));
+    tiles.push(tile("Steam's peak players", short(lastUsers), `${times(s.ur)} since ${s.years[0]}`));
+    if (s.q) tiles.push(tile(`New games a year with ${s.qMin}+ reviews`, num(s.q.at(-1)), `${times(s.q.at(-1) / s.q[0])} since ${s.years[0]}: the games players found`));
     const chart = lineChart({
       labels: s.years.map(String), yLabel: `${s.years[0]} = 100`, fmt: (v) => v == null ? "–" : String(Math.round(v)),
       series: [
@@ -1465,45 +1491,41 @@ function steamView() {
       ].filter(Boolean),
       note: [
         s.partial ? `${s.years.at(-1)} is still going: its games lines are dashed, this year's pace for a whole year (${num(s.sofar)} out so far${s.q ? `, ${num(s.qSofar)} with ${s.qMin}+ reviews` : ""}).` : null,
-        s.q ? `"Games with ${s.qMin}+ reviews" counts the real competition, not every low-effort release. Recent games have had less time to collect reviews, so the last year or two undercount.` : null,
+        s.q ? `Recent games have had less time to collect reviews, so the last year or two undercount the third line.` : null,
       ].filter(Boolean).join(" ") || null,
     });
-    out.push(section("More games, or more players?", null,
-      h("p.mm-big", s.sentence),
-      s.q || st.files.growth?.total?.q ? h("div.mm-controls", h("span.mm-small.mm-inline-note", "Third line: games with at least"),
+    folds.push(fold("crowd-chart", "Chart: games and players by year",
+      s.q || g?.total?.q ? h("div.mm-controls", h("span.mm-small.mm-inline-note", "Third line: games with at least"),
         seg(REVIEW_STEPS.map((v) => [v, `${v} reviews`]), st.qMin, (v) => { st.qMin = v; save("qMin", String(v)); }, "Reviews needed")) : null,
       chartCard(chart),
-      fold("sources", "Where the player numbers come from",
-        h("p.mm-line", "Steam's all-time record of users online at once as of each year's end, as Valve reported it at the time (quoted in the press). From November 2026 the server keeps each day's peak from Steam's own stats feed."),
-        h("ul.mm-sources", ...(g.users.records || []).map((r) => h("li", `${r.date}: ${short(r.users)} `, link(r.source, "source")))))));
+      h("p.mm-small", "Each line starts at 100, so they show how fast each grew, not how big they are."),
+      h("p.mm-line", "Player numbers: Steam's all-time record of users online at once as of each year's end, as Valve reported it at the time. From November 2026 the server keeps each day's peak from Steam's own stats feed."),
+      h("ul.mm-sources", ...(g.users.records || []).map((r) => h("li", `${r.date}: ${short(r.users)} `, link(r.source, "source"))))));
   }
-  out.push(aiSection(), launchSection(), priceSection(), releasesSection(), alertsFold());
-  return h("div", ...out);
-}
-
-function aiSection() {
-  const h = C.h, title = "How many new games use AI?";
-  const a = memo("aiShare", () => aiShare(st.files.growth));
-  const about = fold("ai-about", "Where these numbers come from",
-    h("p.mm-line", "Since January 2024 Steam asks developers to say if their game uses AI-generated content, and shows it on the store page as an \"AI Generated Content Disclosure\". No Steam API has it, so the server reads the store page of each game released since 2023 (and each upcoming one), newest first, and again every 60 days. A game counts for the month it first came out. Games that use AI but don't say so aren't counted, so this is the least it could be."));
-  if (!a) return section(title, null, h("p.mm-note", "No AI numbers yet: the server has only just started reading the store pages. They show here once it has read at least 30 games of a month."), about);
-  const fmt = (v) => v == null ? "–" : `${Math.round(v * 100)}%`;
-  const top = a.top.some((v) => v != null);
-  const chart = lineChart({
-    labels: a.labels, yLabel: "Share that disclose AI", fmt, indexed: false,
-    // Four even steps of whole percents (0.12: 3, 6, 9, 12%).
-    max: [0.04, 0.08, 0.12, 0.2, 0.24, 0.4, 0.6, 0.8, 1].find((m) => m >= Math.max(...a.all, ...a.top, 0.02) * 1.1) || 1,
-    series: [
-      { name: "All new games", color: "var(--sw-1)", values: a.all, raw: a.read.map((r, i) => [a.disclosed[i], r]), rawFmt: ([d, r]) => `${num(d)} of ${num(r)}` },
-      top ? { name: `Games with ${a.minReviews}+ reviews`, color: "var(--sw-2)", values: a.top, raw: a.topRead.map((r, i) => [a.topDisclosed[i], r]), rawFmt: ([d, r]) => `${num(d)} of ${num(r)}` } : null,
-    ].filter(Boolean),
-    note: [
-      a.readTotal < a.released * 0.9 ? `Still reading: ${num(a.readTotal)} of the ${num(a.released)} games released since ${a.from} so far, newest first.` : null,
-      `Months with fewer than ${AI_MIN_READ} games read are left out.`,
-      top ? `Recent games have had less time to reach ${a.minReviews} reviews, so the last months of the second line are thin.` : null,
-    ].filter(Boolean).join(" "),
-  });
-  return section(title, null, h("p.mm-big", a.sentence), chartCard(chart), about);
+  if (a) {
+    const now = aiRecent(a, 0), before = aiRecent(a, 12);
+    const was = (v) => v != null ? `, ${pct(v)} a year before` : "";
+    if (now.all != null) tiles.push(tile("New games that say they use AI", pct(now.all), `${now.label}${was(before.all)}`, "is-ai"));
+    if (now.top != null) tiles.push(tile(`AI among new games with ${a.minReviews}+ reviews`, pct(now.top), `the games players found${was(before.top)}`, "is-ai"));
+    const fmt = (v) => v == null ? "–" : `${Math.round(v * 100)}%`;
+    const top = a.top.some((v) => v != null);
+    const chart = lineChart({
+      labels: a.labels, yLabel: "Share that disclose AI", fmt, indexed: false,
+      max: [0.04, 0.08, 0.12, 0.2, 0.24, 0.4, 0.6, 0.8, 1].find((m) => m >= Math.max(...a.all, ...a.top, 0.02) * 1.1) || 1,
+      series: [
+        { name: "All new games", color: "var(--sw-1)", values: a.all, raw: a.read.map((r, i) => [a.disclosed[i], r]), rawFmt: ([d, r]) => `${num(d)} of ${num(r)}` },
+        top ? { name: `Games with ${a.minReviews}+ reviews`, color: "var(--sw-2)", values: a.top, raw: a.topRead.map((r, i) => [a.topDisclosed[i], r]), rawFmt: ([d, r]) => `${num(d)} of ${num(r)}` } : null,
+      ].filter(Boolean),
+      note: [
+        a.readTotal < a.released * 0.9 ? `Still reading: ${num(a.readTotal)} of the ${num(a.released)} games released since ${a.from} so far, newest first.` : null,
+        `Months with fewer than ${AI_MIN_READ} games read are left out.`,
+        top ? `Recent games have had less time to reach ${a.minReviews} reviews, so the last months of the second line are thin.` : null,
+      ].filter(Boolean).join(" "),
+    });
+    folds.push(fold("ai-chart", "Chart: AI month by month", chartCard(chart),
+      h("p.mm-line", "Since January 2024 Steam asks developers to say if their game uses AI-generated content, and shows it on the store page. The server reads the store page of each game released since 2023, newest first, and again every 60 days. Games that use AI but don't say so aren't counted, so this is the least it could be. The AI numbers above pool three months so one thin month doesn't swing them.")));
+  }
+  return section(title, null, s ? h("p.mm-big", s.sentence) : null, h("div.mm-tiles", ...tiles), ...folds);
 }
 
 function launchSection() {
@@ -1527,7 +1549,8 @@ function launchSection() {
   return section(title, null,
     h("p.mm-big", (() => { const q = l.worstList[0].share / l.base; const part = q < 0.4 ? "about a third of" : q < 0.6 ? "about half" : `${pct(q)} of`;
       return `Above all, avoid the bad weeks: a game launched in the worst one had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best stretches only add a little (${pct(l.bestList[0].around)}).`; })()),
-    lists, launchCalendar(l), launchDays(l), fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
+    lists, launchDays(l), l.cells ? launchHeat(l) : launchCalendar(l),
+    l.cells ? fold("launch-weeks", "Week by week, with Steam's events", launchCalendar(l)) : null, fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
 }
 
 // The year as twelve month boxes, like a wall calendar: a row per week (in the month of its Thursday)
@@ -1602,6 +1625,64 @@ function launchDays(l) {
         h("div.mm-small", `Median game $${num(d.median)}`),
         h("div.mm-small", `${pct(d.ofAll)} of releases`));
     })));
+}
+
+// The coming year day by day, like a wall calendar. Each day is coloured by how often paid games
+// launched on that weekday, within a week either side of that date, became top earners in the counted
+// years (the same weekday across three weeks: about 300 games a day, so the colours aren't noise).
+// Steam's sales, Next Fests and holidays of that year sit as dots under the day.
+const HEAT_MIN = 60, HEAT_SPAN = 0.1;  // fewest games for a colour; how far from normal is full colour
+function heatYear() { const t = new Date(today() * DAY * 1000); return t.getUTCFullYear() + (t.getUTCMonth() >= 8 ? 1 : 0); }
+function heatColor(v, base) {
+  if (v == null) return "var(--fb-line)";
+  const k = clamp(Math.abs(v - base) / HEAT_SPAN);
+  return `color-mix(in srgb, ${v >= base ? "var(--fb-good-text)" : "var(--fb-negative)"} ${Math.round(8 + k * 80)}%, var(--fb-card))`;
+}
+function launchHeat(l) {
+  const h = C.h, Y = heatYear(), base = l.base, c = l.cells;
+  const cell = (w, d) => {
+    let p = 0, t = 0;
+    for (const k of [w - 1, w, w + 1]) { const i = ((k + 52) % 52) * 7 + d; p += c.paid[i]; t += c.top[i]; }
+    return { v: p >= HEAT_MIN ? t / p : null, p, t };
+  };
+  // The year's events by day: [colour, name] lists keyed by "m-d".
+  const evs = new Map(), at = (lane) => LANES.find(([k]) => k === lane)[2];
+  const mark = (lane, name, from, to) => { for (let t = Math.max(from, Date.UTC(Y, 0, 1)); t <= Math.min(to, Date.UTC(Y, 11, 31)); t += DAY * 1000) {
+    const d = new Date(t), k = `${d.getUTCMonth()}-${d.getUTCDate()}`; if (!evs.has(k)) evs.set(k, []); evs.get(k).push([at(lane), name]); } };
+  const day = (x) => Date.parse(`${x}T00:00:00Z`);
+  for (const [lane, name, a, b] of STEAM_EVENTS) mark(lane, lane === "sale" ? `${name} Sale` : `${name} Next Fest`, day(a), day(b));
+  for (const yy of [Y - 1, Y]) for (const [name, a, b] of holidays(yy)) mark("holiday", name, a, b);
+  const known = STEAM_EVENTS.filter(([lane, , a]) => lane === "sale" && a.startsWith(String(Y))).map(([, n]) => n);
+  const full = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const wdName = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const steps = [-0.1, -0.05, 0, 0.05, 0.1];
+  return h("div.mm-hm-wrap",
+    h("h3.mm-lw-h", `${Y}, day by day`),
+    h("p.mm-line", `Each day is coloured by how paid games launched on that weekday around that date did in ${l.years[0]}–${l.years.at(-1)}. `,
+      h("b", "Green: more top earners than normal. Red: fewer. "), "Hover a day for its numbers."),
+    h("div.mm-cal-legend",
+      h("span.mm-hm-scale", ...steps.map((st2) => h("span.mm-hm-sw", { style: `background:${heatColor(base + st2, base)}` }, pct(base + st2)))),
+      ...LANES.map(([, name, color]) => h("span.mm-cal-ev", h("i", { style: `background:${color}` }), name))),
+    h("div.mm-hm", ...full.map((mname, m) => {
+      const mo = l.months?.[m], days = new Date(Date.UTC(Y, m + 1, 0)).getUTCDate(), lead = (new Date(Date.UTC(Y, m, 1)).getUTCDay() + 6) % 7;
+      return h("div.mm-hm-month",
+        h("div.mm-cal-name", mname),
+        mo ? h("div.mm-cal-sum", h("span", "Top earners ", h("b", pct(mo.share))), h("span", "Median game ", h("b", "$" + num(mo.median)))) : null,
+        h("div.mm-hm-grid",
+          ...wdName.map((n) => h("span.mm-hm-wd", n.slice(0, 2))),
+          ...Array.from({ length: lead }, () => h("span")),
+          ...Array.from({ length: days }, (_, i) => {
+            const t = Date.UTC(Y, m, i + 1), dd = new Date(t), wd = (dd.getUTCDay() + 6) % 7;
+            const [iy, iw] = isoWeek(t);
+            const w = iw === 53 ? (m === 0 ? 0 : 51) : iy > Y ? 0 : iw - 1;
+            const x = cell(Math.min(w, 51), wd), ev = evs.get(`${m}-${i + 1}`) || [];
+            const tip = `${wdName[wd]} ${MONTHS[m]} ${i + 1}, ${Y}: ` + (x.v == null ? "too few games" : `${pct(x.v)} became top earners (${num(x.t)} of ${num(x.p)} paid games launched on a ${wdName[wd]} within a week of this date, ${l.years[0]}–${l.years.at(-1)}). Normal is ${pct(base)}.`)
+              + (ev.length ? ` ${[...new Set(ev.map(([, n]) => n))].join(", ")}.` : "");
+            return h("span.mm-hm-d", { style: `background:${heatColor(x.v, base)}`, title: tip, class: Math.abs((x.v ?? base) - base) >= HEAT_SPAN * 0.7 ? "is-strong" : null },
+              String(i + 1), ev.length ? h("span.mm-hm-dots", ...[...new Map(ev.map(([col]) => [col, col])).keys()].map((col) => h("i", { style: `background:${col}` }))) : null);
+          })));
+    })),
+    h("p.mm-small", `Steam's ${Y} events shown: ${known.length ? known.map((n) => `${n} Sale`).join(", ") : "none announced yet"}${STEAM_EVENTS.some(([lane, , a]) => lane === "fest" && a.startsWith(String(Y))) ? " and the Next Fests announced so far" : ""}. Sales Valve hasn't announced yet still show in the colours, since past years had them.`));
 }
 
 // Columns: new games a year that week (right axis). Line: the share that became top earners (left
@@ -1718,38 +1799,40 @@ function priceSection() {
       { name: "New paid games", color: "var(--sw-1)", values: p.all, raw: p.nAll, rawFmt: (n) => `${num(n)} games` },
       { name: "Hits among them", color: "var(--sw-3)", values: p.hits, raw: p.nHits, rawFmt: (n) => `${num(n)} hits` },
     ],
-    note: "By release month, at today's full price (before any sale). A hit is a game in the top 10% of its launch week by reviews, so this line has no revenue estimate in it; the newest months have too few hits yet. Months with under 30 paid games (or 10 hits) are left out.",
+    note: "By release month, at today's full price (before any sale). A hit is a game in the top 10% of its launch week by reviews; the newest months have too few hits yet. Months with under 30 paid games (or 10 hits) are left out.",
   });
-  // The cheapest and priciest bands with enough games, all of them and the high-effort ones only.
-  const ends = (n, r) => { const j = p.bands.filter((b) => b[n] >= 30 && b[r] != null); return j.length >= 2 ? [j[0], j.at(-1)] : null; };
-  const all = ends("n", "revRate"), hi = ends("hiN", "hiRevRate");
-  const sentence = [
-    `New paid games from the last year typically cost ${money(p.medPaid)}; the ones that became hits ${money(p.medHit)}.`,
-    all ? `Across all of them, ${all[1].label} games became hits ${times(all[1].revRate / all[0].revRate)} as often as ${all[0].label} ones (${pct(all[1].revRate)} against ${pct(all[0].revRate)}, by reviews)` : "",
-    all && hi ? `, but among high-effort games only (6+ languages, a demo, Steam Deck OK) that shrinks to ${times(hi[1].hiRevRate / hi[0].hiRevRate)} (${pct(hi[1].hiRevRate)} against ${pct(hi[0].hiRevRate)}): most of the gap is bigger games charging more, not the price.` : all ? "." : "",
-    p.freeShare != null ? ` ${pct(p.freeShare)} of new games are free.` : "",
-  ].join("").trim();
-  const maxR = Math.max(...p.bands.map((b) => b.revRate || 0), p.freeRevRate || 0, 0.01);
-  const rows = p.bands.map((b) => h("tr", h("td", b.label), barCell(b.share, pct(b.share)),
-    barCell((b.revRate || 0) / maxR, b.n >= 30 ? oneIn(b.revRate) : "–", "var(--sw-3)"),
-    h("td.mm-num", { title: `${num(b.hiN)} high-effort games` }, b.hiN >= 30 ? oneIn(b.hiRevRate) : "–"),
-    h("td.mm-num", b.n >= 30 ? oneIn(b.earnRate) : "–"), h("td.mm-num", b.n >= 30 && b.medRev != null ? usd(b.medRev) : "–"), h("td.mm-num", num(b.n))));
-  if (p.free) rows.push(h("tr", h("td", "Free"), h("td.mm-num.mm-dim", "–"), barCell((p.freeRevRate || 0) / maxR, oneIn(p.freeRevRate), "var(--sw-3)"), h("td.mm-num.mm-dim", "–"), h("td.mm-num.mm-dim", "–"), h("td.mm-num.mm-dim", "–"), h("td.mm-num", num(p.free))));
+  const shown = p.bands.filter((b) => b.n >= 30);
+  const bestRev = Math.max(...shown.map((b) => b.medRev || 0)), maxShare = Math.max(...shown.map((b) => b.share), 0.01);
+  const most = shown.reduce((a, b) => (b.share > (a?.share ?? -1) ? b : a), null);
+  const sentence = `Most new paid games cost about ${money(p.medPaid)}${most ? ` (${most.label} is the most common: ${pct(most.share)} of them)` : ""}. `
+    + `The ones that became hits typically cost ${money(p.medHit)}.` + (p.freeShare != null ? ` ${pct(p.freeShare)} of new games are free.` : "");
+  const cards = shown.map((b) => h("div.mm-pc", { class: b.medRev === bestRev ? "is-best" : null },
+    h("div.mm-pc-label", b.label),
+    h("div.mm-pc-bar", h("i", { style: `width:${(b.share / maxShare) * 100}%` })),
+    h("div.mm-small", `${pct(b.share)} of new paid games`),
+    h("div.mm-pc-v", b.medRev == null ? "–" : b.medRev < 1e4 ? "$" + num(Math.round(b.medRev / 10) * 10) : usd(b.medRev)),
+    h("div.mm-small", "the typical game earns"),
+    h("div.mm-pc-odds", b.earnRate != null ? `${oneIn(b.earnRate)} became a hit` : "–"),
+    b.medRev === bestRev ? h("span.mm-cal-tag.is-good.is-top", "★ Earns most") : null));
+  const rows = p.bands.map((b) => h("tr", h("td", b.label), h("td.mm-num", pct(b.share)),
+    h("td.mm-num", b.n >= 30 && b.medRev != null ? usd(b.medRev) : "–"), h("td.mm-num", b.n >= 30 ? oneIn(b.earnRate) : "–"),
+    h("td.mm-num", b.n >= 30 ? oneIn(b.revRate) : "–"), h("td.mm-num", b.hiN >= 30 ? oneIn(b.hiRevRate) : "–"), h("td.mm-num", num(b.n))));
+  if (p.free) rows.push(h("tr", h("td", "Free"), h("td.mm-num.mm-dim", "–"), h("td.mm-num.mm-dim", "–"), h("td.mm-num.mm-dim", "–"), h("td.mm-num", oneIn(p.freeRevRate)), h("td.mm-num.mm-dim", "–"), h("td.mm-num", num(p.free))));
   const cols = [
     { label: "Full price" }, { label: "Share of paid games", num: true },
-    { label: "Hits by reviews", num: true, tip: "Top 10% of the games out the same week by reviews: players reached, no revenue estimate in it." },
-    { label: "Hits, high effort only", num: true, tip: "The same by reviews, only games with 6+ languages, a demo and a Steam Deck rating of playable or verified: closer to comparing like with like. Shown with 30+ such games." },
-    { label: "Hits by earnings", num: true, tip: "Top 10% of paid games out the same fortnight by estimated revenue. The estimate assumes cheaper games sell more copies per review." },
-    { label: "Typical lifetime revenue", num: true, tip: "Median estimated lifetime net revenue (after Steam's cut, VAT and refunds)." },
+    { label: "Typical game earns", num: true, tip: "Median estimated lifetime net revenue (after Steam's cut, VAT and refunds)." },
+    { label: "Hit by earnings", num: true, tip: "Top 10% of paid games out the same fortnight by estimated revenue." },
+    { label: "Hit by reviews", num: true, tip: "Top 10% of the games out the same week by reviews: players reached, no revenue estimate in it." },
+    { label: "Hit by reviews, high effort only", num: true, tip: "The same, only games with 6+ languages, a demo and a Steam Deck rating of playable or verified: closer to comparing like with like." },
     { label: "Games", num: true },
   ];
-  return section(title,
-    "What new games sell for, and which prices go with doing well. To price one game against the games most like it, use Price my game.",
+  return section(title, null,
     h("p.mm-big", sentence),
-    chartCard(chart),
-    h("h3.mm-h3", "By price: games out 2 weeks to a year"),
-    sortTable(cols, rows, null, null),
-    h("p.mm-small", "Pricier games are often bigger and more polished, so a band doing well doesn't mean the price did it; the high-effort column takes out part of that, and quality players judge for themselves stays in. Cheap games also get fewer reviews per copy, so the review columns undercount them. ", btn("Price my game", () => goTab("price"), { class: "mm-inline" })));
+    h("p.mm-line", "Paid games released in the last year, by their full price. Each card: how common that price is, what the middle game at that price earns, and how often one became a hit (top 10% of the games out the same two weeks by earnings). Games under two weeks old are left out: too new to tell."),
+    h("div.mm-pcs", ...cards),
+    h("p.mm-small", "Pricier games are often bigger and more polished, so a price doing well doesn't mean the price did it. To price one game against the games most like it, use ", btn("Price my game", () => goTab("price"), { class: "mm-inline" }), "."),
+    fold("price-chart", "Chart: typical price month by month", chartCard(chart)),
+    fold("price-table", "All the numbers", sortTable(cols, rows, null, null)));
 }
 
 function releasesSection() {
@@ -2107,6 +2190,31 @@ const CSS = `
 .mkv-merged .mm-lw-item.is-worst .mm-lw-pct { color: var(--fb-negative); }
 .mkv-merged .mm-lw-n { grid-column: 2 / 4; color: var(--fb-muted); }
 .mkv-merged .mm-cal-how { margin: 10px 0 6px; }
+.mkv-merged .mm-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 10px 0 12px; }
+.mkv-merged .mm-tile { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 10px 12px; }
+.mkv-merged .mm-tile.is-ai { border-color: color-mix(in srgb, var(--sw-2) 55%, transparent); }
+.mkv-merged .mm-tile-l { font-size: 0.85rem; color: var(--fb-muted); font-weight: 600; }
+.mkv-merged .mm-tile-v { font-size: 1.7rem; font-weight: 700; line-height: 1.2; margin: 2px 0; }
+.mkv-merged .mm-tile-s { font-size: 0.8rem; color: var(--fb-muted); }
+.mkv-merged .mm-hm-wrap { margin: 18px 0 10px; }
+.mkv-merged .mm-hm { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 8px 0; }
+.mkv-merged .mm-hm-month { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 10px; }
+.mkv-merged .mm-hm-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+.mkv-merged .mm-hm-wd { font-size: 0.7rem; color: var(--fb-muted); text-align: center; font-weight: 600; }
+.mkv-merged .mm-hm-d { position: relative; aspect-ratio: 1; border-radius: 5px; font-size: 0.74rem; display: flex; align-items: flex-start; justify-content: center; padding-top: 3px; color: var(--fb-ink); cursor: default; }
+.mkv-merged .mm-hm-d.is-strong { font-weight: 700; }
+.mkv-merged .mm-hm-dots { position: absolute; bottom: 3px; left: 0; right: 0; display: flex; justify-content: center; gap: 2px; }
+.mkv-merged .mm-hm-dots i { width: 6px; height: 6px; border-radius: 50%; box-shadow: 0 0 0 1px var(--fb-card); }
+.mkv-merged .mm-hm-scale { display: inline-flex; gap: 2px; }
+.mkv-merged .mm-hm-sw { font-size: 0.72rem; padding: 2px 6px; border-radius: 4px; font-weight: 600; }
+.mkv-merged .mm-pcs { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 10px 0; }
+.mkv-merged .mm-pc { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 10px; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+.mkv-merged .mm-pc.is-best { border-color: var(--fb-good-text); background: color-mix(in srgb, var(--fb-good-text) 10%, var(--fb-card)); }
+.mkv-merged .mm-pc-label { font-weight: 700; font-size: 1.05rem; }
+.mkv-merged .mm-pc-bar { width: 100%; height: 6px; border-radius: 3px; background: var(--fb-line); margin-top: 4px; overflow: hidden; }
+.mkv-merged .mm-pc-bar i { display: block; height: 100%; background: var(--sw-1); }
+.mkv-merged .mm-pc-v { font-size: 1.5rem; font-weight: 700; margin-top: 6px; }
+.mkv-merged .mm-pc-odds { font-weight: 600; margin-top: 4px; font-size: 0.9rem; }
 .mkv-merged .mm-days-wrap { margin: 18px 0 10px; }
 .mkv-merged .mm-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
 @media (max-width: 640px) { .mkv-merged .mm-days { grid-template-columns: repeat(4, minmax(0, 1fr)); } }

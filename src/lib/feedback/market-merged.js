@@ -1508,11 +1508,10 @@ function crowdSection() {
     const crowd = per.map((p) => p == null ? "var(--fb-muted)" : p >= per0 * 1.1 ? "var(--sw-3)" : p <= per0 * 0.9 ? "var(--sw-2)" : "var(--fb-muted)");
     const tip = (i) => per[i] == null ? "" : ` · about ${num(Math.round(per[i]))} players per new game`;
     const compact = (n) => n == null ? "–" : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : num(n);
-    shown.push(h("div.mm-towers",
-      yearBars("New games a year", s.years, s.rel, compact, crowd, s.partial, tip),
-      yearBars("Steam's peak players", s.years, s.users, compact, "var(--sw-1)", false)));
+    shown.push(pairBars(s.years, s.rel, s.users, compact, crowd, s.partial, tip));
     shown.push(h("div.mm-legend",
-      h("span", h("i.mm-key", { style: "background:var(--sw-3)" }), `More players per new game than ${s.years[0]}`),
+      h("span", h("i.mm-key", { style: "background:var(--sw-1)" }), "Steam's peak players"),
+      h("span", h("i.mm-key", { style: "background:var(--sw-3)" }), `Games: more players per new game than ${s.years[0]}`),
       h("span", h("i.mm-key", { style: "background:var(--fb-muted)" }), `About the same (±10%, ~${num(Math.round(per0))})`),
       h("span", h("i.mm-key", { style: "background:var(--sw-2)" }), "Fewer: more crowded"),
       s.partial ? h("span", h("i.mm-key", { style: "background:var(--fb-muted);opacity:.45" }), `${s.years.at(-1)}: this year's pace`) : null));
@@ -2225,6 +2224,37 @@ function alertsFold() {
 // --- Charts ----------------------------------------------------------------------------
 
 // Towers: one bar per year with its value on top; a paced (unfinished) year is drawn lighter.
+// Games and players side by side per year, each as "× its first year", so one chart shows how much
+// faster games grew than players. The real numbers are in each tower's tooltip and on the last pair.
+function pairBars(years, games, players, fmt, gColor, paced, tip = () => "") {
+  const svgEl = C.svgEl, W = 760, H = 250, M = { top: 26, right: 70, bottom: 22, left: 40 };
+  const g0 = games[0], p0 = players[0], gx = games.map((v) => v == null ? null : v / g0), px = players.map((v) => v == null ? null : v / p0);
+  const max = Math.ceil(Math.max(...gx, ...px.filter((v) => v != null)));
+  const n = years.length, step = (W - M.left - M.right) / n, bw = step * 0.34;
+  const y = (v) => H - M.bottom - (v / max) * (H - M.top - M.bottom);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "mm-svg", role: "img", "aria-label": "New games a year and Steam's peak players, each as times its first year" });
+  const text = (attrs, t) => { const e = svgEl("text", attrs); e.textContent = t; svg.append(e); return e; };
+  for (let k = 0; k <= max; k++) {
+    svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: y(k), y2: y(k), class: k ? "mm-grid" : "mm-base" }));
+    text({ x: M.left - 6, y: y(k) + 4, "text-anchor": "end", class: "mm-axis" }, k ? `×${k}` : "0");
+  }
+  text({ x: M.left, y: 12, class: "mm-axis mm-axis-title" }, `Growth since ${years[0]}`);
+  const bar = (cx, v, fill, op, label) => {
+    const r = svgEl("rect", { x: cx, width: bw, y: y(v), height: H - M.bottom - y(v), rx: 2, fill, opacity: op });
+    const t = svgEl("title"); t.textContent = label; r.append(t); svg.append(r);
+  };
+  years.forEach((yr, i) => {
+    const cx = M.left + (i + 0.5) * step, last = paced && i === n - 1;
+    if (gx[i] != null) bar(cx - bw - 1, gx[i], Array.isArray(gColor) ? gColor[i] : gColor, last ? 0.5 : 0.9, `${yr}: ${fmt(games[i])} new games${last ? " (this year's pace)" : ""}${tip(i)}`);
+    if (px[i] != null) bar(cx + 1, px[i], "var(--sw-1)", 0.9, `${yr}: ${fmt(players[i])} peak players`);
+    text({ x: cx, y: H - 6, "text-anchor": "middle", class: "mm-axis" }, i === 0 || i === n - 1 ? String(yr) : `'${String(yr).slice(2)}`);
+  });
+  const li = n - 1, lx = M.left + (li + 0.5) * step + bw + 6;
+  if (gx[li] != null) text({ x: lx, y: y(gx[li]) + 4, class: "mm-axis" }, `×${gx[li].toFixed(1)} games`);
+  if (px[li] != null) text({ x: lx, y: y(px[li]) + 4, class: "mm-axis" }, `×${px[li].toFixed(1)} players`);
+  return C.h("div.mm-chart", svg);
+}
+
 function yearBars(title, years, values, fmt, color, paced, tip = () => "") {
   const svgEl = C.svgEl, W = 360, H = 210, M = { top: 30, right: 6, bottom: 22, left: 6 };
   const n = years.length, step = (W - M.left - M.right) / n, max = Math.max(...values.filter((v) => v != null)) * 1.12;

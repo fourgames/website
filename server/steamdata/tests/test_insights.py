@@ -11,7 +11,8 @@ def game(appid=1, price=499, languages=1, top=False, **kw):
 def test_bands():
     assert [insights.price_band(c) for c in (0, 399, 400, 799, 800, 1499, 1500)] == [0, 0, 1, 1, 2, 2, 3]
     assert [insights.lang_band(n) for n in (1, 2, 4, 5, 9, 10)] == [0, 1, 1, 2, 2, 3]
-    assert insights.lead_band(100) == "Under 6 months" and insights.lead_band(800) == "2 years or more"
+    assert insights.lead_band(10) == "Under 1 month" and insights.lead_band(100) == "3–6 months"
+    assert insights.lead_band(800) == "2–3 years" and insights.lead_band(2000) == "3 years or more"
     assert insights.lead_band(-3) is None
     assert insights.demo_band(False, None) == "No demo" and insights.demo_band(True, 200) == "6 months or more"
     assert insights.demo_band(None, 10) is None

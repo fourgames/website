@@ -137,8 +137,10 @@ def id_clock(games: list) -> Callable[[int], int | None]:
     return created
 
 
-LEAD_BANDS = ((0, 180, "Under 6 months"), (180, 365, "6–12 months"), (365, 730, "1–2 years"),
-              (730, None, "2 years or more"))
+LEAD_BANDS = ((0, 30, "Under 1 month"), (30, 90, "1–3 months"), (90, 180, "3–6 months"), (180, 365, "6–12 months"),
+              (365, 545, "12–18 months"), (545, 730, "18–24 months"), (730, 1095, "2–3 years"),
+              (1095, None, "3 years or more"))
+LEAD_BASE = "1–3 months"   # the base the others are held against: the usual short project
 
 
 def lead_band(days: int | None) -> str | None:
@@ -150,7 +152,7 @@ def lead_band(days: int | None) -> str | None:
 def lead_time(rows: list[tuple[Any, bool]], created: Callable[[int], int | None]) -> dict[str, Any]:
     labels = [lab for _, _, lab in LEAD_BANDS]
     group = lambda g: lead_band(None if created(g.appid) is None else g.release_day - created(g.appid))
-    return {"bands": compare(rows, group, _alike, labels, labels[0])}
+    return {"base": LEAD_BASE, "bands": compare(rows, group, _alike, labels, LEAD_BASE)}
 
 
 # --- 2. Demos ----------------------------------------------------------------------------------------

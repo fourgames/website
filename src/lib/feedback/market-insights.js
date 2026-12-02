@@ -40,12 +40,13 @@ function cards(h, rows, pct, num, base) {
 function leadBlock(h, d, { pct, num }) {
   const b = d.leadTime?.bands;
   if (!b) return null;
-  const first = b[0], last = b.at(-1);
+  const first = b.find((x) => x.key === d.leadTime.base) || b[0], last = b.at(-1);
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "How long before launch was the game set up on Steam?"),
     h("p.mm-line", `Games set up on Steam ${last.key.toLowerCase()} before launch became top earners ${pct(last.share)} of the time, against ${pct(first.share)} for ${first.key.toLowerCase()}`
       + (last.gap != null ? ` (${points(last.gap)} against alike games).` : ".")),
     cards(h, b, pct, num, first.key),
+    h("p.mm-small", "The app id dates when a game was set up only to within a few weeks, so the shortest steps are rough."),
     h("p.mm-weak", h("b", "Mostly says: games that took longer did better. "),
       "Steam doesn't keep when a store page went public, so this uses when the game's Steam app was created (its app id counts up over time), which includes development time. "
       + "It isn't proof that an early page helps. The server now records store pages as they appear, so the real “page up how long” answer comes once those games have been out a year."));

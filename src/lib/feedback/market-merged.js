@@ -1508,9 +1508,20 @@ function crowdSection() {
     const crowd = per.map((p) => p == null ? "var(--fb-muted)" : p >= per0 * 1.1 ? "var(--sw-3)" : p <= per0 * 0.9 ? "var(--sw-2)" : "var(--fb-muted)");
     const tip = (i) => per[i] == null ? "" : ` · about ${num(Math.round(per[i]))} players per new game`;
     const compact = (n) => n == null ? "–" : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : num(n);
-    shown.push(pairBars(s.years, s.rel, s.users, compact, crowd, s.partial, tip));
+    // AI games per year: the share that disclose AI among the games read that year, times the year's
+    // games (paced like them); the same for games with 10+ reviews. Only years the AI reading covers.
+    const ai = g.ai, aiYear = s.years.map(() => null), aiTop = s.years.map(() => null);
+    if (ai?.mRead && g.months) s.years.forEach((yr, i) => {
+      const ms = g.months.map((m, k) => (m.startsWith(`${yr}-`) ? k : -1)).filter((k) => k >= 0);
+      const add = (key) => ms.reduce((t, k) => t + (ai[key][k] || 0), 0);
+      if (add("mRead") >= 200) aiYear[i] = s.rel[i] * add("m") / add("mRead");
+      if (add("mqRead") >= 100 && s.q) aiTop[i] = s.q[i] * add("mq") / add("mqRead");
+    });
+    shown.push(pairBars(s.years, s.rel, s.users, compact, crowd, s.partial, tip, s.q, aiYear, aiTop));
     shown.push(h("div.mm-legend",
       h("span", h("i.mm-key", { style: "background:var(--sw-1)" }), "Steam's peak players"),
+      h("span", h("i.mm-key", { style: "background:var(--sw-4, #e87ba4)" }), "Games that say they use AI"),
+      s.q ? h("span", h("i.mm-key", { style: "background:var(--fb-text);opacity:.55" }), `Darker base: reached ${s.qMin}+ reviews`) : null,
       h("span", h("i.mm-key", { style: "background:var(--sw-3)" }), `Games: more players per new game than ${s.years[0]}`),
       h("span", h("i.mm-key", { style: "background:var(--fb-muted)" }), `About the same (±10%, ~${num(Math.round(per0))})`),
       h("span", h("i.mm-key", { style: "background:var(--sw-2)" }), "Fewer: more crowded"),
@@ -2226,11 +2237,12 @@ function alertsFold() {
 // Towers: one bar per year with its value on top; a paced (unfinished) year is drawn lighter.
 // Games and players side by side per year, each as "× its first year", so one chart shows how much
 // faster games grew than players. The real numbers are in each tower's tooltip and on the last pair.
-function pairBars(years, games, players, fmt, gColor, paced, tip = () => "") {
+function pairBars(years, games, players, fmt, gColor, paced, tip = () => "", found = null, ai = [], aiFound = []) {
   const svgEl = C.svgEl, W = 760, H = 250, M = { top: 26, right: 70, bottom: 22, left: 40 };
   const g0 = games[0], p0 = players[0], gx = games.map((v) => v == null ? null : v / g0), px = players.map((v) => v == null ? null : v / p0);
+  const anyAi = ai.some((v) => v != null);
   const max = Math.ceil(Math.max(...gx, ...px.filter((v) => v != null)));
-  const n = years.length, step = (W - M.left - M.right) / n, bw = step * 0.34;
+  const n = years.length, step = (W - M.left - M.right) / n, bw = step * (anyAi ? 0.25 : 0.34);
   const y = (v) => H - M.bottom - (v / max) * (H - M.top - M.bottom);
   const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "mm-svg", role: "img", "aria-label": "New games a year and Steam's peak players, each as times its first year" });
   const text = (attrs, t) => { const e = svgEl("text", attrs); e.textContent = t; svg.append(e); return e; };
@@ -2239,14 +2251,26 @@ function pairBars(years, games, players, fmt, gColor, paced, tip = () => "") {
     text({ x: M.left - 6, y: y(k) + 4, "text-anchor": "end", class: "mm-axis" }, k ? `×${k}` : "0");
   }
   text({ x: M.left, y: 12, class: "mm-axis mm-axis-title" }, `Growth since ${years[0]}`);
-  const bar = (cx, v, fill, op, label) => {
+  // A tower, with an optional darker base for the part that reached 10+ reviews (like the niche bars).
+  const bar = (cx, v, fill, op, label, base = null) => {
     const r = svgEl("rect", { x: cx, width: bw, y: y(v), height: H - M.bottom - y(v), rx: 2, fill, opacity: op });
     const t = svgEl("title"); t.textContent = label; r.append(t); svg.append(r);
+    if (base != null && base > 0) {
+      const b = svgEl("rect", { x: cx, width: bw, y: y(base), height: H - M.bottom - y(base), rx: 2, fill: "var(--fb-text)", opacity: 0.45, "pointer-events": "none" });
+      svg.append(b);
+    }
   };
   years.forEach((yr, i) => {
     const cx = M.left + (i + 0.5) * step, last = paced && i === n - 1;
-    if (gx[i] != null) bar(cx - bw - 1, gx[i], Array.isArray(gColor) ? gColor[i] : gColor, last ? 0.5 : 0.9, `${yr}: ${fmt(games[i])} new games${last ? " (this year's pace)" : ""}${tip(i)}`);
-    if (px[i] != null) bar(cx + 1, px[i], "var(--sw-1)", 0.9, `${yr}: ${fmt(players[i])} peak players`);
+    const off = anyAi ? bw * 1.5 + 2 : bw + 1, f = found?.[i];
+    if (gx[i] != null) bar(cx - off, gx[i], Array.isArray(gColor) ? gColor[i] : gColor, last ? 0.5 : 0.9,
+      `${yr}: ${fmt(games[i])} new games${f != null ? `, ${fmt(f)} reached 10+ reviews (${Math.round(f / games[i] * 100)}%)` : ""}${last ? " (this year's pace)" : ""}${tip(i)}`, f != null ? f / g0 : null);
+    if (anyAi) {
+      const a = ai[i], af = aiFound[i];
+      if (a != null) bar(cx - bw / 2, a / g0, "var(--sw-4, #e87ba4)", last ? 0.5 : 0.9,
+        `${yr}: about ${fmt(Math.round(a))} games say they use AI (${Math.round(a / games[i] * 100)}%)${af != null ? `, about ${fmt(Math.round(af))} reached 10+ reviews (${Math.round(af / a * 100)}%)` : ""}`, af != null ? af / g0 : null);
+    }
+    if (px[i] != null) bar(cx + (anyAi ? bw / 2 + 2 : 1), px[i], "var(--sw-1)", 0.9, `${yr}: ${fmt(players[i])} peak players`);
     text({ x: cx, y: H - 6, "text-anchor": "middle", class: "mm-axis" }, i === 0 || i === n - 1 ? String(yr) : `'${String(yr).slice(2)}`);
   });
   const li = n - 1, lx = M.left + (li + 0.5) * step + bw + 6;

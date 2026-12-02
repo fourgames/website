@@ -271,3 +271,7 @@ def test_launch_weeks_top_earners_per_release_year():
     months = lw["months"]
     assert months["n"][2] == 31 and months["paid"][2] == 30 and months["top"][2] == 10
     assert months["paid"][11] == 20 and months["top"][11] == 0 and months["median"][11] == 55
+    # Mar 14: Tue 2023, Thu 2024, Fri 2025; Dec 20: Wed 2023, Fri 2024 (Monday is 0).
+    days = lw["weekdays"]
+    assert days["n"] == [0, 10, 10, 11, 20, 0, 0] and days["paid"] == [0, 10, 10, 10, 20, 0, 0]
+    assert days["top"] == [0, 4, 0, 4, 2, 0, 0]

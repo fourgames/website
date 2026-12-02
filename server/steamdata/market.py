@@ -484,37 +484,44 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
     n, paid, top, seen = [0] * 52, [0] * 52, [0] * 52, [set() for _ in range(52)]
     # The same per calendar month of the release date, for the month boxes.
     m_n, m_paid, m_top, m_revs = [0] * 12, [0] * 12, [0] * 12, [[] for _ in range(12)]
+    # And per day of the week (Monday first), for "which weekday?".
+    d_n, d_paid, d_top, d_revs = [0] * 7, [0] * 7, [0] * 7, [[] for _ in range(7)]
     revs: list[list[float]] = [[] for _ in range(52)]
-    picked = []  # (release year, ISO week index, calendar month index, revenue)
+    picked = []  # (release year, ISO week index, calendar month index, weekday index, revenue)
     for g in released:
         if g.release_day > today - LAUNCH_MIN_AGE:
             continue
         date = datetime.date.fromordinal(EPOCH_ORDINAL + g.release_day)
-        y, w, _ = date.isocalendar()
+        y, w, wd = date.isocalendar()
         if y not in years:
             continue
         w = min(w, 52) - 1
         n[w] += 1
         seen[w].add(y)
         m_n[date.month - 1] += 1
+        d_n[wd - 1] += 1
         if g.rev is not None:
-            picked.append((y, w, date.month - 1, g.rev))
+            picked.append((y, w, date.month - 1, wd - 1, g.rev))
     by_year: dict[int, list[float]] = defaultdict(list)
-    for y, _, _, rev in picked:
+    for y, _, _, _, rev in picked:
         by_year[y].append(rev)
     cut = {y: sorted(v)[int(len(v) * (1 - LAUNCH_TOP))] for y, v in by_year.items() if v}
-    for y, w, m, rev in picked:
+    for y, w, m, d, rev in picked:
         paid[w] += 1
         top[w] += rev >= cut[y]
         revs[w].append(rev)
         m_paid[m] += 1
         m_top[m] += rev >= cut[y]
         m_revs[m].append(rev)
+        d_paid[d] += 1
+        d_top[d] += rev >= cut[y]
+        d_revs[d].append(rev)
     return {
         "years": years, "seenYears": [len(s) for s in seen], "n": n, "paid": paid, "top": top,
         "median": [_round_money(_median(v)) for v in revs], "topShare": LAUNCH_TOP, "minAge": LAUNCH_MIN_AGE,
         "cut": {str(y): _round_money(c) for y, c in sorted(cut.items())},
         "months": {"n": m_n, "paid": m_paid, "top": m_top, "median": [_round_money(_median(v)) for v in m_revs]},
+        "weekdays": {"n": d_n, "paid": d_paid, "top": d_top, "median": [_round_money(_median(v)) for v in d_revs]},
     }
 
 

@@ -1521,7 +1521,7 @@ function crowdSection() {
       h("span", h("i.mm-key", { style: "background:var(--sw-1)" }), "Line: Steam's peak players (growth since " + s.years[0] + ")"),
       h("span", h("i.mm-key", { style: "background:var(--sw-4)" }), "Dashed line: games that say they use AI"),
       h("span", h("i.mm-key", { style: "background:var(--fb-muted)" }), "Pillar: new games a year"),
-      s.q ? h("span", h("i.mm-key", { style: "background:var(--fb-text);opacity:.55" }), `Solid: reached ${s.qMin}+ reviews · faded: didn't`) : null,
+      s.q ? h("span", h("i.mm-key", { style: "background:var(--fb-text);opacity:.55" }), `Solid: reached ${s.qMin}+ reviews (% on top) · faded: didn't`) : null,
       null));
     if (s.partial) shown.push(h("p.mm-small", `${s.years.at(-1)} is still going: its pillar is this year's pace for a whole year (${num(s.sofar)} out so far). Where a pillar rises over the players line, games grew faster than players. Point at a pillar for its numbers.`));
     folds.push(fold("crowd-chart", "Growth chart and sources",
@@ -2267,6 +2267,8 @@ function crowdBars(years, games, players, fmt, paced, tip = () => "", found = nu
       + (players[i] != null ? ` · ${fmt(players[i])} peak players` : "") + tip(i);
     hit.append(t); svg.append(hit);
     text({ x: cx, y: H - 6, "text-anchor": "middle", class: "mm-axis" }, i === 0 || i === n - 1 ? String(yr) : `'${String(yr).slice(2)}`);
+    // The share that reached 10+ reviews, on top of the solid part.
+    if (found?.[i] != null) text({ x: cx, y: y(f) - 4, "text-anchor": "middle", class: "mm-axis" }, `${Math.round(found[i] / games[i] * 100)}%`);
   });
   // The AI line: games that say they use AI, on the same scale as the pillars (× the first year's games).
   const apts = ai.map((v, i) => v == null ? null : [M.left + (i + 0.5) * step, y(v / g0)]).filter(Boolean);

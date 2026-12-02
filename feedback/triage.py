@@ -53,10 +53,19 @@ PRICES = {
 }
 
 
-def cost(model_id, tokens_in, tokens_out, batch=False):
+# Prompt caching, as a share of the input price: writing the cache (5-minute) costs a quarter more,
+# reading it a tenth. Counting cache reads at the full price made the cost about a third too high.
+CACHE_WRITE, CACHE_READ = 1.25, 0.10
+
+
+def cost(model_id, tokens_in, tokens_out, batch=False, cache_write=0, cache_read=0):
+    """`tokens_in` is the whole prompt; `cache_write` and `cache_read` the parts of it written to and
+    read from the cache."""
     price = PRICES.get(model_id) or PRICES[FALLBACK_MODEL]
     price_in, price_out = price["beyond"] if tokens_in > price.get("over", float("inf")) else price["base"]
-    return (tokens_in * price_in + tokens_out * price_out) / 1e6 * (BATCH_DISCOUNT if batch else 1)
+    plain = tokens_in - cache_write - cache_read
+    weighted_in = plain + cache_write * CACHE_WRITE + cache_read * CACHE_READ
+    return (weighted_in * price_in + tokens_out * price_out) / 1e6 * (BATCH_DISCOUNT if batch else 1)
 
 
 # The Message Batches API: the same calls, answered within 24 hours (most within one) at half price.
@@ -91,8 +100,10 @@ def _parse(task, **kwargs):
 
 def _count(task, model_id, usage, batch=False):
     """Adds one call's tokens and cost to USAGE, in total and under `task`."""
-    tokens_in = usage.input_tokens + (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0)
-    used = {"input": tokens_in, "output": usage.output_tokens, "calls": 1, "cost": cost(model_id, tokens_in, usage.output_tokens, batch)}
+    write, read = usage.cache_creation_input_tokens or 0, usage.cache_read_input_tokens or 0
+    tokens_in = usage.input_tokens + write + read
+    used = {"input": tokens_in, "output": usage.output_tokens, "calls": 1,
+            "cost": cost(model_id, tokens_in, usage.output_tokens, batch, cache_write=write, cache_read=read)}
     for bucket in (USAGE, USAGE["tasks"].setdefault(task, {"input": 0, "output": 0, "calls": 0, "cost": 0.0})):
         for k, v in used.items():
             bucket[k] += v

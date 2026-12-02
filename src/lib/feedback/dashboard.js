@@ -1194,6 +1194,14 @@ const isResearch = () => !!state.game?.meta?.research;
 const RESEARCH_TABS = ["issues", "suggestions", "loved", "feed", "updates", "achievements"];
 
 function researchStatus(g) {
+  const left = g.skipped ? ` · ${fmtNum(g.skipped)} left out (${RESEARCH_PER_MONTH} a month are sorted)` : "";
+  return researchState(g) + left;
+}
+
+// feedback/run.py RESEARCH_PER_MONTH
+const RESEARCH_PER_MONTH = 200;
+
+function researchState(g) {
   if (g.paused) return g.pending ? `paused · ${fmtNum(g.pending)} posts not sorted` : "paused";
   if (g.added && !g.status) return "added: read on the next run (within 5 min)";
   if (g.capped) return `stopped at the Claude cap · ${fmtNum(g.pending)} posts not sorted`;

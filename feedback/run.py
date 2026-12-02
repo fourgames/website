@@ -36,7 +36,11 @@ RESEARCH_BATCH_SIZE = 500
 RESEARCH_BATCH_GIVE_UP = 26 * 3600
 # A research game's forum reading stops after this long (a big game's threads can take an hour), so
 # every game gets its turn and its batch goes out; the rest of its threads are read next run.
-RESEARCH_FORUM_TIME = 600  # a batch ends within 24 hours; one not heard from after this is dropped
+RESEARCH_FORUM_TIME = 600
+# A research game sorts at most this many player posts per month it was written in, an even sample
+# picked by each post's id; the rest are left out (`skipped`). The common things show up well within
+# it, and a big game's cap goes to every year of its life rather than only its oldest posts.
+RESEARCH_PER_MONTH = 200  # a batch ends within 24 hours; one not heard from after this is dropped
 RESEARCH_CAP = 40.0  # dollars of Claude per research game; sorting stops there
 # loop.sh stops a run at FEEDBACK_RUN_LIMIT. Sorting stops this long before, so the run ends on its own
 # and what it sorted is saved (a stopped run loses the game it was on). Measured from the start.
@@ -1745,6 +1749,7 @@ def research_run(game):
         author = item.get("author") or {}
         if "profile" not in author and str(author.get("id") or "").isdigit():
             author["profile"] = steam.profile_url(author["id"])
+    sample_research(state)
     collect_batch(state, game, run)
     # Patch notes are matched once the posts before them are sorted; nothing is sorted here one at a time.
     process_in_order(state, game, run, {"left": 0, "quiet": True}, events)
@@ -1754,6 +1759,7 @@ def research_run(game):
     game["pending"] = sum(1 for i in state["items"].values() if i.get("pending") and not i.get("dev"))
     game["capped"] = bool(game["pending"]) and not state.get("batch") and (state.get("usage") or {}).get("cost", 0) >= RESEARCH_CAP
     game["sorting"] = len((state.get("batch") or {}).get("ids", [])) or None
+    game["skipped"] = sum(1 for i in state["items"].values() if i.get("skipped")) or None
     game["lastPost"] = max((i["created"] for i in state["items"].values() if not i.get("dev")), default=None)
     record_usage(state, used_before)
     game["claude"] = usage_summary(state)
@@ -1761,6 +1767,22 @@ def research_run(game):
     print(f"[research] {game['name']}: {len(run['new'])} new, {len(run['triaged'])} sorted, {game['pending']} waiting, "
           f"{len(state['issues'])} issues, ${(state.get('usage') or {}).get('cost', 0):.2f} so far")
     return save_game(app_id, state)
+
+
+def sample_research(state):
+    """Leaves out a research game's waiting posts past RESEARCH_PER_MONTH in their month: posts already
+    sorted or with Claude count first, then the rest in a fixed order by id, so the pick never changes."""
+    out = set((state.get("batch") or {}).get("ids", []))
+    months = {}
+    for item in state["items"].values():
+        if not item.get("dev") and not item.get("skipped"):
+            months.setdefault(time.strftime("%Y-%m", time.gmtime(item["created"])), []).append(item)
+    for posts in months.values():
+        kept = sum(1 for i in posts if i.get("triage") or i["id"] in out)
+        waiting = [i for i in posts if i.get("pending") and not i.get("triage") and i["id"] not in out]
+        waiting.sort(key=lambda i: hashlib.md5(i["id"].encode()).hexdigest())
+        for item in waiting[max(0, RESEARCH_PER_MONTH - kept):]:
+            item.update(pending=False, skipped=True)
 
 
 def collect_batch(state, game, run):

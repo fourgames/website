@@ -1537,20 +1537,10 @@ function launchSection() {
       + (l ? `That meant about ${Object.values(l.cut).map(usd).join(", ")} or more for ${l.years.join(", ")}. ` : "")
       + "Steam's sales (Summer, Autumn, Winter) and Next Fest move by a week or so each year, which blurs them a little. It shows when games did well, not why: bigger studios avoid the bad weeks too."));
   if (!l) return section(title, null, h("p.mm-note", "No launch-week numbers yet: they come with the next daily market build."), about);
-  const row = (it, i, kind) => h("li.mm-lw-item", { class: `is-${kind}` },
-    h("span.mm-lw-rank", String(i + 1)),
-    h("span.mm-lw-when", h("b", it.range), h("span.mm-small", ` week ${it.week}`)),
-    h("span.mm-lw-pct", pct(kind === "best" ? it.around : it.share)),
-    h("span.mm-small.mm-lw-n", kind === "best"
-      ? `with the week before and after · this week alone ${pct(it.share)} · ${num(it.perYear)} releases a year`
-      : `${num(it.top)} of ${num(it.paid)} paid games · ${num(it.perYear)} releases a year`));
-  const lists = h("div.mm-lw-lists",
-    h("div", h("h3.mm-lw-h", "Slightly better weeks"), h("p.mm-small", "Only a few points above normal, close to chance: any normal week does about as well"), h("ol.mm-lw-list", ...l.bestList.map((it, i) => row(it, i, "best")))),
-    h("div", h("h3.mm-lw-h", "Worst weeks: avoid"), h("ol.mm-lw-list", ...l.worstList.map((it, i) => row(it, i, "worst")))));
   return section(title, null,
     h("p.mm-big", (() => { const q = l.worstList[0].share / l.base; const part = q < 0.4 ? "about a third of" : q < 0.6 ? "about half" : `${pct(q)} of`;
       return `Above all, avoid the bad weeks: a game launched in the worst one had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best weeks are barely above normal (${pct(l.bestList[0].around)}), close to chance: any normal week does about as well.`; })()),
-    lists, launchDays(l), launchHours(l), l.cells ? launchHeat(l) : launchCalendar(l),
+    launchDays(l), launchHours(l), l.cells ? launchHeat(l) : launchCalendar(l),
     l.cells ? fold("launch-weeks", "Week by week, with Steam's events", launchCalendar(l)) : null, fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
 }
 
@@ -1796,6 +1786,8 @@ function launchHeat(l) {
   // A safe day: good (Good's threshold, as the calendar), and the same weekday a week before and after good
   // too, so a launch that slips a week either way still lands well. Not on a Steam sale or Next Fest day.
   const goodAt = (w, d) => { const v = cell((w + 52) % 52, d).v; return v != null && Math.round(v * 100) >= Math.round(base * 100) + GOOD_BY; };
+  // The three best and three worst weeks, shown as a bar under every day of that week.
+  const wkMark = new Map([...l.bestList.map((it) => [it.week - 1, "best"]), ...l.worstList.map((it) => [it.week - 1, "worst"])]);
   const safeDay = (w, d, ev) => goodAt(w - 1, d) && goodAt(w, d) && goodAt(w + 1, d) && !ev.some((e) => e[2] === "sale" || e[2] === "fest");
   // The year's events by day: [colour, name] lists keyed by "m-d".
   const evs = new Map(), at = (lane) => LANES.find(([k]) => k === lane)[2];
@@ -1857,7 +1849,9 @@ function launchHeat(l) {
     h("div.mm-cal-legend",
       h("span.mm-hm-scale", ...steps.map((st2) => h("span.mm-hm-sw", { style: `background:${heatColor(base + st2, base)}` }, pct(base + st2)))),
       ...LANES.map(([, name, color]) => h("span.mm-cal-ev", h("i", { style: `background:${color}` }), name)),
-      h("span.mm-cal-tag.is-good.is-top", { title: "Good, and the same weekday a week before and after is good too, with no Steam sale or Next Fest that day: a launch that slips a week still lands well. Each day already pools three weeks of launches, so the neighbours overlap: read it as a steady stretch, not three separate proofs." }, "★ Safe day")),
+      h("span.mm-cal-tag.is-good.is-top", { title: "Good, and the same weekday a week before and after is good too, with no Steam sale or Next Fest that day: a launch that slips a week still lands well. Each day already pools three weeks of launches, so the neighbours overlap: read it as a steady stretch, not three separate proofs." }, "★ Safe day"),
+      h("span.mm-cal-wk.is-worst", { title: "The three weeks where the fewest games became top earners. A big, steady gap: avoid them." }, "Worst weeks"),
+      h("span.mm-cal-wk.is-best", { title: "The three weeks with the most top earners, with the week before and after counted in. Only a few points above normal, close to chance." }, "Best weeks")),
     h("div.mm-hm", ...full.map((mname, m) => {
       const mo = l.months?.[m], days = new Date(Date.UTC(Y, m + 1, 0)).getUTCDate(), lead = (new Date(Date.UTC(Y, m, 1)).getUTCDay() + 6) % 7;
       const mk = mks?.kinds[m];
@@ -1876,7 +1870,7 @@ function launchHeat(l) {
             const label = `${fullWd[wd]} ${full[m]} ${i + 1}: ${x.v == null ? "too few games" : pct(x.v)}${ev.length ? `, ${[...new Set(ev.map((e) => e[1]))].join(", ")}` : ""}`;
             const safe = safeDay(Math.min(w, 51), wd, ev);
             return h("span.mm-hm-d", { style: `background:${heatColor(x.v, base)}`, "aria-label": label + (safe ? ", safe day" : ""), tabindex: "0",
-              class: [Math.abs((x.v ?? base) - base) >= HEAT_SPAN * 0.7 ? "is-strong" : "", safe ? "is-safe" : ""].filter(Boolean).join(" ") || null,
+              class: [Math.abs((x.v ?? base) - base) >= HEAT_SPAN * 0.7 ? "is-strong" : "", safe ? "is-safe" : "", wkMark.has(Math.min(w, 51)) ? `is-wk-${wkMark.get(Math.min(w, 51))}` : ""].filter(Boolean).join(" ") || null,
               onpointerenter: (e) => { if (!pinned) showDay(e.currentTarget, info); },
               onpointerleave: hideDay,
               onfocus: (e) => showDay(e.currentTarget, info),
@@ -2440,6 +2434,12 @@ const CSS = `
 .mkv-merged .mm-hrs-read { margin: 4px 0 0; font-size: 0.88rem; font-weight: 600; min-height: 1.4em; }
 .mkv-merged .mm-hm-d.is-safe { box-shadow: inset 0 0 0 2px var(--fb-good-text); }
 .mkv-merged .mm-hm-star { position: absolute; top: 0; right: 2px; font-size: 0.62rem; color: #fff; text-shadow: 0 0 2px var(--fb-good-text); }
+.mkv-merged .mm-hm-d.is-wk-worst { box-shadow: inset 0 -4px 0 var(--fb-negative); }
+.mkv-merged .mm-hm-d.is-wk-best { box-shadow: inset 0 -4px 0 var(--fb-good-text); }
+.mkv-merged .mm-hm-d.is-safe.is-wk-best { box-shadow: inset 0 0 0 2px var(--fb-good-text), inset 0 -4px 0 var(--fb-good-text); }
+.mkv-merged .mm-cal-wk { display: inline-flex; align-items: center; gap: 5px; font-size: 0.75rem; }
+.mkv-merged .mm-cal-wk::before { content: ""; width: 16px; height: 4px; border-radius: 2px; background: var(--fb-good-text); }
+.mkv-merged .mm-cal-wk.is-worst::before { background: var(--fb-negative); }
 .mkv-merged .mm-hrs-safe { font-size: 10px; fill: #fff; }
 .mkv-merged .mm-hrs-med { font-size: 10px; fill: var(--fb-ink); }
 .mkv-merged .mm-hrs-med.is-top { fill: var(--fb-good-text); font-weight: 700; }

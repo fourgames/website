@@ -1513,47 +1513,58 @@ function launchSection() {
     h("span.mm-small.mm-lw-n", `${num(it.top)} of ${num(it.paid)} paid games · ${num(it.perYear)} releases a year`));
   const lists = h("div.mm-lw-lists",
     h("div", h("h3.mm-lw-h", "Best weeks to launch"), h("ol.mm-lw-list", ...l.bestList.map((it, i) => row(it, i, "best")))),
-    h("div", h("h3.mm-lw-h", "Worst weeks to launch"), h("ol.mm-lw-list", ...l.worstList.map((it, i) => row(it, i, "worst")))));
+    h("div", h("h3.mm-lw-h", "Worst weeks: avoid"), h("ol.mm-lw-list", ...l.worstList.map((it, i) => row(it, i, "worst")))));
   return section(title, null,
-    h("p.mm-big", `${pct(l.base)} of paid games become top earners. Launch in the right week and it's up to ${pct(l.bestList[0].share)}; in the wrong one ${pct(l.worstList[0].share)}.`),
+    h("p.mm-big", (() => { const q = l.worstList[0].share / l.base; const part = q < 0.4 ? "about a third of" : q < 0.6 ? "about half" : `${pct(q)} of`;
+      return `Above all, avoid the bad weeks: a game launched in the worst one had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best weeks only add a little (${pct(l.bestList[0].share)}).`; })()),
     lists, launchCalendar(l), fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
 }
 
 // The year as twelve month boxes, like a wall calendar: a row per week (in the month of its Thursday)
-// with its dates, how often paid games launched then became top earners (green above the 20% baseline,
-// red below), and the Steam sales, Next Fests and holidays that fell in it.
+// with its dates and how often paid games launched then became top earners. Weeks clearly below the
+// baseline say Avoid, clearly above it Good; the rest stay plain so the two stand out. Under each
+// week, the Steam sales, Next Fests and holidays that fell in it.
+const GOOD_BY = 3, AVOID_BY = 3;  // whole points from the baseline, on the rounded % shown: Good 23%+, Avoid 17% and under
 function launchCalendar(l) {
   const h = C.h, evs = launchEvents(l.years), yrs = l.years.length;
   const rank = new Map([...l.bestList.map((it, i) => [it.week - 1, ["best", i + 1]]), ...l.worstList.map((it, i) => [it.week - 1, ["worst", i + 1]])]);
-  const tint = (v) => {
-    if (v == null) return "";
-    const d = v - l.base, k = d >= 0 ? Math.min(1, d / 0.05) : Math.min(1, -d / 0.1);
-    return `background: color-mix(in srgb, ${d >= 0 ? "var(--fb-good-text)" : "var(--fb-negative)"} ${Math.round(8 + 40 * k)}%, transparent)`;
-  };
-  const chips = (w) => LANES.flatMap(([key, , color]) => [...evs.lanes[key][w]].map(([nm, ys]) => h("span.mm-cal-chip", {
-    style: `border-color:${color};opacity:${(0.45 + 0.55 * ys.size / yrs).toFixed(2)}`,
-    title: `${nm}: ${[...ys].sort().join(", ")}${ys.size < yrs ? ` (${ys.size} of the ${yrs} years)` : ""}`,
-  }, SHORT[nm] || nm.replace(" Next Fest", " Fest"))));
-  const months = MONTHS.map((m) => ({ m, weeks: [] }));
-  l.labels.forEach((lab, w) => months[MONTHS.indexOf(lab.split(" ")[0])].weeks.push(w));
+  const base = Math.round(l.base * 100);
+  const kind = (v) => v == null ? "" : Math.round(v * 100) >= base + GOOD_BY ? "good" : Math.round(v * 100) <= base - AVOID_BY ? "avoid" : "";
+  const money = (v) => v == null ? "–" : "$" + num(v);
+  const events = (w) => LANES.flatMap(([key, , color]) => [...evs.lanes[key][w]].map(([nm, ys]) => h("span.mm-cal-ev", {
+    title: `${nm}: ${[...ys].sort().join(", ")}`,
+  }, h("i", { style: `background:${color}` }), nm, ys.size < yrs ? h("span.mm-cal-yrs", ` (${[...ys].sort().map((y) => `’${String(y).slice(2)}`).join(", ")})`) : null)));
+  const months = MONTHS.map(() => []);
+  l.labels.forEach((lab, w) => months[MONTHS.indexOf(lab.split(" ")[0])].push(w));
   const full = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   return h("div",
-    h("div.mm-legend.mm-cal-legend",
-      h("span", h("i.mm-key", { style: "background:color-mix(in srgb, var(--fb-good-text) 45%, transparent);border-radius:3px" }), `more top earners than ${pct(l.base)}`),
-      h("span", h("i.mm-key", { style: "background:color-mix(in srgb, var(--fb-negative) 45%, transparent);border-radius:3px" }), "fewer"),
-      ...LANES.map(([, name, color]) => h("span", h("i.mm-key", { style: `background:none;border:2px solid ${color};border-radius:3px` }), name)),
-      l.months ? h("span", "Each month: its share of top earners and the median paid game's estimated lifetime earnings") : null),
-    h("div.mm-cal", ...months.map(({ m, weeks }, mi) => h("div.mm-cal-month",
-      h("div.mm-cal-head", h("span.mm-cal-name", full[mi]), l.months?.[mi] ? h("span.mm-cal-sum", {
-        title: `Games released in ${full[mi]}: ${num(l.months[mi].top)} of ${num(l.months[mi].paid)} paid games became top earners; the median paid game earns about ${l.months[mi].median == null ? "–" : usd(l.months[mi].median)} over its lifetime (estimated). ${num(l.months[mi].perYear)} new games a year.`,
-      }, h("b", { style: tint(l.months[mi].share) }, pct(l.months[mi].share)), h("span.mm-cal-med", `median ${l.months[mi].median == null ? "–" : "$" + num(l.months[mi].median)}`)) : null),
-      ...weeks.map((w) => {
-        const r = rank.get(w);
-        return h("div.mm-cal-week", { style: tint(l.share[w]), title: `${l.range[w]} (week ${w + 1}): ${l.share[w] == null ? "too few games" : `${pct(l.share[w])} became top earners, ${num(l.top[w])} of ${num(l.paid[w])}`}; median paid game ${l.median?.[w] == null ? "–" : usd(l.median[w])}; ${num(l.perYear[w])} new games a year` },
-          h("span.mm-cal-when", l.range[w], h("span.mm-cal-n", `${num(l.perYear[w])} new/yr`)),
-          h("span.mm-cal-pct", r ? h("span.mm-lw-rank.mm-cal-rank", { class: `is-${r[0]}` }, String(r[1])) : null, l.share[w] == null ? "–" : pct(l.share[w])),
-          h("span.mm-cal-chips", ...chips(w)));
-      })))),
+    h("p.mm-line.mm-cal-how", "Each row is a week. The % is how often a paid game launched that week became a top earner (top 20% of its year). ",
+      h("b", `Normal is ${pct(l.base)}.`)),
+    h("div.mm-cal-legend",
+      h("span.mm-cal-tag.is-good", `Good · ${base + GOOD_BY}% or more`),
+      h("span.mm-cal-tag.is-avoid", `Avoid · ${base - AVOID_BY}% or less`),
+      h("span.mm-cal-tag.is-good.is-top", "★ Best 3"),
+      h("span.mm-cal-tag.is-avoid.is-top", "⚠ Worst 3"),
+      ...LANES.map(([, name, color]) => h("span.mm-cal-ev", h("i", { style: `background:${color}` }), name))),
+    h("div.mm-cal", ...months.map((weeks, mi) => {
+      const mo = l.months?.[mi];
+      return h("div.mm-cal-month",
+        h("div.mm-cal-name", full[mi]),
+        mo ? h("div.mm-cal-sum", { title: `Games released in ${full[mi]}: ${num(mo.top)} of ${num(mo.paid)} paid games became top earners; ${num(mo.perYear)} new games a year. Median: the middle paid game's estimated lifetime earnings.` },
+          h("span", "Top earners ", h("b", { class: `is-${kind(mo.share) || "plain"}` }, pct(mo.share))),
+          h("span", "Median game ", h("b", money(mo.median)))) : null,
+        ...weeks.map((w) => {
+          const k = kind(l.share[w]), r = rank.get(w), ev = events(w);
+          const tag = r ? h("span.mm-cal-tag.is-top", { class: r[0] === "best" ? "is-good" : "is-avoid" }, r[0] === "best" ? `★ Best #${r[1]}` : `⚠ Worst #${r[1]}`)
+            : k ? h("span.mm-cal-tag", { class: `is-${k}` }, k === "good" ? "Good" : "Avoid") : null;
+          return h("div.mm-cal-week", { class: k ? `is-${k}` : null,
+            title: `${l.range[w]} (week ${w + 1}): ${l.share[w] == null ? "too few games" : `${pct(l.share[w])} became top earners, ${num(l.top[w])} of ${num(l.paid[w])} paid games`}. Median game ${money(l.median?.[w])}. ${num(l.perYear[w])} new games a year.` },
+            h("span.mm-cal-when", l.range[w]),
+            h("span.mm-cal-pct", l.share[w] == null ? "–" : pct(l.share[w])),
+            h("span.mm-cal-right", tag),
+            ev.length ? h("div.mm-cal-evs", ...ev) : null);
+        }));
+    })),
     evs.missing.length ? h("p.mm-small", `Steam's sale dates for ${evs.missing.join(", ")} aren't in the list yet.`) : null);
 }
 
@@ -2059,23 +2070,32 @@ const CSS = `
 .mkv-merged .mm-lw-item.is-best .mm-lw-pct { color: var(--fb-good-text); }
 .mkv-merged .mm-lw-item.is-worst .mm-lw-pct { color: var(--fb-negative); }
 .mkv-merged .mm-lw-n { grid-column: 2 / 4; color: var(--fb-muted); }
-.mkv-merged .mm-cal { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin: 6px 0 10px; }
-.mkv-merged .mm-cal-month { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 8px 8px 6px; }
-.mkv-merged .mm-cal-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 0 2px 5px; }
-.mkv-merged .mm-cal-name { font-weight: 700; font-size: 0.92rem; }
-.mkv-merged .mm-cal-sum { display: flex; align-items: baseline; gap: 6px; font-size: 0.8rem; }
-.mkv-merged .mm-cal-sum b { padding: 0 6px; border-radius: 4px; font-size: 0.86rem; }
-.mkv-merged .mm-cal-med { color: var(--fb-muted); }
-.mkv-merged .mm-cal-week { display: grid; grid-template-columns: 96px 46px 1fr; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; margin-bottom: 3px; font-size: 0.8rem; }
-.mkv-merged .mm-cal-when { display: flex; flex-direction: column; line-height: 1.2; font-weight: 600; white-space: nowrap; }
-.mkv-merged .mm-cal-n { font-weight: 400; font-size: 0.7rem; color: var(--fb-muted); }
-.mkv-merged .mm-cal-pct { font-weight: 700; font-size: 0.92rem; display: flex; align-items: center; gap: 4px; }
-.mkv-merged .mm-cal-rank { width: 17px; height: 17px; font-size: 0.68rem; flex: none; }
-.mkv-merged .mm-lw-rank.is-best { background: var(--fb-good-text); }
-.mkv-merged .mm-lw-rank.is-worst { background: var(--fb-negative); }
-.mkv-merged .mm-cal-chips { display: flex; flex-wrap: wrap; gap: 3px; justify-content: flex-end; }
-.mkv-merged .mm-cal-chip { font-size: 0.66rem; line-height: 1.3; padding: 0 5px; border: 1.5px solid; border-radius: 4px; white-space: nowrap; }
-.mkv-merged .mm-cal-legend { margin-top: 4px; }
+.mkv-merged .mm-cal-how { margin: 10px 0 6px; }
+.mkv-merged .mm-cal-legend { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 0 0 10px; font-size: 0.85rem; }
+.mkv-merged .mm-cal { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; margin: 0 0 10px; }
+.mkv-merged .mm-cal-month { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 10px 10px 8px; }
+.mkv-merged .mm-cal-name { font-weight: 700; font-size: 1.05rem; }
+.mkv-merged .mm-cal-sum { display: flex; gap: 14px; font-size: 0.85rem; color: var(--fb-muted); margin: 2px 0 8px; padding-bottom: 7px; border-bottom: 1px solid var(--fb-line); }
+.mkv-merged .mm-cal-sum b { color: var(--fb-ink); font-size: 0.95rem; }
+.mkv-merged .mm-cal-sum b.is-good { color: var(--fb-good-text); }
+.mkv-merged .mm-cal-sum b.is-avoid { color: var(--fb-negative); }
+.mkv-merged .mm-cal-week { display: grid; grid-template-columns: 1fr 48px auto; align-items: center; gap: 2px 8px; padding: 5px 8px; border-radius: 6px; margin-bottom: 3px; font-size: 0.88rem; border: 1px solid transparent; }
+.mkv-merged .mm-cal-week.is-good { background: color-mix(in srgb, var(--fb-good-text) 16%, transparent); border-color: color-mix(in srgb, var(--fb-good-text) 45%, transparent); }
+.mkv-merged .mm-cal-week.is-avoid { background: color-mix(in srgb, var(--fb-negative) 20%, transparent); border-color: var(--fb-negative); }
+.mkv-merged .mm-cal-when { font-weight: 600; white-space: nowrap; }
+.mkv-merged .mm-cal-pct { font-weight: 700; font-size: 1rem; text-align: right; }
+.mkv-merged .mm-cal-week.is-good .mm-cal-pct { color: var(--fb-good-text); }
+.mkv-merged .mm-cal-week.is-avoid .mm-cal-pct { color: var(--fb-negative); }
+.mkv-merged .mm-cal-right { min-width: 74px; text-align: right; }
+.mkv-merged .mm-cal-tag { display: inline-block; font-size: 0.72rem; font-weight: 700; padding: 1px 7px; border-radius: 999px; white-space: nowrap; }
+.mkv-merged .mm-cal-tag.is-good { color: var(--fb-good-text); border: 1.5px solid var(--fb-good-text); }
+.mkv-merged .mm-cal-tag.is-avoid { color: var(--fb-negative); border: 1.5px solid var(--fb-negative); }
+.mkv-merged .mm-cal-tag.is-top.is-good { background: var(--fb-good-text); color: #fff; }
+.mkv-merged .mm-cal-tag.is-top.is-avoid { background: var(--fb-negative); color: #fff; }
+.mkv-merged .mm-cal-evs { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 10px; }
+.mkv-merged .mm-cal-ev { font-size: 0.76rem; color: var(--fb-ink-2, var(--fb-ink)); white-space: nowrap; }
+.mkv-merged .mm-cal-ev i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 4px; vertical-align: 1px; }
+.mkv-merged .mm-cal-yrs { color: var(--fb-muted); }
 .mkv-merged .mm-lw-lane { font-size: 10px; font-weight: 600; fill: var(--fb-ink); pointer-events: none; }
 .mkv-merged .mm-lw-dot { font-size: 10px; font-weight: 700; fill: #fff; pointer-events: none; }
 .mkv-merged .mm-tip { display: none; position: absolute; pointer-events: none; z-index: 5; background: var(--fb-card); color: var(--fb-ink); border: 1px solid var(--fb-line); border-radius: 8px; padding: 6px 10px; font-size: 0.84rem; line-height: 1.45; box-shadow: 0 6px 20px rgba(0,0,0,0.18); max-width: 300px; }

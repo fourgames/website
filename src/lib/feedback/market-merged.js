@@ -1793,6 +1793,10 @@ function launchHeat(l) {
     for (const k of [w - 1, w, w + 1]) { const i = ((k + 52) % 52) * 7 + d; p += c.paid[i]; t += c.top[i]; }
     return { v: p >= HEAT_MIN ? t / p : null, p, t };
   };
+  // A safe day: good (Good's threshold, as the calendar), and the same weekday a week before and after good
+  // too, so a launch that slips a week either way still lands well. Not on a Steam sale or Next Fest day.
+  const goodAt = (w, d) => { const v = cell((w + 52) % 52, d).v; return v != null && Math.round(v * 100) >= Math.round(base * 100) + GOOD_BY; };
+  const safeDay = (w, d, ev) => goodAt(w - 1, d) && goodAt(w, d) && goodAt(w + 1, d) && !ev.some((e) => e[2] === "sale" || e[2] === "fest");
   // The year's events by day: [colour, name] lists keyed by "m-d".
   const evs = new Map(), at = (lane) => LANES.find(([k]) => k === lane)[2];
   const mark = (lane, name, from, to) => { for (let t = Math.max(from, Date.UTC(Y, 0, 1)); t <= Math.min(to, Date.UTC(Y, 11, 31)); t += DAY * 1000) {
@@ -1852,7 +1856,8 @@ function launchHeat(l) {
       h("b", "★ Often good"), ` = ${Math.round((MONTH_STRONG - 1) * 100)}%+ above in most years. Point at a month's tag for each year.`) : null,
     h("div.mm-cal-legend",
       h("span.mm-hm-scale", ...steps.map((st2) => h("span.mm-hm-sw", { style: `background:${heatColor(base + st2, base)}` }, pct(base + st2)))),
-      ...LANES.map(([, name, color]) => h("span.mm-cal-ev", h("i", { style: `background:${color}` }), name))),
+      ...LANES.map(([, name, color]) => h("span.mm-cal-ev", h("i", { style: `background:${color}` }), name)),
+      h("span.mm-cal-tag.is-good.is-top", { title: "Good, and the same weekday a week before and after is good too, with no Steam sale or Next Fest that day: a launch that slips a week still lands well. Each day already pools three weeks of launches, so the neighbours overlap: read it as a steady stretch, not three separate proofs." }, "★ Safe day")),
     h("div.mm-hm", ...full.map((mname, m) => {
       const mo = l.months?.[m], days = new Date(Date.UTC(Y, m + 1, 0)).getUTCDate(), lead = (new Date(Date.UTC(Y, m, 1)).getUTCDay() + 6) % 7;
       const mk = mks?.kinds[m];
@@ -1869,14 +1874,15 @@ function launchHeat(l) {
             const x = cell(Math.min(w, 51), wd), ev = evs.get(`${m}-${i + 1}`) || [];
             const info = { m, d: i + 1, wd, w: Math.min(w, 51), x, ev };
             const label = `${fullWd[wd]} ${full[m]} ${i + 1}: ${x.v == null ? "too few games" : pct(x.v)}${ev.length ? `, ${[...new Set(ev.map((e) => e[1]))].join(", ")}` : ""}`;
-            return h("span.mm-hm-d", { style: `background:${heatColor(x.v, base)}`, "aria-label": label, tabindex: "0",
-              class: Math.abs((x.v ?? base) - base) >= HEAT_SPAN * 0.7 ? "is-strong" : null,
+            const safe = safeDay(Math.min(w, 51), wd, ev);
+            return h("span.mm-hm-d", { style: `background:${heatColor(x.v, base)}`, "aria-label": label + (safe ? ", safe day" : ""), tabindex: "0",
+              class: [Math.abs((x.v ?? base) - base) >= HEAT_SPAN * 0.7 ? "is-strong" : "", safe ? "is-safe" : ""].filter(Boolean).join(" ") || null,
               onpointerenter: (e) => { if (!pinned) showDay(e.currentTarget, info); },
               onpointerleave: hideDay,
               onfocus: (e) => showDay(e.currentTarget, info),
               onblur: () => { pinned = null; card.hidden = true; },
               onclick: (e) => { pinned = pinned === e.currentTarget ? null : e.currentTarget; showDay(e.currentTarget, info); } },
-              String(i + 1), ev.length ? h("span.mm-hm-dots", ...[...new Map(ev.map(([col]) => [col, col])).keys()].map((col) => h("i", { style: `background:${col}` }))) : null);
+              String(i + 1), safe ? h("span.mm-hm-star", "★") : null, ev.length ? h("span.mm-hm-dots", ...[...new Map(ev.map(([col]) => [col, col])).keys()].map((col) => h("i", { style: `background:${col}` }))) : null);
           })));
     })),
     card,
@@ -2432,6 +2438,8 @@ const CSS = `
 .mkv-merged .mm-days-wrap { margin: 18px 0 10px; }
 .mkv-merged .mm-hrs-wrap { margin: 18px 0 10px; }
 .mkv-merged .mm-hrs-read { margin: 4px 0 0; font-size: 0.88rem; font-weight: 600; min-height: 1.4em; }
+.mkv-merged .mm-hm-d.is-safe { box-shadow: inset 0 0 0 2px var(--fb-good-text); }
+.mkv-merged .mm-hm-star { position: absolute; top: 0; right: 2px; font-size: 0.62rem; color: #fff; text-shadow: 0 0 2px var(--fb-good-text); }
 .mkv-merged .mm-hrs-safe { font-size: 10px; fill: #fff; }
 .mkv-merged .mm-hrs-med { font-size: 10px; fill: var(--fb-ink); }
 .mkv-merged .mm-hrs-med.is-top { fill: var(--fb-good-text); font-weight: 700; }

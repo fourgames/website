@@ -1787,6 +1787,7 @@ function launchHeat(l) {
   // too, so a launch that slips a week either way still lands well. Not on a Steam sale or Next Fest day.
   const goodAt = (w, d) => { const v = cell((w + 52) % 52, d).v; return v != null && Math.round(v * 100) >= Math.round(base * 100) + GOOD_BY; };
   // The three best and three worst weeks, shown as a bar under every day of that week.
+  let wkRows = new Map();
   const wkMark = new Map([...l.bestList.map((it) => [it.week - 1, "best"]), ...l.worstList.map((it) => [it.week - 1, "worst"])]);
   const safeDay = (w, d, ev) => goodAt(w - 1, d) && goodAt(w, d) && goodAt(w + 1, d) && !ev.some((e) => e[2] === "sale" || e[2] === "fest");
   // The year's events by day: [colour, name] lists keyed by "m-d".
@@ -1858,7 +1859,7 @@ function launchHeat(l) {
       return h("div.mm-hm-month", { class: mk?.cls ? `is-${mk.cls}` : null },
         h("div.mm-cal-name", mname, monthTag(mk)),
         mo ? h("div.mm-cal-sum", h("span", "Top earners ", h("b", pct(mo.share))), h("span", "Median game ", h("b", "$" + num(mo.median)))) : null,
-        h("div.mm-hm-grid",
+        h("div.mm-hm-grid", (wkRows = new Map(), null),
           ...wdName.map((n) => h("span.mm-hm-wd", n.slice(0, 2))),
           ...Array.from({ length: lead }, () => h("span")),
           ...Array.from({ length: days }, (_, i) => {
@@ -1869,15 +1870,19 @@ function launchHeat(l) {
             const info = { m, d: i + 1, wd, w: Math.min(w, 51), x, ev };
             const label = `${fullWd[wd]} ${full[m]} ${i + 1}: ${x.v == null ? "too few games" : pct(x.v)}${ev.length ? `, ${[...new Set(ev.map((e) => e[1]))].join(", ")}` : ""}`;
             const safe = safeDay(Math.min(w, 51), wd, ev);
-            return h("span.mm-hm-d", { style: `background:${heatColor(x.v, base)}`, "aria-label": label + (safe ? ", safe day" : ""), tabindex: "0",
-              class: [Math.abs((x.v ?? base) - base) >= HEAT_SPAN * 0.7 ? "is-strong" : "", safe ? "is-safe" : "", wkMark.has(Math.min(w, 51)) ? `is-wk-${wkMark.get(Math.min(w, 51))}` : ""].filter(Boolean).join(" ") || null,
+            const R = Math.floor((lead + i) / 7) + 2, mk2 = wkMark.get(Math.min(w, 51));
+            if (mk2) { const o = wkRows.get(R); if (o) o.to = wd + 2; else wkRows.set(R, { kind: mk2, from: wd + 1, to: wd + 2 }); }
+            return h("span.mm-hm-d", { style: `background:${heatColor(x.v, base)};grid-column:${wd + 1};grid-row:${R}`, "aria-label": label + (safe ? ", safe day" : ""), tabindex: "0",
+              class: [Math.abs((x.v ?? base) - base) >= HEAT_SPAN * 0.7 ? "is-strong" : "", safe ? "is-safe" : ""].filter(Boolean).join(" ") || null,
               onpointerenter: (e) => { if (!pinned) showDay(e.currentTarget, info); },
               onpointerleave: hideDay,
               onfocus: (e) => showDay(e.currentTarget, info),
               onblur: () => { pinned = null; card.hidden = true; },
               onclick: (e) => { pinned = pinned === e.currentTarget ? null : e.currentTarget; showDay(e.currentTarget, info); } },
               String(i + 1), safe ? h("span.mm-hm-star", "★") : null, ev.length ? h("span.mm-hm-dots", ...[...new Map(ev.map(([col]) => [col, col])).keys()].map((col) => h("i", { style: `background:${col}` }))) : null);
-          })));
+          }),
+          // A frame around each best or worst week, drawn over its row of days.
+          ...[...wkRows].map(([R, o]) => h("span.mm-hm-wk", { class: `is-${o.kind}`, "aria-hidden": "true", style: `grid-row:${R};grid-column:${o.from}/${o.to}` }))));
     })),
     card,
     h("p.mm-small", `Steam's ${Y} events shown: ${known.length ? known.map((n) => `${n} Sale`).join(", ") : "none announced yet"}${STEAM_EVENTS.some(([lane, , a]) => lane === "fest" && a.startsWith(String(Y))) ? " and the Next Fests announced so far" : ""}. Sales Valve hasn't announced yet still show in the colours, since past years had them.`));
@@ -2434,12 +2439,11 @@ const CSS = `
 .mkv-merged .mm-hrs-read { margin: 4px 0 0; font-size: 0.88rem; font-weight: 600; min-height: 1.4em; }
 .mkv-merged .mm-hm-d.is-safe { box-shadow: inset 0 0 0 2px var(--fb-good-text); }
 .mkv-merged .mm-hm-star { position: absolute; top: 0; right: 2px; font-size: 0.62rem; color: #fff; text-shadow: 0 0 2px var(--fb-good-text); }
-.mkv-merged .mm-hm-d.is-wk-worst { box-shadow: inset 0 -4px 0 var(--fb-negative); }
-.mkv-merged .mm-hm-d.is-wk-best { box-shadow: inset 0 -4px 0 var(--fb-good-text); }
-.mkv-merged .mm-hm-d.is-safe.is-wk-best { box-shadow: inset 0 0 0 2px var(--fb-good-text), inset 0 -4px 0 var(--fb-good-text); }
+.mkv-merged .mm-hm-wk { margin: -3px; border: 2px solid var(--fb-good-text); border-radius: 7px; pointer-events: none; z-index: 1; }
+.mkv-merged .mm-hm-wk.is-worst { border-color: var(--fb-negative); }
 .mkv-merged .mm-cal-wk { display: inline-flex; align-items: center; gap: 5px; font-size: 0.75rem; }
-.mkv-merged .mm-cal-wk::before { content: ""; width: 16px; height: 4px; border-radius: 2px; background: var(--fb-good-text); }
-.mkv-merged .mm-cal-wk.is-worst::before { background: var(--fb-negative); }
+.mkv-merged .mm-cal-wk::before { content: ""; width: 16px; height: 10px; border-radius: 3px; border: 2px solid var(--fb-good-text); }
+.mkv-merged .mm-cal-wk.is-worst::before { border-color: var(--fb-negative); }
 .mkv-merged .mm-hrs-safe { font-size: 10px; fill: #fff; }
 .mkv-merged .mm-hrs-med { font-size: 10px; fill: var(--fb-ink); }
 .mkv-merged .mm-hrs-med.is-top { fill: var(--fb-good-text); font-weight: 700; }

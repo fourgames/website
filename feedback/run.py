@@ -1759,17 +1759,15 @@ def collect_batch(state, game, run):
 
 def send_batch(state, game, run):
     """Sends a research game's oldest waiting posts to Claude as one batch, when none is out and the
-    game is under RESEARCH_CAP. Posts written before an update whose patch notes aren't matched yet go
-    first, on their own, so the matching sees them sorted (as process_in_order does)."""
+    game is under RESEARCH_CAP. A batch is always full, even across updates whose patch notes aren't
+    matched yet: those are matched once it's back, and a post that joined a bug after its fix is
+    sorted again then (recheck_after_fix). Stopping at each update made batches of a few posts."""
     import triage
 
     spent = (state.get("usage") or {}).get("cost", 0)
     if state.get("batch") or spent >= RESEARCH_CAP or triage.PAUSED:
         return
     pending = sorted((i for i in state["items"].values() if i.get("pending") and not i.get("dev")), key=lambda i: i["created"])
-    release = next((r for r in state["releases"] if not r.get("checked", True)), None)
-    if release and any(i["created"] < release["time"] for i in pending):
-        pending = [i for i in pending if i["created"] < release["time"]]
     # No more than the money left under the cap allows, at what a post has cost this game so far.
     sort = ((state.get("usage") or {}).get("tasks") or {}).get("sort") or {}
     per_post = max(sort.get("cost", 0) / sort["calls"], 0.0002) * triage.BATCH_DISCOUNT if sort.get("calls") else 0.001

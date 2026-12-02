@@ -1773,6 +1773,11 @@ function launchDiscounts(d) {
   // Bands within 3 points of the best are a tie: with this little data, a point or two is chance.
   const near = best ? ok.filter((b) => best.took - b.took < 0.03) : [];
   const off = (b) => (b.label === "No discount" ? "full price" : b.label + " off");
+  // Money: the median game's first-week gross at what buyers paid. The lowest discount within 10% of the
+  // best earner is the one to pick: more off past it gives money away without more reach.
+  const okm = d.bands.filter((b) => b.n >= 150 && b.medianGross != null);
+  const rich = okm.length ? okm.reduce((a, b) => (b.medianGross > a.medianGross ? b : a)) : null;
+  const lowest = rich ? okm.find((b) => b.label !== "No discount" && b.medianGross >= rich.medianGross * 0.9) : null;
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "Which launch discount?"),
     h("p.mm-weak", h("b", "⚠ Too early to trust. "),
@@ -1782,12 +1787,15 @@ function launchDiscounts(d) {
     best ? h("p.mm-line", near.length > 1
       ? `So far, ${near.map(off).join(", ").replace(/, ([^,]*)$/, " and $1")} did about the same: ${pct(Math.min(...near.map((b) => b.took)))}–${pct(best.took)} reached ${d.hit} reviews in their first week.`
       : `So far, games launched at ${off(best)} most often reached ${d.hit} reviews in their first week (${pct(best.took)}).`) : null,
+    lowest ? h("p.mm-line", h("b", `★ Lowest discount that earns about the most: ${lowest.label}. `),
+      `The median game made $${num(lowest.medianGross)} in its first week (best: $${num(rich.medianGross)} at ${off(rich)}). Bigger discounts didn't earn more, they gave money away.`) : null,
     h("div.mm-days", ...d.bands.map((b) => h("div.mm-day", { class: near.includes(b) ? "is-good" : best && b.took != null && b.took <= best.took * 0.6 ? "is-avoid" : null,
       title: `${b.label}: ${num(b.n)} games (${pct(b.share)} of launches). Median list price $${b.medianPrice ?? "–"}. Average estimated first-week gross $${num(b.meanGross)}.` },
-      h("div.mm-day-name", (b === best ? "★ " : "") + b.label),
-      h("div.mm-day-pct", b.took == null ? "–" : pct(b.took)),
-      h("span.mm-small", `reached ${d.hit} reviews`),
-      h("div.mm-small", `Median ${b.medianReviews ?? "–"} reviews`),
+      h("div.mm-day-name", (b === lowest ? "★ " : "") + b.label),
+      h("div.mm-day-pct", b.medianGross == null ? "–" : `$${num(b.medianGross)}`),
+      h("span.mm-small", "median first week"),
+      h("div.mm-small", `${b.took == null ? "–" : pct(b.took)} reached ${d.hit} reviews`),
+      h("div.mm-small", `Median ${num(b.medianCopies ?? 0)} copies`),
       h("div.mm-small", `${num(b.n)} games${b.n < 50 ? ", too few" : ""}`)))),
     h("p.mm-small", `Each card: games launched at that discount, how many reached ${d.hit} reviews within ${d.days} days, and the typical game's review count by then. Point at a card for its price and first-week sales.`),
     d.byPrice ? discountByPrice(d) : null,

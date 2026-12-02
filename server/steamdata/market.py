@@ -575,7 +575,7 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
 # (an old game relisted, a store page that showed an earlier date), so those games are left out.
 # Steps around the discounts people actually pick (10, 15, 20, 25, 30, 33-35 and 40 are most of them).
 DISCOUNT_BANDS = ((0, 0, "No discount"), (1, 12, "10%"), (13, 17, "15%"), (18, 22, "20%"), (23, 27, "25%"),
-                  (28, 32, "30%"), (33, 39, "33–39%"), (40, 40, "40%, the most"))
+                  (28, 32, "30%"), (33, 35, "33–35%"), (36, 39, "36–39%"), (40, 40, "40%, the most"))
 DISCOUNT_MAX = 40
 # The same comparison within full-price groups (cents), so a game is held against games priced like it.
 DISCOUNT_PRICES = ((0, 400, "Under $4"), (400, 800, "$4–7.99"), (800, 1500, "$8–14.99"), (1500, None, "$15 and up"))
@@ -663,7 +663,7 @@ def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, la
     by: dict[int, dict[int, tuple]] = defaultdict(dict)
     for appid, day, disc, orig, reviews in rows:
         by[appid][day] = (disc or 0, orig, reviews)
-    bands = [{"label": lab, "n": 0, "reviews": [], "took": 0, "price": [], "gross": []} for _, _, lab in DISCOUNT_BANDS]
+    bands = [{"label": lab, "n": 0, "reviews": [], "took": 0, "price": [], "gross": [], "copies": []} for _, _, lab in DISCOUNT_BANDS]
     for g in games:
         d0 = g.release_day
         if g.is_free or d0 is None or d0 < first or d0 + DISCOUNT_DAYS > latest or g.appid in skip:
@@ -686,7 +686,9 @@ def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, la
         band["price"].append(orig / 100)
         # First-week gross: reviews times sales per review times what buyers paid.
         year = time.gmtime(d0 * DAY).tm_year
-        band["gross"].append(reviews * sales_per_review(orig, year) * orig * (100 - disc) / 10000)
+        copies = reviews * sales_per_review(orig, year)
+        band["copies"].append(copies)
+        band["gross"].append(copies * orig * (100 - disc) / 10000)
     total = sum(b["n"] for b in bands)
     by_price = None
     if split:
@@ -706,6 +708,8 @@ def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, la
                        "medianReviews": _median(b["reviews"]),
                        "took": round(b["took"] / b["n"], 3) if b["n"] else None,
                        "medianPrice": _median(b["price"]),
+                       "medianGross": _round_money(_median(b["gross"])) if b["n"] else None,
+                       "medianCopies": round(_median(b["copies"])) if b["n"] else None,
                        "meanGross": _round_money(sum(b["gross"]) / b["n"]) if b["n"] else None} for b in bands]}
 
 

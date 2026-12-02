@@ -516,9 +516,10 @@ export function steamGrowth(g, minReviews = 10) {
   const idx = (xs) => xs.map((v) => v == null ? null : (v / xs[0]) * 100);
   const lastUsers = users.filter((v) => v != null).at(-1);
   const gr = rel.at(-1) / rel[0], ur = lastUsers / users[0], per = ur / gr;
-  const sentence = `Since ${years[0]}, the number of games released a year has grown ${times(gr)} (${num(rel[0])} to about ${num(rel.at(-1))} at this year's pace), while Steam's peak players grew ${times(ur)} (${short(users[0])} to ${short(lastUsers)}). `
-    + (per < 0.95 ? `Games are arriving faster than players: each new game now shares the crowd with about ${pct(1 - per)} fewer players than in ${years[0]}.`
-      : per > 1.05 ? `Players are arriving faster than games: about ${pct(per - 1)} more players per new game than in ${years[0]}.` : `Players and games have grown about as fast as each other.`);
+  // One short line; the chart under it shows the rest.
+  const sentence = per < 0.95 ? `Since ${years[0]}, games grew ${times(gr)} and players ${times(ur)}: about ${pct(1 - per)} fewer players per new game.`
+    : per > 1.05 ? `Since ${years[0]}, players grew ${times(ur)} and games ${times(gr)}: about ${pct(per - 1)} more players per new game.`
+    : `Since ${years[0]}, players and games grew about as fast as each other.`;
   return { years, rel, users, relIdx: idx(rel), usersIdx: idx(users), gr, ur, per, sentence, partial, sofar: g.total.y.at(-1),
     q, qIdx: q ? idx(q) : null, qMin: minReviews, qSofar: q ? qRaw.at(-1) : null };
 }
@@ -1482,7 +1483,7 @@ function crowdSection() {
   const h = C.h, g = st.files.growth, s = growthNow(), title = "Is Steam getting more crowded?";
   const a = memo("aiShare", () => aiShare(g));
   if (!s && !a) return section(title, null, h("p.mm-note", "No numbers yet."));
-  const tiles = [], folds = [];
+  const tiles = [], folds = [], shown = [];
   if (s) {
     const lastUsers = s.users.filter((v) => v != null).at(-1);
     tiles.push(tile("New games a year", num(s.rel.at(-1)), `${times(s.gr)} since ${s.years[0]}${s.partial ? ", at this year's pace" : ""}`));
@@ -1500,11 +1501,11 @@ function crowdSection() {
         s.q ? `Recent games have had less time to collect reviews, so the last year or two undercount the third line.` : null,
       ].filter(Boolean).join(" ") || null,
     });
-    folds.push(fold("crowd-chart", "Chart: games and players by year",
+    // The chart is the answer, so it shows right away; the settings and sources fold under it.
+    shown.push(chartCard(chart), h("p.mm-small", "Each line starts at 100, so they show how fast each grew, not how big they are."));
+    folds.push(fold("crowd-chart", "Settings and sources",
       s.q || g?.total?.q ? h("div.mm-controls", h("span.mm-small.mm-inline-note", "Third line: games with at least"),
         seg(REVIEW_STEPS.map((v) => [v, `${v} reviews`]), st.qMin, (v) => { st.qMin = v; save("qMin", String(v)); }, "Reviews needed")) : null,
-      chartCard(chart),
-      h("p.mm-small", "Each line starts at 100, so they show how fast each grew, not how big they are."),
       h("p.mm-line", "Player numbers: Steam's all-time record of users online at once as of each year's end, as Valve reported it at the time. From November 2026 the server keeps each day's peak from Steam's own stats feed."),
       h("ul.mm-sources", ...(g.users.records || []).map((r) => h("li", `${r.date}: ${short(r.users)} `, link(r.source, "source"))))));
   }
@@ -1531,7 +1532,7 @@ function crowdSection() {
     folds.push(fold("ai-chart", "Chart: AI month by month", chartCard(chart),
       h("p.mm-line", "Since January 2024 Steam asks developers to say if their game uses AI-generated content, and shows it on the store page. The server reads the store page of each game released since 2023, newest first, and again every 60 days. Games that use AI but don't say so aren't counted, so this is the least it could be. The AI numbers above pool three months so one thin month doesn't swing them.")));
   }
-  return section(title, null, s ? h("p.mm-big", s.sentence) : null, h("div.mm-tiles", ...tiles), ...folds);
+  return section(title, null, s ? h("p.mm-big", s.sentence) : null, h("div.mm-tiles", ...tiles), ...shown, ...folds);
 }
 
 function launchSection() {

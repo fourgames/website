@@ -1841,6 +1841,11 @@ function launchHeat(l) {
     const r = Math.round(v * 100), b = Math.round(base * 100);
     return r >= b + GOOD_BY ? ["good", "Good day to launch"] : r <= b - AVOID_BY ? ["avoid", "Avoid"] : ["", "Normal"];
   };
+  // This day against another share, in points: "+4 points" in green, "−3 points" in red.
+  const gap = (a, b) => { const p2 = Math.round((a - b) * 100);
+    return h("b", { class: p2 > 0 ? "is-up" : p2 < 0 ? "is-down" : null }, p2 === 0 ? "the same" : `${p2 > 0 ? "+" : "−"}${Math.abs(p2)} point${Math.abs(p2) === 1 ? "" : "s"}`); };
+  const dayValues = [];
+  for (let w2 = 0; w2 < 52; w2++) for (let d2 = 0; d2 < 7; d2++) { const v = cell(w2, d2).v; if (v != null) dayValues.push(v); }
   const showDay = (el, info) => {
     const { m, d, wd, w, x, ev } = info, [k, say] = verdict(x.v), mk = mks?.kinds[m], wk = l.days?.[wd];
     const uniq = [...new Map(ev.map((e) => [e[1], e])).values()];
@@ -1850,10 +1855,12 @@ function launchHeat(l) {
         h("span.mm-cal-tag", { class: k ? `is-${k}` : null }, say)),
       h("p.mm-hm-card-p", x.v == null ? "Too few games launched around this date to say."
         : `${num(x.t)} of ${num(x.p)} paid games launched on a ${fullWd[wd]} within a week of this date became top earners (${l.years[0]}–${l.years.at(-1)}). Normal is ${pct(base)}.`),
-      h("div.mm-hm-card-facts",
-        wk?.share != null ? h("div", `Every ${fullWd[wd]}: `, h("b", pct(wk.share)), wk.median != null ? ` · median game $${num(wk.median)}` : "") : null,
-        l.share[w] != null ? h("div", `This week (${weekOf(m, d)}), any day: `, h("b", pct(l.share[w]))) : null,
-        l.months?.[m] ? h("div", `${full[m]}: median game `, h("b", "$" + num(l.months[m].median)), mk?.label ? ` · ${mk.label}` : "") : null),
+      x.v == null ? null : h("div.mm-hm-card-facts",
+        h("div", `Against normal (${pct(base)}): `, gap(x.v, base)),
+        wk?.share != null ? h("div", `Against a typical ${fullWd[wd]} (${pct(wk.share)}): `, gap(x.v, wk.share)) : null,
+        l.share[w] != null ? h("div", `Against its week, any day (${pct(l.share[w])}): `, gap(x.v, l.share[w])) : null,
+        h("div", "Better than ", h("b", pct(dayValues.filter((v) => v < x.v).length / dayValues.length)), ` of the year's days`),
+        info.safe ? h("div", h("b", "★ Safe day"), ": the same weekday a week before and after is good too") : null),
       uniq.length ? h("div.mm-hm-card-evs", ...uniq.map(([col, name, lane]) => h("div", h("i", { style: `background:${col}` }), h("b", name), h("span.mm-small", ` · ${EVENT_NOTE[lane]}`))))
         : h("div.mm-small", "No Steam sale, Next Fest or holiday this day."));
     card.hidden = false;
@@ -1901,6 +1908,7 @@ function launchHeat(l) {
             const info = { m, d: i + 1, wd, w: Math.min(w, 51), x, ev };
             const label = `${fullWd[wd]} ${full[m]} ${i + 1}: ${x.v == null ? "too few games" : pct(x.v)}${ev.length ? `, ${[...new Set(ev.map((e) => e[1]))].join(", ")}` : ""}`;
             const safe = safeDay(Math.min(w, 51), wd, ev);
+            info.safe = safe;
             const R = Math.floor((lead + i) / 7) + 2, mk2 = wkMark.get(Math.min(w, 51));
             if (mk2) { const o = wkRows.get(R); if (o) o.to = wd + 2; else wkRows.set(R, { kind: mk2, from: wd + 1, to: wd + 2 }); }
             return h("span.mm-hm-d", { style: `background:${heatColor(x.v, base)};grid-column:${wd + 1};grid-row:${R}`, "aria-label": label + (safe ? ", safe day" : ""), tabindex: "0",
@@ -2222,6 +2230,8 @@ const CSS = `
 .mkv-merged .mm-small { color: var(--fb-muted); font-size: 0.86rem; margin: 6px 0 8px; max-width: 80ch; }
 .mkv-merged .mm-tight { margin: 4px 0 0; }
 .mkv-merged .mm-inline-note { margin: 0; }
+.mkv-merged .mm-hm-card-facts .is-up { color: var(--fb-good-text); }
+.mkv-merged .mm-hm-card-facts .is-down { color: var(--fb-negative); }
 .mkv-merged .mm-weak { border-left: 3px solid var(--fb-negative); background: color-mix(in srgb, var(--fb-negative) 10%, transparent); padding: 8px 12px; border-radius: 6px; margin: 6px 0 10px; }
 .mkv-merged .mm-note { color: var(--fb-ink-2); padding: 10px 0; }
 .mkv-merged .mm-foot { color: var(--fb-muted); font-size: 0.82rem; margin-top: 16px; border-top: 1px solid var(--fb-line); padding-top: 8px; }

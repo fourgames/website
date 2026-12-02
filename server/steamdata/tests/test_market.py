@@ -304,7 +304,10 @@ def test_launch_discounts_band_by_launch_day_discount_and_count_first_week_revie
     bands = {b["label"]: b for b in out["bands"]}
     assert out["games"] == 3
     assert bands["No discount"]["n"] == 1 and bands["No discount"]["took"] == 1.0
-    assert bands["40–49%"]["n"] == 1 and bands["40–49%"]["medianReviews"] == 3
+    assert bands["40%, the most"]["n"] == 1 and bands["40%, the most"]["medianReviews"] == 3
     assert bands["10–19%"]["n"] == 1 and bands["10–19%"]["took"] == 0.0
-    assert bands["50% or more"]["n"] == 0
+    assert "50% or more" not in bands
+    # Over 40% can't be a launch discount on Steam: the date is off, so the game is left out.
+    over = market.launch_discounts([g(7, 100)], [(7, 100, 60, 999, 0), (7, 107, 0, 999, 9)], first=100, latest=108)
+    assert over["games"] == 0
     assert market.launch_discounts(games, [], first=None, latest=108) is None

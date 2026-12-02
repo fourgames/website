@@ -562,8 +562,11 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
 
 # Launch discounts: the discount a game had on its launch day (from app_daily, so only for games
 # launched since the daily history began) against how fast it gathered reviews in its first week.
+# Steam allows at most 40% off at launch: a bigger discount on the launch day means the date is off
+# (an old game relisted, a store page that showed an earlier date), so those games are left out.
 DISCOUNT_BANDS = ((0, 0, "No discount"), (1, 19, "10–19%"), (20, 29, "20–29%"), (30, 39, "30–39%"),
-                  (40, 49, "40–49%"), (50, 100, "50% or more"))
+                  (40, 40, "40%, the most"))
+DISCOUNT_MAX = 40
 DISCOUNT_DAYS = 7      # reviews counted this many days after launch
 DISCOUNT_HIT = 10      # "took off": at least this many reviews by then
 
@@ -596,6 +599,8 @@ def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, la
         if not launch or not after or not launch[1] or after[2] is None:
             continue
         disc, orig, reviews = launch[0], launch[1], after[2]
+        if disc > DISCOUNT_MAX:
+            continue
         b = next(i for i, (lo, hi, _) in enumerate(DISCOUNT_BANDS) if lo <= disc <= hi)
         band = bands[b]
         band["n"] += 1

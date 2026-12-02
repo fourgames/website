@@ -69,18 +69,18 @@ function leadBlock(h, d, { pct, num }) {
 function demoBlock(h, d, { pct, num }) {
   const any = d.demos?.any, b = d.demos?.bands;
   if (!any || !b) return null;
-  const none = b[0], late = b[1], early = b.at(-1);
-  const answer = early.times == null ? "Too few games to say yet."
-    : early.times >= 1.15 && (late.times == null || late.times < 1.15)
-      ? `Yes, if it's out early. A demo set up ${early.key.toLowerCase()} before launch: ${times(early.times)} to be a top earner as an alike game without one. A demo out under 3 months before launch: ${times(late.times) || "too few to say"}.`
-      : early.times >= 1.15 ? `Yes: games with a demo were ${times(early.times)} to be top earners as alike games without one.`
-        : "Not clearly: games with a demo did about as well as alike games without one.";
+  const none = b[0], soon = b[1], early = b.at(-1);
+  // The first step out from launch from which a demo clearly helps (1.15x or more against no demo).
+  const from = b.slice(1).find((x, i, arr) => x.times != null && arr.slice(i).every((y) => y.times == null || y.times >= 1.15)) || null;
+  const answer = !from ? "Not clearly: games with a demo did about as well as alike games without one."
+    : `Yes, if it's out ${from.key.replace(" before", "").toLowerCase()} before launch or earlier: ${times(from.times)} to be a top earner as an alike game without one, up to ${times(Math.max(...b.slice(1).map((x) => x.times || 0)))}.`
+      + (soon.times != null && soon.times < 0.95 ? ` A demo out ${soon.key.replace(" before", "").toLowerCase()} before launch did worse than none (${soon.times.toFixed(1)}×).` : "");
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "Does a demo help?"),
-    h("p.mm-line", h("b", answer.split(". ")[0] + ". "), answer.split(". ").slice(1).join(". ")),
+    h("p.mm-line", h("b", answer.split(": ")[0] + ": "), answer.split(": ").slice(1).join(": ")),
     h("p.mm-line", `Median game: ${usd(early.median)} with a demo out ${early.key.toLowerCase()} before launch, ${usd(none.median)} with no demo.`),
     cards(h, b, pct, num, "No demo", "with no demo"),
-    h("p.mm-small", "When the demo was set up comes from its app id, like above. Next Fest isn't recorded per game yet, so it can't be split out. Games with an early demo are often bigger projects too."));
+    h("p.mm-small", "When the demo was set up comes from its app id, like above (to within a few weeks), which can be earlier than the demo went public. Next Fest isn't recorded per game yet, so it can't be split out. Games with an early demo are often bigger projects too."));
 }
 
 const SALE_MID = { "Under 25% off": 0.15, "25–49% off": 0.37, "50–74% off": 0.62, "75% off or more": 0.8 };

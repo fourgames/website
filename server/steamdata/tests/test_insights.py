@@ -14,7 +14,7 @@ def test_bands():
     assert insights.lead_band(10) == "Under 2 weeks" and insights.lead_band(20) == "2–4 weeks" and insights.lead_band(100) == "3–6 months"
     assert insights.lead_band(800) == "2–3 years" and insights.lead_band(2000) == "3 years or more"
     assert insights.lead_band(-3) is None
-    assert insights.demo_band(False, None) == "No demo" and insights.demo_band(True, 200) == "6 months or more"
+    assert insights.demo_band(False, None) == "No demo" and insights.demo_band(True, 200) == "6–12 months before" and insights.demo_band(True, 10) == "Under 1 month before"
     assert insights.demo_band(None, 10) is None
 
 

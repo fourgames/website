@@ -166,8 +166,9 @@ def lead_time(rows: list[tuple[Any, bool]], created: Callable[[int], int | None]
 
 # --- 2. Demos ----------------------------------------------------------------------------------------
 
-DEMO_BANDS = ((None, None, "No demo"), (0, 90, "Under 3 months before"), (90, 180, "3–6 months before"),
-              (180, None, "6 months or more"))
+DEMO_BANDS = ((None, None, "No demo"), (0, 30, "Under 1 month before"), (30, 60, "1–2 months before"),
+              (60, 90, "2–3 months before"), (90, 180, "3–6 months before"), (180, 365, "6–12 months before"),
+              (365, None, "12 months or more"))
 
 
 def demo_band(has: bool | None, lead: int | None) -> str | None:

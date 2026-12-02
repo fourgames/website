@@ -590,6 +590,61 @@ export function launchWeeks(g) {
     years: lw.years, cut: lw.cut, minAge: lw.minAge || 365, paidTotal: lw.paid.reduce((a, b) => a + b, 0) };
 }
 
+// Steam's sales and Next Fests as Valve announced them (store and Steamworks event calendars; dates are
+// first and last day). Add each new year's when Valve publishes them: a counted year with none here
+// gets a note under the launch-week chart instead of empty lanes.
+const STEAM_EVENTS = [
+  ["sale", "Winter", "2022-12-22", "2023-01-05"], ["sale", "Spring", "2023-03-16", "2023-03-23"], ["sale", "Summer", "2023-06-29", "2023-07-13"],
+  ["sale", "Autumn", "2023-11-21", "2023-11-28"], ["sale", "Winter", "2023-12-21", "2024-01-04"],
+  ["sale", "Spring", "2024-03-14", "2024-03-21"], ["sale", "Summer", "2024-06-27", "2024-07-11"], ["sale", "Autumn", "2024-11-27", "2024-12-04"],
+  ["sale", "Winter", "2024-12-19", "2025-01-02"],
+  ["sale", "Spring", "2025-03-13", "2025-03-20"], ["sale", "Summer", "2025-06-26", "2025-07-10"], ["sale", "Autumn", "2025-09-29", "2025-10-06"],
+  ["sale", "Winter", "2025-12-18", "2026-01-05"],
+  ["fest", "Feb", "2023-02-06", "2023-02-13"], ["fest", "June", "2023-06-19", "2023-06-26"], ["fest", "Oct", "2023-10-09", "2023-10-16"],
+  ["fest", "Feb", "2024-02-05", "2024-02-12"], ["fest", "June", "2024-06-10", "2024-06-17"], ["fest", "Oct", "2024-10-14", "2024-10-21"],
+  ["fest", "Feb", "2025-02-24", "2025-03-03"], ["fest", "June", "2025-06-09", "2025-06-16"], ["fest", "Oct", "2025-10-13", "2025-10-20"],
+];
+const LUNAR_NEW_YEAR = { 2022: "02-01", 2023: "01-22", 2024: "02-10", 2025: "01-29", 2026: "02-17", 2027: "02-06", 2028: "01-26", 2029: "02-13", 2030: "02-03" };
+const LANES = [["sale", "Steam sale", "var(--fb-negative)"], ["fest", "Next Fest", "var(--sw-4)"], ["holiday", "Holidays", "var(--sw-5)"]];
+const isoWeek = (t) => { // [ISO year, week 1-53] of a UTC time: the week's Thursday decides the year
+  const d = new Date(t), th = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - ((d.getUTCDay() + 6) % 7) + 3);
+  const y = new Date(th).getUTCFullYear(), firstThu = Date.UTC(y, 0, 1 + ((4 - new Date(Date.UTC(y, 0, 1)).getUTCDay() + 7) % 7));
+  return [y, 1 + Math.round((th - firstThu) / (7 * DAY * 1000))];
+};
+function easter(y) { // Gregorian Easter Sunday (anonymous algorithm), as [month 1-12, day]
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3);
+  const h2 = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h2 - k) % 7, m = Math.floor((a + 11 * h2 + 22 * l) / 451);
+  return [Math.floor((h2 + l - 7 * m + 114) / 31), ((h2 + l - 7 * m + 114) % 31) + 1];
+}
+function holidays(y) { // [name, first day, last day] as UTC times, the ones that keep players away or busy
+  const D = (yy, m, d) => Date.UTC(yy, m - 1, d), out = [];
+  out.push(["Christmas–New Year", D(y, 12, 24), D(y + 1, 1, 1)]);
+  if (LUNAR_NEW_YEAR[y]) { const [m, d] = LUNAR_NEW_YEAR[y].split("-").map(Number); out.push(["Lunar New Year", D(y, m, d) - 1 * DAY * 1000, D(y, m, d) + 6 * DAY * 1000]); }
+  const [em, ed] = easter(y); out.push(["Easter", D(y, em, ed) - 2 * DAY * 1000, D(y, em, ed) + 1 * DAY * 1000]);
+  out.push(["China's Golden Week", D(y, 10, 1), D(y, 10, 7)]);
+  const nov1 = new Date(D(y, 11, 1)).getUTCDay(), thanks = 1 + ((4 - nov1 + 7) % 7) + 21; out.push(["US Thanksgiving", D(y, 11, thanks), D(y, 11, thanks + 3)]);
+  return out;
+}
+const SHORT = { "Christmas–New Year": "Xmas", "Lunar New Year": "Lunar NY", "Easter": "Easter", "China's Golden Week": "Golden Wk", "US Thanksgiving": "Thanksg." };
+// For each lane, per week (0-51): the events that touched that week in the counted years, with the years.
+export function launchEvents(years) {
+  const lanes = Object.fromEntries(LANES.map(([k]) => [k, Array.from({ length: 52 }, () => new Map())]));
+  const add = (lane, name, from, to) => {
+    for (let t = from; t <= to; t += DAY * 1000) {
+      const [y, w] = isoWeek(t);
+      if (!years.includes(y)) continue;
+      const cell = lanes[lane][Math.min(w, 52) - 1];
+      if (!cell.has(name)) cell.set(name, new Set());
+      cell.get(name).add(y);
+    }
+  };
+  const day = (s) => Date.parse(`${s}T00:00:00Z`);
+  for (const [lane, name, a, b] of STEAM_EVENTS) add(lane, lane === "sale" ? `${name} Sale` : `${name} Next Fest`, day(a), day(b));
+  for (let y = years[0] - 1; y <= years.at(-1); y++) for (const [name, a, b] of holidays(y)) add("holiday", name, a, b);
+  const known = new Set(STEAM_EVENTS.map(([, , a]) => Number(a.slice(0, 4))));
+  return { lanes, missing: years.filter((y) => !known.has(y)) };
+}
+
 // Recent releases ranked by the hit index (review-count percentile among games out within ±7 days).
 export function releasesList(list, today, { days = 30, indie = true, self = false, godot = false, adult = false } = {}, adultIds = new Set()) {
   return list.filter((g) => today - g.day <= days && today - g.day >= 0 && g.hit != null && (!indie || g.indie) && (!self || g.flags & F.self) && (!godot || g.flags & F.godot)
@@ -1457,7 +1512,8 @@ function launchSection() {
 // axis), with the 20% "no difference" line and the best and worst three weeks marked.
 function launchChart(l) {
   const h = C.h, svgEl = C.svgEl;
-  const W = 760, H = 300, M = { top: 22, right: 52, bottom: 30, left: 44 };
+  const evs = launchEvents(l.years), LANE = 17, LANES_TOP = 30;
+  const W = 760, H = 300 + LANES.length * LANE + 8, M = { top: 22, right: 64, bottom: 30 + LANES.length * LANE + 8, left: 44 };
   const n = l.labels.length, step = (W - M.left - M.right) / n;
   const x = (i) => M.left + (i + 0.5) * step;
   const sMax = 0.4, rMax = niceMax(Math.max(...l.perYear.filter((v) => v != null)) * 1.05);
@@ -1472,10 +1528,35 @@ function launchChart(l) {
   }
   text({ x: M.left, y: 12, class: "mm-axis mm-axis-title" }, "Became top earners");
   text({ x: W - M.right + 8, y: 12, "text-anchor": "end", class: "mm-axis mm-axis-title" }, "New games a year");
+  // Steam sales shade the plot too, darker where they fell in more of the years counted.
+  const yrs = l.years.length, plotB = H - M.bottom;
+  evs.lanes.sale.forEach((cell, i) => {
+    const k = new Set([...cell.values()].flatMap((v) => [...v])).size;
+    if (k) svg.append(svgEl("rect", { x: x(i) - step / 2, width: step, y: M.top, height: plotB - M.top, fill: "var(--fb-negative)", opacity: 0.09 * k / yrs }));
+  });
+  // One lane per kind of event under the month names: a cell per week, stronger when the event
+  // touched that week in more of the years, labeled once per stretch of weeks.
+  LANES.forEach(([key, name, color], r) => {
+    const y0 = plotB + LANES_TOP + r * LANE, cells = evs.lanes[key];
+    text({ x: W - M.right + 8, y: y0 + 10, class: "mm-axis" }, name);
+    cells.forEach((cell, i) => {
+      const k = new Set([...cell.values()].flatMap((v) => [...v])).size;
+      if (k) svg.append(svgEl("rect", { x: x(i) - step / 2 + 0.5, width: step - 1, y: y0, height: LANE - 4, rx: 2, fill: color, opacity: 0.4 + 0.6 * k / yrs }));
+    });
+    for (let i = 0; i < 52;) {
+      if (!cells[i].size) { i++; continue; }
+      let j = i; const names = new Map();
+      while (j < 52 && cells[j].size) { for (const [nm, ys] of cells[j]) names.set(nm, (names.get(nm) || 0) + ys.size); j++; }
+      const top = [...names].sort((a, b) => b[1] - a[1])[0][0];
+      const label = SHORT[top] || top.replace(" Sale", "").replace(" Next Fest", "");
+      text({ x: (x(i) + x(j - 1)) / 2, y: y0 + 10, "text-anchor": "middle", class: "mm-lw-lane" }, label);
+      i = j;
+    }
+  });
   l.perYear.forEach((v, i) => { if (v != null) svg.append(svgEl("rect", { x: x(i) - step * 0.36, width: step * 0.72, y: yr(v), height: H - M.bottom - yr(v), rx: 1.5, fill: "var(--fb-muted)", opacity: 0.2 })); });
   // A month name under the first week whose Thursday is in that month.
   let prev = "";
-  l.labels.forEach((lab, i) => { const m = lab.split(" ")[0]; if (m !== prev) { prev = m; text({ x: x(i), y: H - 8, "text-anchor": "middle", class: "mm-axis" }, m); } });
+  l.labels.forEach((lab, i) => { const m = lab.split(" ")[0]; if (m !== prev) { prev = m; text({ x: x(i), y: H - M.bottom + 18, "text-anchor": "middle", class: "mm-axis" }, m); } });
   svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: ys(l.base), y2: ys(l.base), stroke: "var(--fb-ink)", "stroke-width": 1.2, "stroke-dasharray": "5 4", opacity: 0.55 }));
   let d = "";
   l.share.forEach((v, i) => { if (v != null) d += `${d ? "L" : "M"}${x(i).toFixed(1)},${ys(v).toFixed(1)}`; });
@@ -1502,7 +1583,8 @@ function launchChart(l) {
       h("td", l.share[i] == null ? "–" : `${pct(l.share[i])} (${num(l.top[i])} of ${num(l.paid[i])})`), h("td", num(l.perYear[i]))))))));
   return {
     svg, tip, legend, table,
-    note: `Each week has about ${num(l.paidTotal / 52)} paid games, so a week moves about ±3 points by chance alone: trust the deep dips more than small bumps.`,
+    note: `Each week has about ${num(l.paidTotal / 52)} paid games, so a week moves about ±3 points by chance alone: trust the deep dips more than small bumps. The lanes underneath show Steam's sales, Next Fest and big holidays in ${l.years.join(", ")}: stronger where they hit that week in more of the years, and the red shading marks the sales in the chart too.`
+      + (evs.missing.length ? ` Steam's dates for ${evs.missing.join(", ")} aren't in the list yet, so those years show only holidays.` : ""),
     attach(card) {
       const move = (ev) => {
         const box = svg.getBoundingClientRect();
@@ -1511,7 +1593,8 @@ function launchChart(l) {
         cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
         tip.replaceChildren(h("div.mm-tip-t", `${l.range[i]} (week ${i + 1})`),
           h("div", h("b", l.share[i] == null ? "–" : pct(l.share[i])), " became top earners", h("span.mm-tip-raw", ` · ${num(l.top[i])} of ${num(l.paid[i])}`)),
-          h("div", h("b", num(l.perYear[i])), " new games a year"));
+          h("div", h("b", num(l.perYear[i])), " new games a year"),
+          ...LANES.flatMap(([key]) => [...evs.lanes[key][i]].map(([nm, ys]) => h("div.mm-tip-raw", `${nm} (${[...ys].sort().join(", ")})`))));
         tip.style.display = "block";
         const cbox = card.getBoundingClientRect();
         let left = box.left - cbox.left + (x(i) / W) * box.width + 14;
@@ -1927,6 +2010,7 @@ const CSS = `
 .mkv-merged .mm-lw-item.is-best .mm-lw-pct { color: var(--fb-good-text); }
 .mkv-merged .mm-lw-item.is-worst .mm-lw-pct { color: var(--fb-negative); }
 .mkv-merged .mm-lw-n { grid-column: 2 / 4; color: var(--fb-muted); }
+.mkv-merged .mm-lw-lane { font-size: 10px; font-weight: 600; fill: var(--fb-ink); pointer-events: none; }
 .mkv-merged .mm-lw-dot { font-size: 10px; font-weight: 700; fill: #fff; pointer-events: none; }
 .mkv-merged .mm-tip { display: none; position: absolute; pointer-events: none; z-index: 5; background: var(--fb-card); color: var(--fb-ink); border: 1px solid var(--fb-line); border-radius: 8px; padding: 6px 10px; font-size: 0.84rem; line-height: 1.45; box-shadow: 0 6px 20px rgba(0,0,0,0.18); max-width: 300px; }
 .mkv-merged .mm-tip-t { font-weight: 700; color: var(--fb-title); margin-bottom: 1px; }

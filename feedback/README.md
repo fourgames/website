@@ -87,7 +87,7 @@ Set these under *Settings → Secrets and variables → Actions*. None of them i
 All of it lives in the **private** repo [fourgames/feedback-data](https://github.com/fourgames/feedback-data), so nobody without access can read it (this repo and its Actions logs are public). The workflows run here, where Actions minutes are free for a public repo, check it out at `feedback/data` and push to it with a deploy key (the `DATA_DEPLOY_KEY` secret; its public half is the repo's deploy key with write access). The dashboard (fourgames.se/fb-dash) signs you in with Steam and reads and saves it through the game-data server (`api.fourgames.se/gamedata/v1/admin/github/…`, server/gamedata/admin.py), which uses its own fine-grained token (`GAMEDATA_GITHUB_TOKEN`: feedback-data and website, Contents: Read and write); only the Steam accounts in `GAMEDATA_ADMIN_STEAMIDS` get in, and no token is kept in the browser. The task on your Mac writes refund notes and video captions to it with `gh`. Paths below are in that repo.
 
 - `data/index.json` holds the game list and the status of each service.
-- `data/games/<appid>.json` holds one game:
+- `data/games/<appid>.json` holds one game. Once its posts pass 35 MB (GitHub refuses files over 100 MB), they move into parts, `data/games/<appid>/<n>.json`, and the main file's `items` is empty with `parts` saying how many; `load_game`/`save_game` in `run.py` and `getGame` in the dashboard join them:
   - `items`: every post, keyed `r<id>` (review), `t<id>` (thread) or `c<id>` (reply);
   - `issues`;
   - `players`: `[time, count]`, stored only when the count changes;

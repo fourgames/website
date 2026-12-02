@@ -140,6 +140,16 @@ async function getJson(path) {
   return res.json();
 }
 
+// A game's file, its posts joined back from games/<appid>/<n>.json when there are too many for one
+// file (GitHub's limit is 100 MB; feedback/run.py save_game splits them).
+async function getGame(appId) {
+  const data = await getJson(`games/${appId}.json`);
+  const parts = await Promise.all(Array.from({ length: data.parts || 0 }, (_, n) => getJson(`games/${appId}/${n}.json`)));
+  for (const part of parts) Object.assign(data.items, part.items);
+  delete data.parts;
+  return data;
+}
+
 // index.json, with the research games' summaries from their own file (their own workflow writes
 // it) as `research`, like before they moved out.
 async function getIndex() {
@@ -1277,7 +1287,7 @@ async function pickGame(appId) {
     document.getElementById("fb-stats").replaceChildren();
     document.getElementById("fb-view").replaceChildren(h("p.empty", `Loading ${meta.name || "the game"}…${meta.research ? " (a research game has every post, so this can take a few seconds)" : ""}`));
     try {
-      const data = await getJson(`games/${appId}.json`);
+      const data = await getGame(appId);
       state.games[appId] = data;
       if (state.picked !== appId || state.home) return;
     } catch (e) {
@@ -3205,7 +3215,7 @@ async function pickHome(sales) {
   state.game = null;
   document.getElementById("fb-view").replaceChildren(h("p.empty", "Loading…"));
   await Promise.all(state.index.games.filter((g) => !state.games[g.appId])
-    .map((g) => getJson(`games/${g.appId}.json`).then((data) => { state.games[g.appId] = data; }).catch(() => {})));
+    .map((g) => getGame(g.appId).then((data) => { state.games[g.appId] = data; }).catch(() => {})));
   render();
 }
 
@@ -4430,7 +4440,7 @@ async function refresh() {
       const ids = state.home ? index.games.map((g) => g.appId) : [state.game.appId];
       // A research game's file can be many MB: read again only when its summary changed.
       const same = (id) => { const was = (state.index.research || []).find((g) => g.appId === id); return was && JSON.stringify(was) === JSON.stringify((index.research || []).find((g) => g.appId === id)); };
-      const games = Object.fromEntries(await Promise.all(ids.map(async (id) => [id, isResearch() && same(id) ? state.games[id] : await getJson(`games/${id}.json`)])));
+      const games = Object.fromEntries(await Promise.all(ids.map(async (id) => [id, isResearch() && same(id) ? state.games[id] : await getGame(id)])));
       await loadCleared();
       await loadSales();
       state.index = index;

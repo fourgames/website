@@ -90,6 +90,46 @@ def game_path(app_id):
     return DATA / "games" / f"{app_id}.json"
 
 
+# GitHub refuses a file over 100 MB, and a big research game's posts outgrow that. Past this size its
+# posts go into parts (games/<appid>/<n>.json, by a hash of the post's id); the main file keeps the rest
+# and says how many parts there are. Plain JSON, so git still stores only what changed in each part.
+GAME_PART_BYTES = 35_000_000
+
+
+def load_game(app_id, default=None):
+    """A game's state, its posts put back together from any parts."""
+    state = load(game_path(app_id), None)
+    if state is None:
+        return default
+    for n in range(state.pop("parts", 0)):
+        state["items"].update(load(DATA / "games" / str(app_id) / f"{n}.json", {}).get("items", {}))
+    return state
+
+
+def save_game(app_id, state):
+    """Saves a game's state, its posts in parts once they're too big for one file. Returns whether
+    anything changed."""
+    items = state["items"]
+    size = len(json.dumps(items, ensure_ascii=False))
+    parts = math.ceil(size / GAME_PART_BYTES) if size > GAME_PART_BYTES else 0
+    folder = DATA / "games" / str(app_id)
+    changed = False
+    if parts:
+        buckets = [{} for _ in range(parts)]
+        for item_id, item in items.items():
+            buckets[int(hashlib.md5(item_id.encode()).hexdigest(), 16) % parts][item_id] = item
+        for n, bucket in enumerate(buckets):
+            changed |= save(folder / f"{n}.json", {"items": bucket})
+        changed |= save(game_path(app_id), {**state, "items": {}, "parts": parts})
+    else:
+        changed |= save(game_path(app_id), state)
+    for stale in folder.glob("*.json") if folder.exists() else []:
+        if not stale.stem.isdigit() or int(stale.stem) >= parts:
+            stale.unlink()
+            changed = True
+    return changed
+
+
 # ---------------------------------------------------------------------------
 # Ingest
 # ---------------------------------------------------------------------------
@@ -1526,8 +1566,7 @@ def own_run(index, changed):
         else:
             status.ok("refunds")
     for game in index["games"]:
-        path = game_path(game["appId"])
-        state = load(path, None) or new_state(game)
+        state = load_game(game["appId"]) or new_state(game)
         if str(game["appId"]) in RESORT or "all" in RESORT:
             resort(state, game)
         first_run = not state["initialized"]
@@ -1590,7 +1629,7 @@ def own_run(index, changed):
         estimate_past_usage(state)
         # The totals, for the dashboard's game list and its Claude card (which sums every game).
         game["claude"] = usage_summary(state)
-        if save(path, state):
+        if save_game(game["appId"], state):
             changed.append(game["name"])
 
     import community
@@ -1676,8 +1715,7 @@ def research_run(game):
     import triage
 
     app_id = game["appId"]
-    path = game_path(app_id)
-    state = load(path, None) or {**new_state(game), "past": {}}  # nothing ran before counting
+    state = load_game(app_id) or {**new_state(game), "past": {}}  # nothing ran before counting
     if str(app_id) in RESORT or "all" in RESORT:
         resort(state, game)
     waiting = any(i.get("pending") and not i.get("dev") for i in state["items"].values())
@@ -1722,7 +1760,7 @@ def research_run(game):
     media._ran("research", app_id)
     print(f"[research] {game['name']}: {len(run['new'])} new, {len(run['triaged'])} sorted, {game['pending']} waiting, "
           f"{len(state['issues'])} issues, ${(state.get('usage') or {}).get('cost', 0):.2f} so far")
-    return save(path, state)
+    return save_game(app_id, state)
 
 
 def collect_batch(state, game, run):
@@ -1786,7 +1824,7 @@ def send_batch(state, game, run):
         status.fail("claude", f"{triage.describe_error(error)[0]} {len(pending)} posts wait to be sorted.")
         return
     state["batch"] = {"id": batch_id, "sent": now(), "ids": [i["id"] for i in posts]}
-    save(game_path(game["appId"]), state)  # at once: a run stopped later mustn't lose the batch it paid for
+    save_game(game["appId"], state)  # at once: a run stopped later mustn't lose the batch it paid for
     print(f"[batch] {game['name']}: sent {len(posts)} posts ({len(pending) - len(posts)} more wait)")
 
 
@@ -1803,7 +1841,7 @@ def test_discord():
         if latest and not notify.released(latest, test=True):
             sys.exit(1)
     index = load(DATA / "index.json", {"games": []})
-    states = {g["appId"]: load(game_path(g["appId"]), None) for g in index["games"]}
+    states = {g["appId"]: load_game(g["appId"]) for g in index["games"]}
     states = {k: v for k, v in states.items() if v}
     games = {g["appId"]: g for g in index["games"]}
     pool = [(games[a], s, i) for a, s in states.items() for i in s["issues"].values()]

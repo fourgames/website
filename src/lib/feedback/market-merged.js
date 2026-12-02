@@ -1803,7 +1803,7 @@ function discountLength(L) {
   return h("div.mm-disc-price",
     h("h4.mm-disc-h", "How long should the launch discount run?"),
     best && week?.took != null && best !== week
-      ? h("p.mm-line", `So far, a ${best.label.toLowerCase()} discount: ${pct(best.took)} reached ${L.hit} reviews by day ${L.days}, against ${pct(week.took)} for about a week (${(best.took / week.took).toFixed(1)}×).`)
+      ? h("p.mm-line", `So far, of games whose launch discount ran ${best.label.toLowerCase()}, ${pct(best.took)} reached ${L.hit} reviews by day ${L.days}, against ${pct(week.took)} when it ran about a week (${(best.took / week.took).toFixed(1)}×). It held at every price.`)
       : null,
     h("div.mm-days", ...L.bands.map((b) => h("div.mm-day", { class: b === best ? "is-good" : null },
       h("div.mm-day-name", b.label),

@@ -180,9 +180,11 @@ def release_number(rows: list[tuple[Any, bool]], games: list) -> dict[str, Any]:
     """Which of its developer's released games each game was (by release day, first listed developer,
     free and paid), against alike first games; and how many games developers have released."""
     by_dev: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    earned: dict[str, float] = defaultdict(float)     # estimated revenue of all a developer's games
     for g in games:
         if g.release_day is not None and g.developers and not g.coming_soon:
             by_dev[g.developers[0]].append((g.release_day, g.appid))
+            earned[g.developers[0]] += getattr(g, "rev", None) or 0
     nth: dict[int, int] = {}
     for v in by_dev.values():
         v.sort()
@@ -192,8 +194,13 @@ def release_number(rows: list[tuple[Any, bool]], games: list) -> dict[str, Any]:
     group = lambda g: next((lab for lo, hi, lab in NTH_BANDS if _in(nth.get(g.appid, 0), lo, hi)), None)
     devs = len(by_dev)
     sizes = [{"key": lab, "devs": sum(1 for v in by_dev.values() if _in(len(v), lo, hi))} for lo, hi, lab in DEV_SIZES]
-    for s in sizes:
+    for s, (lo, hi, _) in zip(sizes, DEV_SIZES):
         s["share"] = round(s["devs"] / devs, 3) if devs else None
+        tot = sorted(earned[d] for d, v in by_dev.items() if _in(len(v), lo, hi))
+        s["medianEarned"] = round(tot[len(tot) // 2]) if tot else None
+        s["meanEarned"] = round(sum(tot) / len(tot)) if tot else None
+        # The biggest earners in the group, so a mean pulled up by a few giants shows who they are.
+        s["top"] = [d for d, _ in sorted(((d, earned[d]) for d, v in by_dev.items() if _in(len(v), lo, hi)), key=lambda x: -x[1])[:3]]
     # Who kept going: of the developers who released a k-th game, the share who released a (k+1)-th.
     # Developers whose k-th game came out under a year ago are left out: they may still be on the next one.
     cut = max((d for v in by_dev.values() for d, _ in v), default=0) - 365

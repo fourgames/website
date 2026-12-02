@@ -103,6 +103,11 @@ function nthBlock(h, d, { pct, num }) {
       h("span", "Bar height: median game's estimated revenue · ★ best with 100+ games")),
     h("h4.mm-disc-h", "How many games do developers release?"),
     devTowers(h, r.sizes, pct, num),
+    r.sizes[0].medianEarned != null ? h("div.mm-scroll", h("table.mm-disc-t",
+      h("thead", h("tr", h("th", "Games released"), h("th", "Median developer earned"), h("th", "Average"), h("th", "Biggest earners"))),
+      h("tbody", ...r.sizes.map((s) => h("tr", h("th", s.key),
+        h("td", usd(s.medianEarned)), h("td", usd(s.meanEarned)), h("td.mm-small", (s.top || []).join(", "))))))) : null,
+    r.sizes[0].medianEarned != null ? h("p.mm-small", "Estimated revenue of all of a developer's games together (gross, before Steam's cut). The median is the typical developer; the average is pulled up by a few giants, named on the right.") : null,
     r.kept ? keptTowers(h, r.kept, pct, num) : null,
     h("p.mm-small", "Counted per developer (the first one listed), all its released games in order, free ones too. "
       + "Developers who reached their 4th game are partly the ones whose first games went well enough to keep going, so this mixes learning with who stays."));

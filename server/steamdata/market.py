@@ -9,7 +9,8 @@ JSON files to MARKET_DIR, which the game-data server hands to the signed-in owne
 
 - growth.json: Steam's releases per year and per month, and each user tag's releases and the reviews
   they earned, for "how Steam grows and how each genre grows next to it"; and per release month, how
-  many of the games read disclose AI on their store page (ai).
+  many of the games read disclose AI on their store page (ai); and per week of the year, releases and
+  how often a paid game launched that week became a top earner (launchWeeks).
 - games.json: every game released in the last RECENT_DAYS, one compact row each, with its hit index.
   The dashboard's gap finder, hit list and goal search all work on this in the browser.
 - godot.json: every game in the Godot set (released or not), with everything the Godot finder and the
@@ -36,6 +37,7 @@ from __future__ import annotations
 import argparse
 import bisect
 import calendar
+import datetime
 import gzip
 import json
 import logging
@@ -56,6 +58,7 @@ log = logging.getLogger("steamdata.market")
 
 DEFAULT_MARKET_DIR = "/srv/fourgames/steamdata/market"
 DAY = 86400
+EPOCH_ORDINAL = 719163      # datetime.date(1970, 1, 1).toordinal(): day numbers to dates
 RECENT_DAYS = 3 * 365       # games.json: released in the last three years
 TOP_TAGS = 5                # a game "is" its first five tags
 ROW_TAGS = 10               # games.json keeps the first ten (the gap finder can go wider)
@@ -73,6 +76,9 @@ REVIEW_BARS = (10, 50, 100)  # growth.json: releases per year that reached this 
 INDIE = 492  # the Indie user tag
 AI_MIN_REVIEWS = 10          # growth.json ai.mq: the AI share among games that reached this many reviews
 AI_SINCE_MONTH = "2023-01"   # the collector reads the AI disclosure of games released from here on
+LAUNCH_YEARS = 3             # growth.json launchWeeks: the last three full release years...
+LAUNCH_MIN_AGE = 365         # ...of games out at least a year, so their earnings have settled
+LAUNCH_TOP = 0.2             # a "top earner": in the top 20% of its release year by estimated revenue
 
 # Steam's users logged in at once: its all-time record as reported at the time (Valve's own number,
 # quoted in the press; SteamDB's charts can't be used, its terms forbid scraping). The years before
@@ -467,6 +473,43 @@ def month_label(index: int) -> str:
     return f"{index // 12}-{index % 12 + 1:02d}"
 
 
+def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
+    """Per week of the year (ISO weeks 1-52, 53 counted as 52): how many games came out and how the paid
+    ones did, for "is there a best week to launch?". Paid games of the last LAUNCH_YEARS full years that
+    are at least LAUNCH_MIN_AGE days old. A top earner is in the top LAUNCH_TOP of its own release year
+    by estimated lifetime revenue, so Steam growing from year to year doesn't favour any week. (Not the
+    earn index: that compares games out the same fortnight, which cancels exactly what this looks for.)"""
+    this_year = time.gmtime(today * DAY).tm_year
+    years = list(range(this_year - LAUNCH_YEARS, this_year))
+    n, paid, top, seen = [0] * 52, [0] * 52, [0] * 52, [set() for _ in range(52)]
+    revs: list[list[float]] = [[] for _ in range(52)]
+    picked = []
+    for g in released:
+        if g.release_day > today - LAUNCH_MIN_AGE:
+            continue
+        y, w, _ = datetime.date.fromordinal(EPOCH_ORDINAL + g.release_day).isocalendar()
+        if y not in years:
+            continue
+        w = min(w, 52) - 1
+        n[w] += 1
+        seen[w].add(y)
+        if g.rev is not None:
+            picked.append((y, w, g.rev))
+    by_year: dict[int, list[float]] = defaultdict(list)
+    for y, _, rev in picked:
+        by_year[y].append(rev)
+    cut = {y: sorted(v)[int(len(v) * (1 - LAUNCH_TOP))] for y, v in by_year.items() if v}
+    for y, w, rev in picked:
+        paid[w] += 1
+        top[w] += rev >= cut[y]
+        revs[w].append(rev)
+    return {
+        "years": years, "seenYears": [len(s) for s in seen], "n": n, "paid": paid, "top": top,
+        "median": [_round_money(_median(v)) for v in revs], "topShare": LAUNCH_TOP, "minAge": LAUNCH_MIN_AGE,
+        "cut": {str(y): _round_money(c) for y, c in sorted(cut.items())},
+    }
+
+
 def growth(games: list[Game], tag_names: dict[int, str], genre_names: dict[int, str], today: int,
            measured: dict[int, int] | None = None) -> dict[str, Any]:
     released = [g for g in games if g.release_day is not None and not g.coming_soon and g.release_day <= today]
@@ -522,6 +565,7 @@ def growth(games: list[Game], tag_names: dict[int, str], genre_names: dict[int, 
         "monthDone": round(time.gmtime(today * DAY).tm_mday / 30.4, 3),
         "total": total,
         "ai": {**ai, "minReviews": AI_MIN_REVIEWS, "since": AI_SINCE_MONTH},
+        "launchWeeks": launch_weeks(released, today),
         # Steam's users logged in at once: per period, the measured peak or the all-time record by its end.
         "users": {"y": users_y, "yKind": users_y_kind, "m": users_m, "mKind": users_m_kind,
                   "records": [{"date": d, "users": v, "source": src} for d, v, src in USER_RECORDS]},

@@ -1,9 +1,11 @@
 """The market files (market.py): a small made-up Steam, built and read back."""
 
+import datetime
 import gzip
 import json
 
 import pytest
+from types import SimpleNamespace
 
 from steamdata import cadence, market, steam
 from steamdata.db import Store
@@ -245,3 +247,24 @@ def test_steam_users_from_records_and_the_feed(tmp_path, monkeypatch):
     assert values[2] == 41_816_052 and kinds[2] == "record", "the January record is higher than this day"
     values, kinds = market.users_by([2026], of, end, {day - 1: 50_000_000})
     assert (values, kinds) == ([50_000_000], ["measured"])
+
+
+def test_launch_weeks_top_earners_per_release_year():
+    day = lambda y, m, d: (datetime.date(y, m, d) - datetime.date(1970, 1, 1)).days
+    today = day(2026, 6, 1)
+    games = []
+    # 2023-2025: 10 paid games each mid-March and just before Christmas; March ones earn far more.
+    for y in (2023, 2024, 2025):
+        for i in range(10):
+            games.append(SimpleNamespace(release_day=day(y, 3, 14), rev=1000.0 * (i + 1) * (y - 2000)))
+            games.append(SimpleNamespace(release_day=day(y, 12, 20), rev=10.0 * (i + 1)))
+    games.append(SimpleNamespace(release_day=day(2022, 3, 12), rev=1e9))   # too old a year
+    games.append(SimpleNamespace(release_day=day(2024, 3, 14), rev=None))  # free: counted, not paid
+    lw = market.launch_weeks(games, today)
+    march, xmas = datetime.date(2024, 3, 14).isocalendar()[1] - 1, 50
+    assert lw["years"] == [2023, 2024, 2025]
+    # Christmas 2025 is under a year old: left out.
+    assert sum(lw["n"]) == 30 + 20 + 1 and sum(lw["paid"]) == 50 and lw["seenYears"][xmas] == 2
+    # The top 20% of each year are March games, though later years earn more overall.
+    assert sum(lw["top"]) == 4 + 4 + 2 and lw["top"][xmas] == 0
+    assert lw["n"][march] == 31 and lw["median"][xmas] == 55

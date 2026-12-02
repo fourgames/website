@@ -552,6 +552,38 @@ export function aiShare(g, from = "2024-01") {
   };
 }
 
+// Per week of the year (growth.json launchWeeks): releases per year, and the share of paid games
+// launched that week that became a top earner of their release year (the top 20% by estimated revenue).
+// If the week didn't matter, every week would sit at 20%. Weeks with under LAUNCH_MIN_PAID paid games
+// are left out. Labels are each week's Thursday in the newest year counted.
+const LAUNCH_MIN_PAID = 100;
+export function launchWeeks(g) {
+  const lw = g?.launchWeeks;
+  if (!lw?.paid || lw.paid.reduce((a, b) => a + b, 0) < 52 * LAUNCH_MIN_PAID) return null;
+  const year = lw.years.at(-1);
+  // Each week's Thursday: it always falls in the week's own month and year (week 1's Monday can be in December).
+  const jan4 = Date.UTC(year, 0, 4), thursday = jan4 - ((new Date(jan4).getUTCDay() + 6) % 7 - 3) * DAY * 1000;
+  const labels = lw.paid.map((_, w) => { const t = new Date(thursday + w * 7 * DAY * 1000); return `${MONTHS[t.getUTCMonth()]} ${t.getUTCDate()}`; });
+  const share = lw.paid.map((p, w) => p >= LAUNCH_MIN_PAID ? lw.top[w] / p : null);
+  // Three weeks together (wrapping around the year), for the shape under the week-to-week noise.
+  const smooth = share.map((_, w) => {
+    const ks = [w - 1, w, w + 1].map((k) => (k + 52) % 52);
+    const p = ks.reduce((t, k) => t + lw.paid[k], 0);
+    return p >= LAUNCH_MIN_PAID ? ks.reduce((t, k) => t + lw.top[k], 0) / p : null;
+  });
+  const perYear = lw.n.map((n, w) => lw.seenYears[w] ? n / lw.seenYears[w] : null);
+  const base = lw.topShare || 0.2;
+  const ranked = share.map((v, w) => [v, w]).filter(([v]) => v != null).sort((a, b) => a[0] - b[0]);
+  const worst = ranked.slice(0, 3), best = ranked.slice(-3).reverse();
+  const wk = ([v, w]) => `${labels[w]} (${pct(v)})`;
+  const busy = perYear.map((v, w) => [v, w]).filter(([v]) => v != null).sort((a, b) => a[0] - b[0]);
+  const sentence = `Paid games launched the week around ${wk(worst[0])} became top earners least often, against ${pct(base)} if the week made no difference; then ${wk(worst[1])} and ${wk(worst[2])}. `
+    + `The best weeks: ${wk(best[0])}, ${wk(best[1])} and ${wk(best[2])}.`;
+  const busySentence = `The busiest week is ${labels[busy.at(-1)[1]]} (${num(busy.at(-1)[0])} new games a year), the quietest ${labels[busy[0][1]]} (${num(busy[0][0])}).`;
+  return { labels, share, smooth, perYear, paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
+    years: lw.years, cut: lw.cut, minAge: lw.minAge || 365, paidTotal: lw.paid.reduce((a, b) => a + b, 0) };
+}
+
 // Recent releases ranked by the hit index (review-count percentile among games out within ±7 days).
 export function releasesList(list, today, { days = 30, indie = true, self = false, godot = false, adult = false } = {}, adultIds = new Set()) {
   return list.filter((g) => today - g.day <= days && today - g.day >= 0 && g.hit != null && (!indie || g.indie) && (!self || g.flags & F.self) && (!godot || g.flags & F.godot)
@@ -1365,7 +1397,7 @@ function steamView() {
         h("p.mm-line", "Steam's all-time record of users online at once as of each year's end, as Valve reported it at the time (quoted in the press). From November 2026 the server keeps each day's peak from Steam's own stats feed."),
         h("ul.mm-sources", ...(g.users.records || []).map((r) => h("li", `${r.date}: ${short(r.users)} `, link(r.source, "source")))))));
   }
-  out.push(aiSection(), priceSection(), releasesSection(), alertsFold());
+  out.push(aiSection(), launchSection(), priceSection(), releasesSection(), alertsFold());
   return h("div", ...out);
 }
 
@@ -1392,6 +1424,32 @@ function aiSection() {
     ].filter(Boolean).join(" "),
   });
   return section(title, null, h("p.mm-big", a.sentence), chartCard(chart), about);
+}
+
+function launchSection() {
+  const h = C.h, title = "Is there a best week to launch?";
+  const l = memo("launchWeeks", () => launchWeeks(st.files.growth));
+  const about = fold("launch-about", "How this is worked out",
+    h("p.mm-line", "Every paid game released in " + (l ? `${l.years[0]}–${l.years.at(-1)}` : "the last three full years") + " that has been out at least a year, by the week of the year it came out (ISO weeks, Monday to Sunday; each is labeled by its Thursday in the newest year, and the dates move a few days from year to year). A top earner is in the top 20% of its own release year by the estimated lifetime revenue (built from reviews and price, see the revenue model), so Steam growing from one year to the next favours no week. "
+      + (l ? `That meant about ${Object.values(l.cut).map(usd).join(", ")} or more for ${l.years.join(", ")}. ` : "")
+      + "Steam's sales (Summer, Autumn, Winter) and Next Fest move by a week or so each year, which blurs them a little. It shows when games did well, not why: bigger studios avoid the bad weeks too."));
+  if (!l) return section(title, null, h("p.mm-note", "No launch-week numbers yet: they come with the next daily market build."), about);
+  const fmt = (v) => v == null ? "–" : `${Math.round(v * 100)}%`;
+  const chart = lineChart({
+    labels: l.labels, yLabel: "Share that became top earners", fmt, indexed: false, max: 0.4,
+    series: [
+      { name: "That week", color: "var(--sw-1)", values: l.share, raw: l.paid.map((p, i) => [l.top[i], p]), rawFmt: ([t, p]) => `${num(t)} of ${num(p)}` },
+      { name: "Three weeks around it", color: "var(--sw-2)", values: l.smooth },
+      { name: "No difference", color: "var(--fb-muted)", values: l.labels.map(() => l.base) },
+    ],
+    note: `Each week has about ${num(l.paidTotal / 52)} paid games, so a week moves about ±3 points by chance alone: trust the dips more than small bumps.`,
+  });
+  const releases = lineChart({
+    labels: l.labels, yLabel: "New games a year", fmt: (v) => v == null ? "–" : num(v), indexed: false,
+    series: [{ name: "Released that week", color: "var(--sw-3)", values: l.perYear }],
+    note: "All games, free ones too, averaged over the years counted.",
+  });
+  return section(title, null, h("p.mm-big", l.sentence), chartCard(chart), h("p.mm-line", l.busySentence), chartCard(releases), about);
 }
 
 function priceSection() {
@@ -1515,7 +1573,7 @@ function lineChart({ labels, series, fmt, yLabel, note, indexed = true, max: fix
   text({ x: M.left, y: 12, class: "mm-axis mm-axis-title" }, yLabel || "");
   const every = Math.max(1, Math.ceil(n / 9));
   // The last label always shows; a regular one too close to it is left out.
-  labels.forEach((l, i) => { if ((i % every === 0 && n - 1 - i >= every / 2) || i === n - 1) text({ x: x(i), y: H - 8, "text-anchor": "middle", class: "mm-axis" }, l); });
+  labels.forEach((l, i) => { if ((i % every === 0 && n - 1 - i > every / 2) || i === n - 1) text({ x: x(i), y: H - 8, "text-anchor": "middle", class: "mm-axis" }, l); });
   const isPace = (s, i) => s.pace && i === n - 1;
   // End labels, pushed apart when they'd overlap.
   const ends = series.map((s) => { const i = s.values.findLastIndex((v) => v != null); return { s, i, y: y(s.values[i]) }; }).sort((a, b) => a.y - b.y);

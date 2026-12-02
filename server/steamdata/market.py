@@ -580,7 +580,19 @@ def launch_day_rows(db: sqlite3.Connection, first: int) -> list[tuple]:
         " AND COALESCE(original_release_ts, release_ts) >= ?)", (first, first * DAY)).fetchall()
 
 
-def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, latest: int) -> dict[str, Any] | None:
+def relaunched(db: sqlite3.Connection) -> set[int]:
+    """Games whose "launch" wasn't their first: out of Early Access, or a release date moved on from one
+    that had already passed (an old game relisted). Their launch day isn't a launch, so it's left out."""
+    out = {r[0] for r in db.execute(
+        "SELECT appid FROM app_changes WHERE field = 'early_access' AND old = '1' AND new = '0'")}
+    out |= {r[0] for r in db.execute(
+        "SELECT appid FROM app_changes WHERE field = 'release_ts' AND CAST(old AS INTEGER) > 0"
+        " AND CAST(old AS INTEGER) < ts AND CAST(old AS INTEGER) < CAST(new AS INTEGER) - 30 * 86400")}
+    return out
+
+
+def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, latest: int,
+                     skip: set[int] = frozenset()) -> dict[str, Any] | None:
     if first is None:
         return None
     by: dict[int, dict[int, tuple]] = defaultdict(dict)
@@ -589,7 +601,7 @@ def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, la
     bands = [{"label": lab, "n": 0, "reviews": [], "took": 0, "price": [], "gross": []} for _, _, lab in DISCOUNT_BANDS]
     for g in games:
         d0 = g.release_day
-        if g.is_free or d0 is None or d0 < first or d0 + DISCOUNT_DAYS > latest:
+        if g.is_free or d0 is None or d0 < first or d0 + DISCOUNT_DAYS > latest or g.appid in skip:
             continue
         days = by.get(g.appid)
         if not days:
@@ -1095,7 +1107,8 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
         add_earn_index(games, today)
         trend = trends(games, tag_names, latest, first, past)
         godot = godot_rows(db, games)
-        discounts = launch_discounts(games, launch_day_rows(db, first) if first is not None else [], first, latest)
+        discounts = launch_discounts(games, launch_day_rows(db, first) if first is not None else [], first, latest,
+                                     relaunched(db) if first is not None else set())
     finally:
         db.close()
     measured = fetch_users(os.path.join(out_dir, "steam-users.json"), now) if fetch else {}

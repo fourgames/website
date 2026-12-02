@@ -310,4 +310,6 @@ def test_launch_discounts_band_by_launch_day_discount_and_count_first_week_revie
     # Over 40% can't be a launch discount on Steam: the date is off, so the game is left out.
     over = market.launch_discounts([g(7, 100)], [(7, 100, 60, 999, 0), (7, 107, 0, 999, 9)], first=100, latest=108)
     assert over["games"] == 0
+    # A game out of Early Access (or relisted) isn't launching: it's skipped.
+    assert market.launch_discounts(games, rows, first=100, latest=108, skip={1})["games"] == 2
     assert market.launch_discounts(games, [], first=None, latest=108) is None

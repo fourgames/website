@@ -134,19 +134,22 @@ function nthTowers(h, rows, peak, pct, num, ord) {
 
 // Towers: how many developers released 1, 2, 3... games.
 function devTowers(h, sizes, pct, num) {
-  const W = 760, H = 190, M = { top: 22, right: 8, bottom: 22, left: 8 };
+  const W = 760, H = 210, M = { top: 30, right: 8, bottom: 36, left: 8 };
   const max = Math.max(...sizes.map((s) => s.devs)) * 1.15 || 1;
   const n = sizes.length, step = (W - M.left - M.right) / n;
   const y = (v) => H - M.bottom - (v / max) * (H - M.top - M.bottom);
   const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "mm-svg", role: "img", "aria-label": "Developers by how many games they released" });
   const text = (a, t) => { const e = svgEl("text", a); e.textContent = t; svg.append(e); return e; };
+  text({ x: M.left, y: 12, class: "mm-axis mm-axis-title" }, "Share of all developers, by how many games they released (count under each)");
   svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: H - M.bottom, y2: H - M.bottom, class: "mm-base" }));
   sizes.forEach((s, i) => {
     const cx = M.left + (i + 0.5) * step;
     const rect = svgEl("rect", { x: cx - step * 0.3, width: step * 0.6, y: y(s.devs), height: H - M.bottom - y(s.devs), rx: 2, fill: i ? "var(--sw-1)" : "var(--fb-muted)", opacity: 0.85 });
     const t = svgEl("title"); t.textContent = `${s.key}: ${num(s.devs)} developers`; rect.append(t); svg.append(rect);
-    text({ x: cx, y: y(s.devs) - 5, "text-anchor": "middle", class: "mm-axis" }, s.devs >= 1e4 ? `${Math.round(s.devs / 1e3)}k` : num(s.devs));
-    text({ x: cx, y: H - 6, "text-anchor": "middle", class: "mm-axis" }, s.key.replace(" games", "").replace(" game", "").replace(" or more", "+"));
+    const sh = s.share * 100;
+    text({ x: cx, y: y(s.devs) - 5, "text-anchor": "middle", class: "mm-axis" }, `${sh >= 1 ? Math.round(sh) : sh.toFixed(1)}%`);
+    text({ x: cx, y: H - 20, "text-anchor": "middle", class: "mm-axis" }, s.key.replace(" games", "").replace(" game", "").replace(" or more", "+"));
+    text({ x: cx, y: H - 6, "text-anchor": "middle", class: "mm-axis" }, s.devs >= 1e4 ? `${Math.round(s.devs / 1e3)}k` : num(s.devs));
   });
   return h("div.mm-chart", svg);
 }

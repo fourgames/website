@@ -1768,7 +1768,7 @@ function launchDiscounts(d) {
   if (!d || !d.games) return null;
   const since = new Date(d.since * DAY * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
   const weeks = Math.max(1, Math.round((today() - d.since) / 7));
-  const ok = d.bands.filter((b) => b.n >= 50 && b.took != null);
+  const ok = d.bands.filter((b) => b.n >= 150 && b.took != null);  // only groups big enough to crown
   const best = ok.length ? ok.reduce((a, b) => (b.took > a.took ? b : a)) : null;
   // Bands within 3 points of the best are a tie: with this little data, a point or two is chance.
   const near = best ? ok.filter((b) => best.took - b.took < 0.03) : [];

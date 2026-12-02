@@ -1663,11 +1663,48 @@ function launchHours(l) {
     h("p.mm-line", `Games that went live ${two(best.from)}:00–${two(best.to)}:59 your time (${two(best.pf)}:00 Pacific onwards) became top earners most often (${pct(best.v)}). `
       + `Steam's usual time, 10:00 Pacific, is ${two(local(10))}:00 your time (${pct(def.share)}). The worst hour was ${two(worst.lh)}:00 (${pct(worst.share)}). `
       + "Big studios and publishers launch at Steam's standard morning time, so part of this is who launches when."),
-    h("div.mm-hrs", ...byLocal.map((x) => h("span.mm-hrs-h", {
-      style: `background:${heatColor(x.share, l.base)}`,
-      title: `${two(x.lh)}:00 your time (${two(x.ph)}:00 Pacific): ` + (x.share == null ? "too few games" : `${pct(x.share)} became top earners, ${num(x.top)} of ${num(x.paid)} paid games. Median game $${num(x.median)}.`),
-    }, h("b", two(x.lh)), h("span", x.share == null ? "–" : pct(x.share))))),
+    hoursChart(l, byLocal, best, local(10)),
     h("p.mm-small", `Hours in your own time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone}); Steam's clock is Pacific time, so when the US and your country change to summer time on different dates, these move by an hour for a few weeks.`));
+}
+
+// The day as one chart in the viewer's clock: a column per hour as tall as its share of top earners,
+// coloured like the calendar, with the 20% "no difference" line, the best three-hour window shaded and
+// Steam's usual time marked. Night hours sit on a darker band. Hover a column for its numbers.
+function hoursChart(l, hours, best, steamHour) {
+  const h = C.h, svgEl = C.svgEl, two = (n) => String(n).padStart(2, "0");
+  const W = 760, H = 260, M = { top: 34, right: 12, bottom: 40, left: 40 };
+  const step = (W - M.left - M.right) / 24, x = (i) => M.left + i * step;
+  const max = Math.max(0.3, ...hours.map((v) => v.share || 0)) * 1.08;
+  const y = (v) => H - M.bottom - (v / max) * (H - M.top - M.bottom);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "mm-svg", role: "img", "aria-label": "Share of paid games that became top earners, by the hour they went live" });
+  const text = (attrs, str) => { const t = svgEl("text", attrs); t.textContent = str; svg.append(t); return t; };
+  // Night (22:00-06:00 your time) on a darker band, so the day reads at a glance.
+  for (const [a, b] of [[0, 6], [22, 24]]) svg.append(svgEl("rect", { x: x(a), y: M.top - 18, width: (b - a) * step, height: H - M.bottom - M.top + 18, fill: "var(--fb-ink)", opacity: 0.05 }));
+  // The best window.
+  const bw = ((best.to - best.from + 24) % 24) + 1;
+  svg.append(svgEl("rect", { x: x(best.from), y: M.top - 18, width: bw * step, height: H - M.bottom - M.top + 18, rx: 6, fill: "var(--fb-good-text)", opacity: 0.12 }));
+  text({ x: x(best.from) + (bw * step) / 2, y: M.top - 6, "text-anchor": "middle", class: "mm-hrs-lbl is-good" }, `Best ${two(best.from)}–${two((best.to + 1) % 24)}`);
+  for (const v of [0, 0.1, 0.2, 0.3].filter((v) => v <= max)) {
+    svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: y(v), y2: y(v), class: v ? "mm-grid" : "mm-base" }));
+    text({ x: M.left - 6, y: y(v) + 4, "text-anchor": "end", class: "mm-axis" }, pct(v));
+  }
+  svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: y(l.base), y2: y(l.base), stroke: "var(--fb-ink)", "stroke-width": 1.2, "stroke-dasharray": "5 4", opacity: 0.55 }));
+  text({ x: W - M.right, y: y(l.base) - 5, "text-anchor": "end", class: "mm-axis" }, `${pct(l.base)}: normal`);
+  const idle = "Point at an hour to see its numbers.", tip = h("p.mm-hrs-read", { role: "status" }, idle);
+  hours.forEach((v, i) => {
+    const top = v.share == null ? H - M.bottom : y(v.share);
+    const bar = svgEl("rect", { x: x(i) + step * 0.12, width: step * 0.76, y: top, height: H - M.bottom - top, rx: 3,
+      fill: v.share == null ? "var(--fb-line)" : heatColor(v.share, l.base), stroke: i === steamHour ? "var(--fb-ink)" : "none", "stroke-width": 1.5 });
+    bar.addEventListener("pointerenter", () => {
+      tip.textContent = `${two(v.lh)}:00 your time (${two(v.ph)}:00 Pacific): ` + (v.share == null ? "too few games." : `${pct(v.share)} became top earners (${num(v.top)} of ${num(v.paid)} paid games). Median game $${num(v.median)}.`);
+    });
+    bar.addEventListener("pointerleave", () => { tip.textContent = idle; });
+    svg.append(bar);
+    if (v.share != null) text({ x: x(i) + step / 2, y: top - 4, "text-anchor": "middle", class: "mm-hrs-pct" }, String(Math.round(v.share * 100)));
+    if (i % 3 === 0) text({ x: x(i) + step / 2, y: H - M.bottom + 16, "text-anchor": "middle", class: "mm-axis" }, `${two(v.lh)}:00`);
+  });
+  text({ x: x(steamHour) + step / 2, y: H - M.bottom + 32, "text-anchor": "middle", class: "mm-hrs-lbl" }, "▲ Steam's usual time");
+  return h("div.mm-chart", svg, tip, h("p.mm-small.mm-tight", "Each column is an hour of your day; the number on top is the % of paid games launched then that became top earners. Darker band: night where you are."));
 }
 
 // The seven days of the week, Monday first: how often paid games launched that day became top earners,
@@ -2357,9 +2394,10 @@ const CSS = `
 .mkv-merged .mm-pc-odds { font-weight: 600; margin-top: 4px; font-size: 0.9rem; }
 .mkv-merged .mm-days-wrap { margin: 18px 0 10px; }
 .mkv-merged .mm-hrs-wrap { margin: 18px 0 10px; }
-.mkv-merged .mm-hrs { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
-.mkv-merged .mm-hrs-h { border-radius: 6px; padding: 5px 2px; display: flex; flex-direction: column; align-items: center; font-size: 0.78rem; cursor: default; }
-.mkv-merged .mm-hrs-h b { font-size: 0.9rem; }
+.mkv-merged .mm-hrs-read { margin: 4px 0 0; font-size: 0.88rem; font-weight: 600; min-height: 1.4em; }
+.mkv-merged .mm-hrs-pct { font-size: 10px; fill: var(--fb-muted); }
+.mkv-merged .mm-hrs-lbl { font-size: 11px; font-weight: 700; fill: var(--fb-ink); }
+.mkv-merged .mm-hrs-lbl.is-good { fill: var(--fb-good-text); }
 .mkv-merged .mm-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
 @media (max-width: 640px) { .mkv-merged .mm-days { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .mkv-merged .mm-day { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 9px 10px; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }

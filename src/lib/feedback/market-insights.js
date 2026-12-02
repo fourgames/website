@@ -36,8 +36,11 @@ const toneT = (t) => t == null ? null : t >= 1.15 ? "is-good" : t <= 0.87 ? "is-
 // Cards: the median game's earnings big, the share of top earners, and how much likelier to be a top
 // earner than alike games in the base group.
 function cards(h, rows, pct, num, base, baseName, star) {
+  // ★ on the strongest card with enough games (100+), unless a sweet spot is given
+  const ok = rows.filter((b) => b.n >= 100 && b.times != null);
+  const top = star ? null : ok.length ? ok.reduce((a, b) => (b.times > a.times ? b : a)) : null;
   return h("div.mm-days", ...rows.map((b) => h("div.mm-day", { class: toneT(b.times), title: `${num(b.n)} games · ${pct(b.share)} top earners` },
-    h("div.mm-day-name", b.key === star ? "★ " + b.key : b.key),
+    h("div.mm-day-name", b.key === star || b === top ? "★ " + b.key : b.key),
     b.key === star ? h("span.mm-cal-tag.is-good.is-top", "Sweet spot") : null,
     h("div.mm-day-pct", usd(b.median)),
     h("span.mm-small", "median game"),

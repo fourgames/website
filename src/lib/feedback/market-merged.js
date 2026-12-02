@@ -1784,7 +1784,7 @@ function launchDiscounts(d) {
       : `So far, games launched at ${off(best)} most often reached ${d.hit} reviews in their first week (${pct(best.took)}).`) : null,
     h("div.mm-days", ...d.bands.map((b) => h("div.mm-day", { class: near.includes(b) ? "is-good" : best && b.took != null && b.took <= best.took * 0.6 ? "is-avoid" : null,
       title: `${b.label}: ${num(b.n)} games (${pct(b.share)} of launches). Median list price $${b.medianPrice ?? "–"}. Average estimated first-week gross $${num(b.meanGross)}.` },
-      h("div.mm-day-name", b.label),
+      h("div.mm-day-name", (b === best ? "★ " : "") + b.label),
       h("div.mm-day-pct", b.took == null ? "–" : pct(b.took)),
       h("span.mm-small", `reached ${d.hit} reviews`),
       h("div.mm-small", `Median ${b.medianReviews ?? "–"} reviews`),
@@ -1806,7 +1806,7 @@ function discountLength(L) {
       ? h("p.mm-line", `So far, of games whose launch discount ran ${best.label.toLowerCase()}, ${pct(best.took)} reached ${L.hit} reviews by day ${L.days}, against ${pct(week.took)} when it ran about a week (${(best.took / week.took).toFixed(1)}×). It held at every price.`)
       : null,
     h("div.mm-days", ...L.bands.map((b) => h("div.mm-day", { class: rateClass(b.took, best?.took) },
-      h("div.mm-day-name", b.label),
+      h("div.mm-day-name", (b === best ? "★ " : "") + b.label),
       h("div.mm-day-pct", b.took == null ? "–" : pct(b.took)),
       h("span.mm-small", `reached ${L.hit} reviews by day ${L.days}`),
       h("div.mm-small", `Median ${b.medianReviews ?? "–"} reviews`),

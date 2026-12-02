@@ -573,8 +573,9 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
 # launched since the daily history began) against how fast it gathered reviews in its first week.
 # Steam allows at most 40% off at launch: a bigger discount on the launch day means the date is off
 # (an old game relisted, a store page that showed an earlier date), so those games are left out.
-DISCOUNT_BANDS = ((0, 0, "No discount"), (1, 19, "10–19%"), (20, 29, "20–29%"), (30, 39, "30–39%"),
-                  (40, 40, "40%, the most"))
+# Steps around the discounts people actually pick (10, 15, 20, 25, 30, 33-35 and 40 are most of them).
+DISCOUNT_BANDS = ((0, 0, "No discount"), (1, 12, "10%"), (13, 17, "15%"), (18, 22, "20%"), (23, 27, "25%"),
+                  (28, 32, "30%"), (33, 39, "33–39%"), (40, 40, "40%, the most"))
 DISCOUNT_MAX = 40
 # The same comparison within full-price groups (cents), so a game is held against games priced like it.
 DISCOUNT_PRICES = ((0, 400, "Under $4"), (400, 800, "$4–7.99"), (800, 1500, "$8–14.99"), (1500, None, "$15 and up"))

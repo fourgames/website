@@ -296,7 +296,7 @@ def test_launch_discounts_band_by_launch_day_discount_and_count_first_week_revie
     rows = [
         (1, 100, 0, 999, 0), (1, 107, 0, 999, 12),        # no discount, took off
         (2, 101, 40, 499, 1), (2, 107, 40, 499, 3),       # snapshot the day after launch: 40%
-        (3, 101, 15, 999, 0), (3, 108, 0, 999, 5),        # 10–19%
+        (3, 101, 15, 999, 0), (3, 108, 0, 999, 5),        # 15%
         (4, 100, 50, 999, 0), (4, 106, 0, 999, 50),       # launched before the history began
         (6, 104, 20, 999, 0),                             # too new: no day-7 count yet
     ]
@@ -305,7 +305,7 @@ def test_launch_discounts_band_by_launch_day_discount_and_count_first_week_revie
     assert out["games"] == 3
     assert bands["No discount"]["n"] == 1 and bands["No discount"]["took"] == 1.0
     assert bands["40%, the most"]["n"] == 1 and bands["40%, the most"]["medianReviews"] == 3
-    assert bands["10–19%"]["n"] == 1 and bands["10–19%"]["took"] == 0.0
+    assert bands["15%"]["n"] == 1 and bands["15%"]["took"] == 0.0
     assert "50% or more" not in bands
     # The same split by full price: all three are $9.99 games.
     prices = {p["label"]: p for p in out["byPrice"]}

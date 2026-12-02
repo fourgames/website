@@ -579,12 +579,17 @@ export function launchWeeks(g) {
   });
   const base = lw.topShare || 0.2;
   const ranked = share.map((v, w) => [v, w]).filter(([v]) => v != null).sort((a, b) => a[0] - b[0]);
-  const worst = ranked.slice(0, 3), best = ranked.slice(-3).reverse();
+  const worst = ranked.slice(0, 3);
+  // Best weeks by the three weeks together, so a lone lucky week doesn't win and a week's slip either way
+  // still lands somewhere good. A week next to one already picked is skipped: it's the same stretch.
+  const best = [];
+  smooth.map((v, w) => [v, w]).filter(([v, w]) => v != null && share[w] != null).sort((a, b) => b[0] - a[0] || share[b[1]] - share[a[1]])
+    .forEach(([, w]) => { if (best.length < 3 && !best.some(([, b]) => Math.min((w - b + 52) % 52, (b - w + 52) % 52) <= 1)) best.push([share[w], w]); });
   const wk = ([v, w]) => `${range[w]} (${pct(v)})`;
-  const item = ([v, w]) => ({ week: w + 1, range: range[w], share: v, top: lw.top[w], paid: lw.paid[w], perYear: perYear[w] });
+  const item = ([v, w]) => ({ week: w + 1, range: range[w], share: v, around: smooth[w], top: lw.top[w], paid: lw.paid[w], perYear: perYear[w] });
   const busy = perYear.map((v, w) => [v, w]).filter(([v]) => v != null).sort((a, b) => a[0] - b[0]);
   const sentence = `Paid games launched ${wk(worst[0])} became top earners least often, against ${pct(base)} if the week made no difference; then ${wk(worst[1])} and ${wk(worst[2])}. `
-    + `The best weeks: ${wk(best[0])}, ${wk(best[1])} and ${wk(best[2])}.`;
+    + `The best stretches, with the week before and after counted in: ${best.map(([, w]) => `${range[w]} (${pct(smooth[w])})`).join(", ").replace(/, ([^,]*)$/, " and $1")}.`;
   const busySentence = `The busiest week is ${labels[busy.at(-1)[1]]} (${num(busy.at(-1)[0])} new games a year), the quietest ${labels[busy[0][1]]} (${num(busy[0][0])}).`;
   // Per calendar month of the release date (older files have no months: null).
   const mo = lw.months ? MONTHS.map((_, m) => ({
@@ -1509,14 +1514,16 @@ function launchSection() {
   const row = (it, i, kind) => h("li.mm-lw-item", { class: `is-${kind}` },
     h("span.mm-lw-rank", String(i + 1)),
     h("span.mm-lw-when", h("b", it.range), h("span.mm-small", ` week ${it.week}`)),
-    h("span.mm-lw-pct", pct(it.share)),
-    h("span.mm-small.mm-lw-n", `${num(it.top)} of ${num(it.paid)} paid games · ${num(it.perYear)} releases a year`));
+    h("span.mm-lw-pct", pct(kind === "best" ? it.around : it.share)),
+    h("span.mm-small.mm-lw-n", kind === "best"
+      ? `with the week before and after · this week alone ${pct(it.share)} · ${num(it.perYear)} releases a year`
+      : `${num(it.top)} of ${num(it.paid)} paid games · ${num(it.perYear)} releases a year`));
   const lists = h("div.mm-lw-lists",
-    h("div", h("h3.mm-lw-h", "Best weeks to launch"), h("ol.mm-lw-list", ...l.bestList.map((it, i) => row(it, i, "best")))),
+    h("div", h("h3.mm-lw-h", "Safest good weeks to launch"), h("p.mm-small", "Ranked with the week before and after, so a slip of a week still lands well"), h("ol.mm-lw-list", ...l.bestList.map((it, i) => row(it, i, "best")))),
     h("div", h("h3.mm-lw-h", "Worst weeks: avoid"), h("ol.mm-lw-list", ...l.worstList.map((it, i) => row(it, i, "worst")))));
   return section(title, null,
     h("p.mm-big", (() => { const q = l.worstList[0].share / l.base; const part = q < 0.4 ? "about a third of" : q < 0.6 ? "about half" : `${pct(q)} of`;
-      return `Above all, avoid the bad weeks: a game launched in the worst one had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best weeks only add a little (${pct(l.bestList[0].share)}).`; })()),
+      return `Above all, avoid the bad weeks: a game launched in the worst one had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best stretches only add a little (${pct(l.bestList[0].around)}).`; })()),
     lists, launchCalendar(l), fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
 }
 
@@ -1539,7 +1546,7 @@ function launchCalendar(l) {
   const full = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   return h("div",
     h("p.mm-line.mm-cal-how", "Each row is a week. The % is how often a paid game launched that week became a top earner (top 20% of its year). ",
-      h("b", `Normal is ${pct(l.base)}.`)),
+      h("b", `Normal is ${pct(l.base)}.`), " ★ Best marks the middle of the strongest three-week stretches."),
     h("div.mm-cal-legend",
       h("span.mm-cal-tag.is-good", `Good · ${base + GOOD_BY}% or more`),
       h("span.mm-cal-tag.is-avoid", `Avoid · ${base - AVOID_BY}% or less`),

@@ -15,6 +15,8 @@ def test_release_number():
     assert out["developers"] == 2
     sizes = {s["key"]: s["devs"] for s in out["sizes"]}
     assert sizes["1 game"] == 1 and sizes["3 games"] == 1
+    kept = {k["k"]: k for k in out["kept"]}
+    assert kept[1]["devs"] == 0   # every first game is within a year of the newest here
     assert [b[2] for b in insights.NTH_BANDS][:3] == ["1", "2", "3"]
 
 

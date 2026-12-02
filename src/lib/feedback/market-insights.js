@@ -86,13 +86,15 @@ function nthBlock(h, d, { pct, num }) {
   const ok = b.filter((x) => x.n >= 100 && x.times != null);
   const peak = ok.length ? ok.reduce((a, x) => (x.times > a.times ? x : a)) : null;
   const one = r.sizes[0], four = r.sizes.filter((s, i) => i >= 3).reduce((a, s) => a + s.devs, 0);
+  const k1 = r.kept?.[0];
   const ord = (k) => /^\d+$/.test(k) ? k + (["th", "st", "nd", "rd"][(k % 100 > 10 && k % 100 < 14) ? 0 : Math.min(+k % 10, 4) % 4] || "th") + " game" : k + " games";
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "Do developers get better with each game?"),
     peak ? h("p.mm-line", h("b", `Yes, up to a point: the ${ord(peak.key)} did best. `),
       `${times(peak.times)} to be a top earner as an alike 1st game, and the median game made ${usd(peak.median)} against ${usd(first.median)} for a 1st game. `
       + "After about ten games it drops again: those are mostly studios putting out many quick games.") : null,
-    h("p.mm-line", `${pct(one.share)} of the ${num(r.developers)} developers on Steam released only one game. ${num(four)} (${pct(four / r.developers)}) got to four or more.`),
+    h("p.mm-line", `${pct(one.share)} of the ${num(r.developers)} developers on Steam released only one game. ${num(four)} (${pct(four / r.developers)}) got to four or more.`
+      + (k1?.next != null ? ` After a 1st game, ${pct(k1.next)} made a 2nd; once past the 3rd, most keep going.` : "")),
     nthTowers(h, b, peak, pct, num, ord),
     h("div.mm-legend",
       h("span", h("i.mm-key", { style: "background:var(--sw-3)" }), "1.15× or more as likely to be a top earner as an alike 1st game"),
@@ -101,6 +103,7 @@ function nthBlock(h, d, { pct, num }) {
       h("span", "Bar height: median game's estimated revenue · ★ best with 100+ games")),
     h("h4.mm-disc-h", "How many games do developers release?"),
     devTowers(h, r.sizes, pct, num),
+    r.kept ? keptTowers(h, r.kept, pct, num) : null,
     h("p.mm-small", "Counted per developer (the first one listed), all its released games in order, free ones too. "
       + "Developers who reached their 4th game are partly the ones whose first games went well enough to keep going, so this mixes learning with who stays."));
 }
@@ -131,7 +134,7 @@ function nthTowers(h, rows, peak, pct, num, ord) {
 
 // Towers: how many developers released 1, 2, 3... games.
 function devTowers(h, sizes, pct, num) {
-  const W = 760, H = 170, M = { top: 22, right: 8, bottom: 22, left: 8 };
+  const W = 760, H = 190, M = { top: 22, right: 8, bottom: 22, left: 8 };
   const max = Math.max(...sizes.map((s) => s.devs)) * 1.15 || 1;
   const n = sizes.length, step = (W - M.left - M.right) / n;
   const y = (v) => H - M.bottom - (v / max) * (H - M.top - M.bottom);
@@ -142,10 +145,32 @@ function devTowers(h, sizes, pct, num) {
     const cx = M.left + (i + 0.5) * step;
     const rect = svgEl("rect", { x: cx - step * 0.3, width: step * 0.6, y: y(s.devs), height: H - M.bottom - y(s.devs), rx: 2, fill: i ? "var(--sw-1)" : "var(--fb-muted)", opacity: 0.85 });
     const t = svgEl("title"); t.textContent = `${s.key}: ${num(s.devs)} developers`; rect.append(t); svg.append(rect);
-    text({ x: cx, y: y(s.devs) - 5, "text-anchor": "middle", class: "mm-axis" }, `${num(s.devs)} (${pct(s.share)})`);
-    text({ x: cx, y: H - 6, "text-anchor": "middle", class: "mm-axis" }, s.key);
+    text({ x: cx, y: y(s.devs) - 5, "text-anchor": "middle", class: "mm-axis" }, s.devs >= 1e4 ? `${Math.round(s.devs / 1e3)}k` : num(s.devs));
+    text({ x: cx, y: H - 6, "text-anchor": "middle", class: "mm-axis" }, s.key.replace(" games", "").replace(" game", "").replace(" or more", "+"));
   });
   return h("div.mm-chart", svg);
+}
+
+// Towers: of developers who released a k-th game (over a year ago), the share who made a (k+1)-th.
+function keptTowers(h, kept, pct, num) {
+  const W = 760, H = 190, M = { top: 30, right: 8, bottom: 22, left: 8 };
+  const n = kept.length, step = (W - M.left - M.right) / n;
+  const y = (v) => H - M.bottom - v * (H - M.top - M.bottom);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "mm-svg", role: "img", "aria-label": "Share of developers who made another game after each game" });
+  const text = (a, t) => { const e = svgEl("text", a); e.textContent = t; svg.append(e); return e; };
+  text({ x: M.left, y: 12, class: "mm-axis mm-axis-title" }, "Made another game after their…");
+  [0.5, 1].forEach((v) => svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: y(v), y2: y(v), class: "mm-grid" })));
+  svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: H - M.bottom, y2: H - M.bottom, class: "mm-base" }));
+  kept.forEach((k, i) => {
+    if (k.next == null) return;
+    const cx = M.left + (i + 0.5) * step;
+    const fill = k.next >= 0.6 ? "var(--sw-3)" : k.next < 0.35 ? "var(--fb-negative)" : "var(--fb-muted)";
+    const rect = svgEl("rect", { x: cx - step * 0.3, width: step * 0.6, y: y(k.next), height: H - M.bottom - y(k.next), rx: 2, fill, opacity: k.devs < 100 ? 0.4 : 0.85 });
+    const t = svgEl("title"); t.textContent = `After game ${k.k}: ${pct(k.next)} of ${num(k.devs)} developers made another`; rect.append(t); svg.append(rect);
+    text({ x: cx, y: y(k.next) - 5, "text-anchor": "middle", class: "mm-axis" }, pct(k.next));
+    text({ x: cx, y: H - 6, "text-anchor": "middle", class: "mm-axis" }, ["1st", "2nd", "3rd"][i] || `${k.k}th`);
+  });
+  return h("div.mm-chart", svg, h("p.mm-small.mm-tight", "Red: most quit there (under 35% went on). Green: most kept going (60%+). Only developers whose game came out over a year ago, so they had time to make the next one."));
 }
 
 function demoBlock(h, d, { pct, num }) {

@@ -168,8 +168,8 @@ def lead_time(rows: list[tuple[Any, bool]], created: Callable[[int], int | None]
 
 # Each game number on its own up to the 12th, then wider steps where games get few.
 NTH_BANDS = tuple((k, k, str(k)) for k in range(1, 13)) + ((13, 19, "13–19"), (20, 49, "20–49"), (50, None, "50+"))
-DEV_SIZES = ((1, 1, "1 game"), (2, 2, "2 games"), (3, 3, "3 games"), (4, 5, "4–5 games"), (6, 10, "6–10 games"),
-             (11, None, "11 or more"))
+DEV_SIZES = ((1, 1, "1 game"),) + tuple((k, k, f"{k} games") for k in range(2, 13)) + (
+    (13, 19, "13–19 games"), (20, 49, "20–49 games"), (50, None, "50 or more"))
 
 
 def _in(v: int, lo: int, hi: int | None) -> bool:
@@ -194,7 +194,16 @@ def release_number(rows: list[tuple[Any, bool]], games: list) -> dict[str, Any]:
     sizes = [{"key": lab, "devs": sum(1 for v in by_dev.values() if _in(len(v), lo, hi))} for lo, hi, lab in DEV_SIZES]
     for s in sizes:
         s["share"] = round(s["devs"] / devs, 3) if devs else None
-    return {"bands": compare(rows, group, _alike, labels, labels[0]), "developers": devs, "sizes": sizes}
+    # Who kept going: of the developers who released a k-th game, the share who released a (k+1)-th.
+    # Developers whose k-th game came out under a year ago are left out: they may still be on the next one.
+    cut = max((d for v in by_dev.values() for d, _ in v), default=0) - 365
+    kept = []
+    for k in range(1, 13):
+        reached = [v for v in by_dev.values() if len(v) >= k and v[k - 1][0] <= cut]
+        nxt = sum(1 for v in reached if len(v) > k)
+        kept.append({"k": k, "devs": len(reached), "next": round(nxt / len(reached), 3) if reached else None})
+    out_kept = kept
+    return {"bands": compare(rows, group, _alike, labels, labels[0]), "developers": devs, "sizes": sizes, "kept": out_kept}
 
 
 # --- 2. Demos ----------------------------------------------------------------------------------------

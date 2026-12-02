@@ -599,7 +599,7 @@ export function launchWeeks(g) {
   // Per day of the week, Monday first (older files have none: null).
   const wd = lw.weekdays, wdTotal = wd ? wd.n.reduce((a, b) => a + b, 0) : 0;
   const days = wd ? wd.paid.map((p, d) => ({ share: p >= LAUNCH_MIN_PAID ? wd.top[d] / p : null, median: wd.median[d], paid: p, top: wd.top[d], ofAll: wd.n[d] / wdTotal })) : null;
-  return { labels, range, share, smooth, perYear, months: mo, days, cells: lw.cells || null, median: lw.median, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
+  return { labels, range, share, smooth, perYear, months: mo, days, cells: lw.cells || null, monthYears: lw.monthYears || null, median: lw.median, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
     years: lw.years, cut: lw.cut, minAge: lw.minAge || 365, paidTotal: lw.paid.reduce((a, b) => a + b, 0) };
 }
 
@@ -1557,16 +1557,39 @@ function launchSection() {
 // with its dates and how often paid games launched then became top earners. Weeks clearly below the
 // baseline say Avoid, clearly above it Good; the rest stay plain so the two stand out. Under each
 // week, the Steam sales, Next Fests and holidays that fell in it.
-// Months by the median game against the middle month's median: Avoid at 87% of it or less, Good at 105% or more.
-const MONTH_AVOID = 0.87, MONTH_GOOD = 1.05;
+// Months by the median game, year by year: each counted year, a month's median against that year's
+// typical month (the middle of its twelve month medians), so a month is judged on whether it holds up
+// every year, not on one strong or weak year. Years with under MONTH_MIN_PAID paid games in the month
+// (the newest December, not a year old yet) are left out. Weak: under MONTH_WEAK of typical; strong:
+// MONTH_STRONG or more.
+const MONTH_WEAK = 0.9, MONTH_STRONG = 1.1, MONTH_MIN_PAID = 200;
+const MONTH_KINDS = {
+  avoid: ["avoid", "⚠ Avoid", "Weak every year"],
+  weak: ["avoid", "⚠ Often weak", "Weak most years"],
+  stable: ["good", "✓ Stable", "At or above a typical month every year"],
+  good: ["good", "★ Often good", "Strong most years"],
+};
 function monthKinds(l) {
-  if (!l.months) return null;
-  const meds = l.months.map((m) => m.median).filter((v) => v != null).sort((a, b) => a - b);
-  if (meds.length < 12) return null;
-  const ref = (meds[5] + meds[6]) / 2;
-  return { ref, kinds: l.months.map((m) => m.median == null ? "" : m.median <= ref * MONTH_AVOID ? "avoid" : m.median >= ref * MONTH_GOOD ? "good" : "") };
+  const my = l.monthYears;
+  if (!my?.median?.length) return null;
+  const rows = my.median.map((meds, yi) => {
+    const sorted = meds.filter((v) => v != null).sort((a, b) => a - b);
+    const ref = sorted.length ? (sorted[(sorted.length - 1) >> 1] + sorted[sorted.length >> 1]) / 2 : null;
+    return meds.map((v, m) => v != null && ref && my.paid[yi][m] >= MONTH_MIN_PAID ? v / ref : null);
+  });
+  const kinds = MONTHS.map((_, m) => {
+    const rs = rows.map((r, yi) => [l.years[yi], r[m]]).filter(([, v]) => v != null);
+    if (rs.length < 2) return null;
+    const weak = rs.filter(([, v]) => v < MONTH_WEAK).length, strong = rs.filter(([, v]) => v >= MONTH_STRONG).length;
+    const most = (k) => k * 2 > rs.length;
+    const key = weak === rs.length ? "avoid" : most(weak) ? "weak" : rs.every(([, v]) => v >= 1) ? "stable" : most(strong) ? "good" : null;
+    const years = rs.map(([y, v]) => `${y}: ${Math.round(v * 100)}%`).join(", ");
+    return key ? { key, cls: MONTH_KINDS[key][0], label: MONTH_KINDS[key][1], tip: `${MONTH_KINDS[key][2]}. The median game against a typical month that year: ${years}.` }
+      : { key: "", cls: "", label: "", tip: `${rs.every(([, v]) => v >= MONTH_WEAK && v < MONTH_STRONG) ? "Close to a typical month every year" : "Up and down"}. The median game against a typical month that year: ${years}.` };
+  });
+  return { kinds };
 }
-const monthTag = (k) => k ? C.h("span.mm-cal-tag.is-top", { class: `is-${k}` }, k === "good" ? "★ Good month" : "⚠ Avoid month") : null;
+const monthTag = (k) => k?.label ? C.h("span.mm-cal-tag.is-top", { class: `is-${k.cls}`, title: k.tip }, k.label) : null;
 const GOOD_BY = 3, AVOID_BY = 3;  // whole points from the baseline, on the rounded % shown: Good 23%+, Avoid 17% and under
 function launchCalendar(l) {
   const h = C.h, evs = launchEvents(l.years), yrs = l.years.length;
@@ -1591,8 +1614,8 @@ function launchCalendar(l) {
       ...LANES.map(([, name, color]) => h("span.mm-cal-ev", h("i", { style: `background:${color}` }), name))),
     h("div.mm-cal", ...months.map((weeks, mi) => {
       const mo = l.months?.[mi];
-      const mk = monthKinds(l)?.kinds[mi] || "";
-      return h("div.mm-cal-month", { class: mk ? `is-${mk}` : null },
+      const mk = monthKinds(l)?.kinds[mi];
+      return h("div.mm-cal-month", { class: mk?.cls ? `is-${mk.cls}` : null, title: mk?.tip || null },
         h("div.mm-cal-name", full[mi], monthTag(mk)),
         mo ? h("div.mm-cal-sum", { title: `Games released in ${full[mi]}: ${num(mo.top)} of ${num(mo.paid)} paid games became top earners; ${num(mo.perYear)} new games a year. Median: the middle paid game's estimated lifetime earnings.` },
           h("span", "Top earners ", h("b", { class: `is-${kind(mo.share) || "plain"}` }, pct(mo.share))),
@@ -1671,15 +1694,18 @@ function launchHeat(l) {
     h("h3.mm-lw-h", `${Y}, day by day`),
     h("p.mm-line", `Each day is coloured by how paid games launched on that weekday around that date did in ${l.years[0]}–${l.years.at(-1)}. `,
       h("b", "Green: more top earners than normal. Red: fewer. "), "Hover a day for its numbers."),
-    mks ? h("p.mm-line", "Months go by what the typical (median) game launched in them earned: ", h("b", "⚠ Avoid month"),
-      ` when it's ${Math.round((1 - MONTH_AVOID) * 100)}% or more below a typical month ($${num(Math.round(mks.ref))}), `, h("b", "★ Good month"), ` when it's ${Math.round((MONTH_GOOD - 1) * 100)}% or more above.`) : null,
+    mks ? h("p.mm-line", `Months go by what the typical (median) game launched in them earned, checked year by year (${l.years.join(", ")}): `,
+      h("b", "⚠ Avoid"), ` = more than ${Math.round((1 - MONTH_WEAK) * 100)}% below a typical month every year, `,
+      h("b", "⚠ Often weak"), " = most years, ",
+      h("b", "✓ Stable"), " = at or above a typical month every year, ",
+      h("b", "★ Often good"), ` = ${Math.round((MONTH_STRONG - 1) * 100)}%+ above in most years. Hover a month for each year.`) : null,
     h("div.mm-cal-legend",
       h("span.mm-hm-scale", ...steps.map((st2) => h("span.mm-hm-sw", { style: `background:${heatColor(base + st2, base)}` }, pct(base + st2)))),
       ...LANES.map(([, name, color]) => h("span.mm-cal-ev", h("i", { style: `background:${color}` }), name))),
     h("div.mm-hm", ...full.map((mname, m) => {
       const mo = l.months?.[m], days = new Date(Date.UTC(Y, m + 1, 0)).getUTCDate(), lead = (new Date(Date.UTC(Y, m, 1)).getUTCDay() + 6) % 7;
-      const mk = mks?.kinds[m] || "";
-      return h("div.mm-hm-month", { class: mk ? `is-${mk}` : null },
+      const mk = mks?.kinds[m];
+      return h("div.mm-hm-month", { class: mk?.cls ? `is-${mk.cls}` : null, title: mk?.tip || null },
         h("div.mm-cal-name", mname, monthTag(mk)),
         mo ? h("div.mm-cal-sum", h("span", "Top earners ", h("b", pct(mo.share))), h("span", "Median game ", h("b", "$" + num(mo.median)))) : null,
         h("div.mm-hm-grid",

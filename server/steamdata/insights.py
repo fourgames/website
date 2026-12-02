@@ -164,6 +164,39 @@ def lead_time(rows: list[tuple[Any, bool]], created: Callable[[int], int | None]
     return {"base": LEAD_BASE, "bands": compare(rows, group, _alike, labels, LEAD_BASE)}
 
 
+# --- 1b. Which game of the developer's ------------------------------------------------------------------
+
+NTH_BANDS = ((1, 1, "1st game"), (2, 2, "2nd game"), (3, 3, "3rd game"), (4, 5, "4th–5th"), (6, 9, "6th–9th"),
+             (10, 19, "10th–19th"), (20, None, "20th or later"))
+DEV_SIZES = ((1, 1, "1 game"), (2, 2, "2 games"), (3, 3, "3 games"), (4, 5, "4–5 games"), (6, 10, "6–10 games"),
+             (11, None, "11 or more"))
+
+
+def _in(v: int, lo: int, hi: int | None) -> bool:
+    return v >= lo and (hi is None or v <= hi)
+
+
+def release_number(rows: list[tuple[Any, bool]], games: list) -> dict[str, Any]:
+    """Which of its developer's released games each game was (by release day, first listed developer,
+    free and paid), against alike first games; and how many games developers have released."""
+    by_dev: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    for g in games:
+        if g.release_day is not None and g.developers and not g.coming_soon:
+            by_dev[g.developers[0]].append((g.release_day, g.appid))
+    nth: dict[int, int] = {}
+    for v in by_dev.values():
+        v.sort()
+        for i, (_, appid) in enumerate(v):
+            nth[appid] = i + 1
+    labels = [lab for _, _, lab in NTH_BANDS]
+    group = lambda g: next((lab for lo, hi, lab in NTH_BANDS if _in(nth.get(g.appid, 0), lo, hi)), None)
+    devs = len(by_dev)
+    sizes = [{"key": lab, "devs": sum(1 for v in by_dev.values() if _in(len(v), lo, hi))} for lo, hi, lab in DEV_SIZES]
+    for s in sizes:
+        s["share"] = round(s["devs"] / devs, 3) if devs else None
+    return {"bands": compare(rows, group, _alike, labels, labels[0]), "developers": devs, "sizes": sizes}
+
+
 # --- 2. Demos ----------------------------------------------------------------------------------------
 
 DEMO_BANDS = ((None, None, "No demo"), (0, 30, "Under 1 month before"), (30, 60, "1–2 months before"),
@@ -405,6 +438,7 @@ def build(db: sqlite3.Connection, games: list, today: int) -> dict[str, Any]:
     return {"years": years, "games": len(rows),
             "leadTime": lead_time(rows, created),
             "demos": demos(rows, demo_ids(db), created),
+            "releaseNumber": release_number(rows, games),
             "saleLift": sale_lift(db, games, refresh),
             "languages": languages(rows),
             "deck": deck(db, rows, games, refresh)}

@@ -8,6 +8,15 @@ def game(appid=1, price=499, languages=1, top=False, **kw):
     return g, top
 
 
+def test_release_number():
+    mk = lambda appid, day, dev: NS(appid=appid, release_day=day, developers=[dev], coming_soon=False, price=499, lang_names=["English"])
+    games = [mk(1, 10, "a"), mk(2, 20, "a"), mk(3, 30, "a"), mk(4, 15, "b")]
+    out = insights.release_number([], games)
+    assert out["developers"] == 2
+    sizes = {s["key"]: s["devs"] for s in out["sizes"]}
+    assert sizes["1 game"] == 1 and sizes["3 games"] == 1
+
+
 def test_bands():
     assert [insights.price_band(c) for c in (0, 399, 400, 799, 800, 1499, 1500)] == [0, 0, 1, 1, 2, 2, 3]
     assert [insights.lang_band(n) for n in (1, 2, 4, 5, 9, 10)] == [0, 1, 1, 2, 2, 3]

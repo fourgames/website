@@ -18,7 +18,7 @@ export function insightsSection(C, d, u) {
   const h = C.h, { section, pct } = u;
   const title = "Before and after launch";
   if (!d) return section(title, null, h("p.mm-note", "No numbers yet: they come with the next daily market build."));
-  const blocks = [leadBlock, demoBlock, langBlock, deckBlock].map((f) => {
+  const blocks = [nthBlock, leadBlock, demoBlock, langBlock, deckBlock].map((f) => {
     try { return f(h, d, u); } catch (e) { console.error(e); return null; }
   });
   return section(title, `Paid games of ${d.years[0]}–${d.years.at(-1)}, at least a year old (${u.num(d.games)}). A top earner is in the top 20% of its year by estimated revenue (normal: 20%). `
@@ -73,6 +73,27 @@ function leadBlock(h, d, { pct, num }) {
     h("p.mm-weak", h("b", "Mostly says: games that took longer did better. "),
       "Steam doesn't keep when a store page went public, so this uses when the game's Steam app was created (its app id counts up over time), which includes development time. "
       + "It isn't proof that an early page helps. The server now records store pages as they appear, so the real “page up how long” answer comes once those games have been out a year."));
+}
+
+// Which of its developer's games it was: does it get better with each release? Plus how many games
+// developers release at all (most stop after one).
+function nthBlock(h, d, { pct, num }) {
+  const r = d.releaseNumber;
+  if (!r?.bands) return null;
+  const b = r.bands, first = b[0];
+  const ok = b.filter((x) => x.n >= 100 && x.times != null);
+  const peak = ok.length ? ok.reduce((a, x) => (x.times > a.times ? x : a)) : null;
+  const one = r.sizes[0], four = r.sizes.filter((s, i) => i >= 3).reduce((a, s) => a + s.devs, 0);
+  return h("div.mm-days-wrap",
+    h("h3.mm-lw-h", "Do developers get better with each game?"),
+    peak ? h("p.mm-line", h("b", `Yes, up to a point: the ${peak.key.toLowerCase()} did best. `),
+      `${times(peak.times)} to be a top earner as an alike 1st game, and the median game made ${usd(peak.median)} against ${usd(first.median)} for a 1st game. `
+      + "After about ten games it drops again: those are mostly studios putting out many quick games.") : null,
+    h("p.mm-line", `${pct(one.share)} of the ${num(r.developers)} developers on Steam released only one game. ${num(four)} (${pct(four / r.developers)}) got to four or more.`),
+    cards(h, b, pct, num, first.key, "as a 1st game", peak?.key),
+    h("div.mm-legend", ...r.sizes.map((s) => h("span", `${s.key}: ${num(s.devs)} developers (${pct(s.share)})`))),
+    h("p.mm-small", "Counted per developer (the first one listed), all its released games in order, free ones too. "
+      + "Developers who reached their 4th game are partly the ones whose first games went well enough to keep going, so this mixes learning with who stays."));
 }
 
 function demoBlock(h, d, { pct, num }) {

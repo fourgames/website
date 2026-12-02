@@ -1501,11 +1501,27 @@ function crowdSection() {
         s.q ? `Recent games have had less time to collect reviews, so the last year or two undercount the third line.` : null,
       ].filter(Boolean).join(" ") || null,
     });
-    // The chart is the answer, so it shows right away; the settings and sources fold under it.
-    shown.push(chartCard(chart), h("p.mm-small", "Each line starts at 100, so they show how fast each grew, not how big they are."));
-    folds.push(fold("crowd-chart", "Settings and sources",
+    // Two tower charts with the real numbers, side by side: games a year and Steam's peak players.
+    // Each games tower is coloured by how many players there were per new game that year, against
+    // the first year: green more, grey about the same, orange fewer (more crowded). Legend under it.
+    const per = s.rel.map((r, i) => r && s.users[i] ? s.users[i] / r : null), per0 = per[0];
+    const crowd = per.map((p) => p == null ? "var(--fb-muted)" : p >= per0 * 1.1 ? "var(--sw-3)" : p <= per0 * 0.9 ? "var(--sw-2)" : "var(--fb-muted)");
+    const tip = (i) => per[i] == null ? "" : ` · about ${num(Math.round(per[i]))} players per new game`;
+    const compact = (n) => n == null ? "–" : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : num(n);
+    shown.push(h("div.mm-towers",
+      yearBars("New games a year", s.years, s.rel, compact, crowd, s.partial, tip),
+      yearBars("Steam's peak players", s.years, s.users, compact, "var(--sw-1)", false)));
+    shown.push(h("div.mm-legend",
+      h("span", h("i.mm-key", { style: "background:var(--sw-3)" }), `More players per new game than ${s.years[0]}`),
+      h("span", h("i.mm-key", { style: "background:var(--fb-muted)" }), `About the same (±10%, ~${num(Math.round(per0))})`),
+      h("span", h("i.mm-key", { style: "background:var(--sw-2)" }), "Fewer: more crowded"),
+      s.partial ? h("span", h("i.mm-key", { style: "background:var(--fb-muted);opacity:.45" }), `${s.years.at(-1)}: this year's pace`) : null));
+    if (s.partial) shown.push(h("p.mm-small", `${s.years.at(-1)} is still going: its games tower is this year's pace for a whole year (${num(s.sofar)} out so far). Point at a tower for its players per new game.`));
+    folds.push(fold("crowd-chart", "Growth chart and sources",
       s.q || g?.total?.q ? h("div.mm-controls", h("span.mm-small.mm-inline-note", "Third line: games with at least"),
         seg(REVIEW_STEPS.map((v) => [v, `${v} reviews`]), st.qMin, (v) => { st.qMin = v; save("qMin", String(v)); }, "Reviews needed")) : null,
+      chartCard(chart),
+      h("p.mm-small", "Each line starts at 100, so they show how fast each grew, not how big they are."),
       h("p.mm-line", "Player numbers: Steam's all-time record of users online at once as of each year's end, as Valve reported it at the time. From November 2026 the server keeps each day's peak from Steam's own stats feed."),
       h("ul.mm-sources", ...(g.users.records || []).map((r) => h("li", `${r.date}: ${short(r.users)} `, link(r.source, "source"))))));
   }
@@ -2208,6 +2224,27 @@ function alertsFold() {
 
 // --- Charts ----------------------------------------------------------------------------
 
+// Towers: one bar per year with its value on top; a paced (unfinished) year is drawn lighter.
+function yearBars(title, years, values, fmt, color, paced, tip = () => "") {
+  const svgEl = C.svgEl, W = 360, H = 210, M = { top: 30, right: 6, bottom: 22, left: 6 };
+  const n = years.length, step = (W - M.left - M.right) / n, max = Math.max(...values.filter((v) => v != null)) * 1.12;
+  const y = (v) => H - M.bottom - (v / max) * (H - M.top - M.bottom);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "mm-svg", role: "img", "aria-label": `${title} by year` });
+  const text = (attrs, t) => { const e = svgEl("text", attrs); e.textContent = t; svg.append(e); return e; };
+  text({ x: M.left, y: 14, class: "mm-axis mm-axis-title" }, title);
+  svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: H - M.bottom, y2: H - M.bottom, class: "mm-base" }));
+  values.forEach((v, i) => {
+    const cx = M.left + (i + 0.5) * step, last = paced && i === n - 1;
+    if (v != null) {
+      const r = svgEl("rect", { x: cx - step * 0.34, width: step * 0.68, y: y(v), height: H - M.bottom - y(v), rx: 2, fill: Array.isArray(color) ? color[i] : color, opacity: last ? 0.45 : 0.85 });
+      const t = svgEl("title"); t.textContent = `${years[i]}: ${fmt(v)}${last ? " (this year's pace)" : ""}${tip(i)}`; r.append(t); svg.append(r);
+      text({ x: cx, y: y(v) - 4, "text-anchor": "middle", class: "mm-axis" }, fmt(v));
+    }
+    text({ x: cx, y: H - 6, "text-anchor": "middle", class: "mm-axis" }, i === 0 || i === n - 1 ? String(years[i]) : `'${String(years[i]).slice(2)}`);
+  });
+  return C.h("div.mm-chart", svg);
+}
+
 function chartCard(chart) {
   const card = C.h("div.mm-chart", chart.legend, chart.svg, chart.tip, chart.note ? C.h("p.mm-small.mm-tight", chart.note) : null, chart.table);
   chart.attach(card);
@@ -2323,6 +2360,7 @@ const CSS = `
 .mkv-merged .mm-disc-t th { text-align: left; font-weight: 600; color: var(--fb-muted); padding: 4px 6px; }
 .mkv-merged .mm-disc-t td { text-align: center; padding: 6px; border-radius: 6px; background: var(--fb-card); border: 1px solid var(--fb-line); font-weight: 600; }
 .mkv-merged .mm-disc-t tr.is-exact th { color: var(--fb-ink); }
+.mkv-merged .mm-towers { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin: 12px 0 4px; }
 .mkv-merged .mm-disc-t td.is-avoid { background: color-mix(in srgb, var(--fb-negative) 20%, var(--fb-card)); border-color: var(--fb-negative); color: var(--fb-negative); }
 .mkv-merged .mm-disc-t td.is-good { background: color-mix(in srgb, var(--fb-good-text) 22%, var(--fb-card)); border-color: var(--fb-good-text); color: var(--fb-good-text); }
 .mkv-merged .mm-weak { border-left: 3px solid var(--fb-negative); background: color-mix(in srgb, var(--fb-negative) 10%, transparent); padding: 8px 12px; border-radius: 6px; margin: 6px 0 10px; }

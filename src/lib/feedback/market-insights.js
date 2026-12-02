@@ -24,16 +24,23 @@ export function insightsSection(C, d, u) {
     + "“Against alike games” compares each group with games of the same price and number of languages, so bigger games doing more of everything doesn't count.", ...blocks);
 }
 
+const usd = (n) => n == null ? "–" : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `$${Math.round(n / 1e3)}k` : `$${Math.round(n).toLocaleString("en-US")}`;
+// "1.4× as likely": the matched gap as a multiple, easier to read than points
+const times = (t) => t == null ? null : Math.abs(t - 1) < 0.05 ? "about as likely" : `${t.toFixed(1)}× as likely`;
 const points = (x) => { const p = Math.round(x * 100); return p === 0 ? "the same" : `${p > 0 ? "+" : "−"}${Math.abs(p)} point${Math.abs(p) === 1 ? "" : "s"}`; };
 const tone = (x) => x == null ? null : x >= GOOD ? "is-good" : x <= -GOOD ? "is-avoid" : null;
+const toneT = (t) => t == null ? null : t >= 1.15 ? "is-good" : t <= 0.87 ? "is-avoid" : null;
 
 // Cards: one per group, the share of top earners big, the matched gap under it.
-function cards(h, rows, pct, num, base) {
-  return h("div.mm-days", ...rows.map((b) => h("div.mm-day", { class: tone(b.gap), title: `${num(b.n)} games` },
+// Cards: the median game's earnings big, the share of top earners, and how much likelier to be a top
+// earner than alike games in the base group.
+function cards(h, rows, pct, num, base, baseName) {
+  return h("div.mm-days", ...rows.map((b) => h("div.mm-day", { class: toneT(b.times), title: `${num(b.n)} games · ${pct(b.share)} top earners` },
     h("div.mm-day-name", b.key),
-    h("div.mm-day-pct", b.share == null ? "–" : pct(b.share)),
-    h("span.mm-small", "top earners"),
-    h("div.mm-small", b.key === base ? "the base" : b.gap == null ? "too few to match" : `${points(b.gap)} against alike games`),
+    h("div.mm-day-pct", usd(b.median)),
+    h("span.mm-small", "median game"),
+    h("div.mm-small", `${b.share == null ? "–" : pct(b.share)} top earners`),
+    h("div.mm-small", b.key === base ? "the base" : b.times == null ? "too few to match" : `${times(b.times)} as alike games ${baseName}`),
     h("div.mm-small", `${num(b.n)} games`))));
 }
 
@@ -43,9 +50,9 @@ function leadBlock(h, d, { pct, num }) {
   const first = b.find((x) => x.key === d.leadTime.base) || b[0], last = b.at(-1);
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "How long before launch was the game set up on Steam?"),
-    h("p.mm-line", `Games set up on Steam ${last.key.toLowerCase()} before launch became top earners ${pct(last.share)} of the time, against ${pct(first.share)} for ${first.key.toLowerCase()}`
-      + (last.gap != null ? ` (${points(last.gap)} against alike games).` : ".")),
-    cards(h, b, pct, num, first.key),
+    h("p.mm-line", `The median game set up on Steam ${last.key.toLowerCase()} before launch earned ${usd(last.median)}, against ${usd(first.median)} for ${first.key.toLowerCase()}`
+      + (last.times != null ? `, and was ${times(last.times)} to be a top earner as an alike game.` : ".")),
+    cards(h, b, pct, num, first.key, `set up ${first.key.toLowerCase()} before`),
     h("p.mm-small", "The app id dates when a game was set up only to within a few weeks, so the shortest steps are rough."),
     h("p.mm-weak", h("b", "Mostly says: games that took longer did better. "),
       "Steam doesn't keep when a store page went public, so this uses when the game's Steam app was created (its app id counts up over time), which includes development time. "
@@ -55,13 +62,17 @@ function leadBlock(h, d, { pct, num }) {
 function demoBlock(h, d, { pct, num }) {
   const any = d.demos?.any, b = d.demos?.bands;
   if (!any || !b) return null;
-  const has = any.find((x) => x.key === "Demo"), early = b.at(-1);
+  const none = b[0], late = b[1], early = b.at(-1);
+  const answer = early.times == null ? "Too few games to say yet."
+    : early.times >= 1.15 && (late.times == null || late.times < 1.15)
+      ? `Yes, if it's out early. A demo set up ${early.key.toLowerCase()} before launch: ${times(early.times)} to be a top earner as an alike game without one. A demo out under 3 months before launch: ${times(late.times) || "too few to say"}.`
+      : early.times >= 1.15 ? `Yes: games with a demo were ${times(early.times)} to be top earners as alike games without one.`
+        : "Not clearly: games with a demo did about as well as alike games without one.";
   return h("div.mm-days-wrap",
-    h("h3.mm-lw-h", "Does a demo help, and how early?"),
-    h("p.mm-line", `Games with a demo: ${pct(has.share)} top earners against ${pct(any[0].share)} without`
-      + (has.gap != null ? `, ${points(has.gap)} against alike games. ` : ". ")
-      + (early.gap != null ? `A demo set up ${early.key.toLowerCase()} before launch: ${points(early.gap)}.` : "")),
-    cards(h, b, pct, num, "No demo"),
+    h("h3.mm-lw-h", "Does a demo help?"),
+    h("p.mm-line", h("b", answer.split(". ")[0] + ". "), answer.split(". ").slice(1).join(". ")),
+    h("p.mm-line", `Median game: ${usd(early.median)} with a demo out ${early.key.toLowerCase()} before launch, ${usd(none.median)} with no demo.`),
+    cards(h, b, pct, num, "No demo", "with no demo"),
     h("p.mm-small", "When the demo was set up comes from its app id, like above. Next Fest isn't recorded per game yet, so it can't be split out. Games with an early demo are often bigger projects too."));
 }
 
@@ -96,12 +107,13 @@ function langBlock(h, d, { pct, num }) {
   const good = L.filter((l) => l.gap != null && l.gap >= GOOD).slice(0, 3);
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "Which extra languages go with doing better?"),
-    h("p.mm-line", good.length ? `Against alike English games without it, these did best: ${good.map((l) => `${l.lang} (${points(l.gap)})`).join(", ")}.` : "No language stands out against alike games."),
+    h("p.mm-line", good.length ? `The best picks: ${good.map((l) => `${l.lang} (${times(l.times)})`).join(", ")} to be a top earner as alike games that picked other languages instead.` : "No language stands out against alike games."),
     h("table.mm-disc-t.mm-lang-t",
-      h("thead", h("tr", h("th", "Language"), h("th", "Games with it"), h("th", "Top earners with"), h("th", "without"), h("th", "Against alike games"))),
-      h("tbody", ...L.map((l) => h("tr", h("th", l.lang), h("td", num(l.n)), h("td", pct(l.share)), h("td", pct(l.without)),
-        h("td", { class: tone(l.gap) }, l.gap == null ? "–" : points(l.gap)))))),
-    h("p.mm-small", "Among games with English. Alike: the same price and the same number of other languages, so “has Japanese” isn't just “has ten languages”. Studios that translate also tend to market more, so a gap is a hint, not a promise."));
+      h("thead", h("tr", h("th", "Language"), h("th", "Games with it"), h("th", "Median game with"), h("th", "without"), h("th", "As a pick"))),
+      h("tbody", ...L.map((l) => h("tr", h("th", l.lang), h("td", num(l.n)), h("td", usd(l.median)), h("td", usd(l.medianWithout)),
+        h("td", { class: toneT(l.times) }, l.times == null ? "–" : times(l.times)))))),
+    h("p.mm-small", "Among games with English. “As a pick” compares games with the same price and the same number of languages, so a game with this language is one that chose it instead of another. "
+      + "Below 1.0× doesn't mean the language loses players: it was a weaker pick than the bigger ones (a game with Italian among three languages usually skipped Chinese). Studios that translate also tend to market more, so it's a hint, not a promise."));
 }
 
 function deckBlock(h, d, { pct, num }) {
@@ -110,7 +122,8 @@ function deckBlock(h, d, { pct, num }) {
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "Steam Deck: does the rating matter?"),
     h("p.mm-line", "Only games Valve has rated: Valve rates games people already play, so unrated games aren't a fair base and are left out."),
-    cards(h, st, pct, num, "Unsupported"),
+    cards(h, st, pct, num, "Unsupported", "rated Unsupported"),
+    h("p.mm-weak", h("b", "Mostly successful games doing what successful games do. "), "Games that sell get rated and polished for the Deck; a small gain here doesn't show the badge itself sells copies. The before-and-after below will tell, once enough games have changed rating."),
     h("p.mm-line", h("b", "When a game gets its rating: "), ...(ch || []).map((c, i) => [i ? " · " : "", c.median == null
       ? `${c.key}: collecting (${num(c.n)} games so far, shown from 30)`
       : `${c.key}: ${c.median >= 1 ? "+" : "−"}${Math.abs(Math.round((c.median - 1) * 100))}% reviews a day the week after, against Steam overall (${num(c.n)} games)`]).flat()),

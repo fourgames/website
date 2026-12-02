@@ -73,6 +73,7 @@ def compare(rows: list[tuple[Any, bool]], group: Callable[[Any], Any], stratum: 
     strata holding both, of the group's share minus the base's, weighted by the group's games there)."""
     cells: dict[Any, dict[Any, list[int]]] = defaultdict(lambda: defaultdict(lambda: [0, 0]))
     totals: dict[Any, list[int]] = defaultdict(lambda: [0, 0])
+    revs: dict[Any, list[float]] = defaultdict(list)
     for g, top in rows:
         k = group(g)
         if k is None:
@@ -80,22 +81,30 @@ def compare(rows: list[tuple[Any, bool]], group: Callable[[Any], Any], stratum: 
         s = stratum(g)
         totals[k][0] += 1
         totals[k][1] += top
+        if getattr(g, "rev", None) is not None:
+            revs[k].append(g.rev)
         if s is not None:
             cells[k][s][0] += 1
             cells[k][s][1] += top
     out = []
     for k in groups:
         n, t = totals[k]
-        gap = None
+        gap = times = None
         if k != base and n:
-            num = den = 0.0
+            num = den = bnum = 0.0
             for s, (n1, t1) in cells[k].items():
                 n0, t0 = cells[base].get(s, (0, 0))
                 if n0 >= 5 and n1:
                     num += n1 * (t1 / n1 - t0 / n0)
+                    bnum += n1 * t0 / n0
                     den += n1
-            gap = round(num / den, 3) if den >= MIN_N else None
-        out.append({"key": k, "n": n, "share": round(t / n, 3) if n >= MIN_N else None, "gap": gap})
+            if den >= MIN_N:
+                gap = round(num / den, 3)
+                # how many times as likely as alike base games: (their share + the gap) / their share
+                times = round((bnum + num) / bnum, 2) if bnum > 0 else None
+        r = sorted(revs[k])
+        out.append({"key": k, "n": n, "share": round(t / n, 3) if n >= MIN_N else None, "gap": gap, "times": times,
+                    "median": round(r[len(r) // 2]) if len(r) >= MIN_N else None})
     return out
 
 
@@ -325,7 +334,8 @@ def languages(rows: list[tuple[Any, bool]]) -> dict[str, Any]:
         res = compare(english, lambda g, lang=lang: "with" if lang in g.lang_names else "without",
                       stratum, ["without", "with"], "without")
         without, with_ = res
-        out.append({"lang": lang, "n": with_["n"], "share": with_["share"], "without": without["share"], "gap": with_["gap"]})
+        out.append({"lang": lang, "n": with_["n"], "share": with_["share"], "without": without["share"], "gap": with_["gap"],
+                    "times": with_["times"], "median": with_["median"], "medianWithout": without["median"]})
     out.sort(key=lambda x: -(x["gap"] if x["gap"] is not None else -1))
     return {"langs": out, "games": len(english)}
 

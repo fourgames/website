@@ -31,7 +31,7 @@ def test_compare_matches_within_alike_games():
     out = insights.compare(rows, lambda g: g.kind, insights._alike, ["without", "with"], "without")
     without, with_ = out
     assert with_["share"] > without["share"] + 0.2
-    assert abs(with_["gap"]) < 1e-9
+    assert abs(with_["gap"]) < 1e-9 and with_["times"] == 1.0
 
 
 def test_id_clock_moves_forward_with_ids():

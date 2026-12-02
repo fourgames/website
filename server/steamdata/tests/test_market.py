@@ -291,7 +291,7 @@ def test_launch_weeks_top_earners_per_release_year():
 
 
 def test_launch_discounts_band_by_launch_day_discount_and_count_first_week_reviews():
-    g = lambda appid, day, free=False: market.Game(appid=appid, release_day=day, is_free=free)
+    g = lambda appid, day, free=False: market.Game(appid=appid, release_day=day, is_free=free, price=999)
     games = [g(1, 100), g(2, 100), g(3, 101), g(4, 99), g(5, 100, free=True), g(6, 104)]
     rows = [
         (1, 100, 0, 999, 0), (1, 107, 0, 999, 12),        # no discount, took off
@@ -307,6 +307,10 @@ def test_launch_discounts_band_by_launch_day_discount_and_count_first_week_revie
     assert bands["40%, the most"]["n"] == 1 and bands["40%, the most"]["medianReviews"] == 3
     assert bands["10–19%"]["n"] == 1 and bands["10–19%"]["took"] == 0.0
     assert "50% or more" not in bands
+    # The same split by full price: all three are $9.99 games.
+    prices = {p["label"]: p for p in out["byPrice"]}
+    assert sum(b["n"] for b in prices["$8–14.99"]["bands"]) == 3
+    assert sum(b["n"] for b in prices["Under $4"]["bands"]) == 0
     # Over 40% can't be a launch discount on Steam: the date is off, so the game is left out.
     over = market.launch_discounts([g(7, 100)], [(7, 100, 60, 999, 0), (7, 107, 0, 999, 9)], first=100, latest=108)
     assert over["games"] == 0

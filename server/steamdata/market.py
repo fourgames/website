@@ -567,6 +567,8 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
 DISCOUNT_BANDS = ((0, 0, "No discount"), (1, 19, "10–19%"), (20, 29, "20–29%"), (30, 39, "30–39%"),
                   (40, 40, "40%, the most"))
 DISCOUNT_MAX = 40
+# The same comparison within full-price groups (cents), so a game is held against games priced like it.
+DISCOUNT_PRICES = ((0, 400, "Under $4"), (400, 800, "$4–7.99"), (800, 1500, "$8–14.99"), (1500, None, "$15 and up"))
 DISCOUNT_DAYS = 7      # reviews counted this many days after launch
 DISCOUNT_HIT = 10      # "took off": at least this many reviews by then
 
@@ -592,7 +594,7 @@ def relaunched(db: sqlite3.Connection) -> set[int]:
 
 
 def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, latest: int,
-                     skip: set[int] = frozenset()) -> dict[str, Any] | None:
+                     skip: set[int] = frozenset(), split: bool = True) -> dict[str, Any] | None:
     if first is None:
         return None
     by: dict[int, dict[int, tuple]] = defaultdict(dict)
@@ -623,7 +625,14 @@ def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, la
         year = time.gmtime(d0 * DAY).tm_year
         band["gross"].append(reviews * sales_per_review(orig, year) * orig * (100 - disc) / 10000)
     total = sum(b["n"] for b in bands)
-    return {"days": DISCOUNT_DAYS, "hit": DISCOUNT_HIT, "since": first, "games": total,
+    by_price = None
+    if split:
+        by_price = []
+        for lo, hi, label in DISCOUNT_PRICES:
+            part = [g for g in games if g.price and g.price >= lo and (hi is None or g.price < hi)]
+            sub = launch_discounts(part, rows, first, latest, skip, split=False)
+            by_price.append({"label": label, "bands": [{"n": b["n"], "took": b["took"]} for b in sub["bands"]]})
+    return {"byPrice": by_price, "days": DISCOUNT_DAYS, "hit": DISCOUNT_HIT, "since": first, "games": total,
             "bands": [{"label": b["label"], "n": b["n"],
                        "share": round(b["n"] / total, 3) if total else None,
                        "medianReviews": _median(b["reviews"]),

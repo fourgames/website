@@ -1788,7 +1788,30 @@ function launchDiscounts(d) {
       h("span.mm-small", `reached ${d.hit} reviews`),
       h("div.mm-small", `Median ${b.medianReviews ?? "–"} reviews`),
       h("div.mm-small", `${num(b.n)} games${b.n < 50 ? ", too few" : ""}`)))),
-    h("p.mm-small", `Each card: games launched at that discount, how many reached ${d.hit} reviews within ${d.days} days, and the typical game's review count by then. Point at a card for its price and first-week sales.`));
+    h("p.mm-small", `Each card: games launched at that discount, how many reached ${d.hit} reviews within ${d.days} days, and the typical game's review count by then. Point at a card for its price and first-week sales.`),
+    d.byPrice ? discountByPrice(d) : null);
+}
+
+// The same, within full-price groups: a game held against games priced like it. Fewer than
+// DISC_CELL_MIN games in a cell says "few" instead of a share; the best in a row (and any within 3 points
+// of it) is green.
+const DISC_CELL_MIN = 30;
+function discountByPrice(d) {
+  const h = C.h;
+  return h("div.mm-disc-price",
+    h("h4.mm-disc-h", "By full price: games priced like yours"),
+    h("table.mm-disc-t",
+      h("thead", h("tr", h("th", "Full price"), ...d.bands.map((b) => h("th", b.label)))),
+      h("tbody", ...d.byPrice.map((row) => {
+        const ok = row.bands.filter((b) => b.n >= DISC_CELL_MIN && b.took != null);
+        const top = ok.length ? Math.max(...ok.map((b) => b.took)) : null;
+        return h("tr", h("th", row.label), ...row.bands.map((b) => {
+          const few = b.n < DISC_CELL_MIN || b.took == null;
+          return h("td", { class: !few && top - b.took < 0.03 ? "is-good" : null, title: `${num(b.n)} games` },
+            few ? h("span.mm-small", b.n ? `few (${b.n})` : "–") : pct(b.took));
+        }));
+      }))),
+    h("p.mm-small", `Share that reached ${d.hit} reviews in ${d.days} days. Green: the best in its row, or within 3 points of it.`));
 }
 
 // The coming year day by day, like a wall calendar. Each day is coloured by how often paid games
@@ -2232,6 +2255,12 @@ const CSS = `
 .mkv-merged .mm-inline-note { margin: 0; }
 .mkv-merged .mm-hm-card-facts .is-up { color: var(--fb-good-text); }
 .mkv-merged .mm-hm-card-facts .is-down { color: var(--fb-negative); }
+.mkv-merged .mm-disc-price { margin-top: 12px; }
+.mkv-merged .mm-disc-h { margin: 0 0 6px; font-size: 0.95rem; }
+.mkv-merged .mm-disc-t { width: 100%; border-collapse: separate; border-spacing: 3px; font-size: 0.85rem; }
+.mkv-merged .mm-disc-t th { text-align: left; font-weight: 600; color: var(--fb-muted); padding: 4px 6px; }
+.mkv-merged .mm-disc-t td { text-align: center; padding: 6px; border-radius: 6px; background: var(--fb-card); border: 1px solid var(--fb-line); font-weight: 600; }
+.mkv-merged .mm-disc-t td.is-good { background: color-mix(in srgb, var(--fb-good-text) 22%, var(--fb-card)); border-color: var(--fb-good-text); color: var(--fb-good-text); }
 .mkv-merged .mm-weak { border-left: 3px solid var(--fb-negative); background: color-mix(in srgb, var(--fb-negative) 10%, transparent); padding: 8px 12px; border-radius: 6px; margin: 6px 0 10px; }
 .mkv-merged .mm-note { color: var(--fb-ink-2); padding: 10px 0; }
 .mkv-merged .mm-foot { color: var(--fb-muted); font-size: 0.82rem; margin-top: 16px; border-top: 1px solid var(--fb-line); padding-top: 8px; }

@@ -1677,7 +1677,7 @@ function hoursChart(l, hours, best, steamHour) {
   // the usual shape of Steam's daily player curve. A rough guide to who's around, not measured per region.
   const REGIONS = [["US west", "America/Los_Angeles"], ["US east", "America/New_York"], ["Europe", "Europe/Berlin"], ["China", "Asia/Shanghai"]];
   const now = new Date(), shiftOf = (tz) => Math.round((now - new Date(now.toLocaleString("en-US", { timeZone: tz }))) / 3600000);
-  const LANE = 17, LANES_TOP = 58;
+  const LANE = 17, LANES_TOP = 76;
   const ACTIVE = [0.55, 0.4, 0.28, 0.2, 0.15, 0.15, 0.2, 0.28, 0.35, 0.42, 0.48, 0.52, 0.56, 0.58, 0.6, 0.63, 0.67, 0.72, 0.8, 0.9, 1, 1, 0.9, 0.72];
   const busy = (v) => v >= 0.85 ? "peak gaming time" : v >= 0.6 ? "busy" : v >= 0.35 ? "awake, some playing" : "mostly asleep";
   const W = 760, H = 260 + LANES_TOP - 40 + REGIONS.length * LANE + 6, M = { top: 34, right: 12, bottom: LANES_TOP + REGIONS.length * LANE + 6, left: 70 };
@@ -1713,6 +1713,16 @@ function hoursChart(l, hours, best, steamHour) {
     if (i % 3 === 0) text({ x: x(i) + step / 2, y: H - M.bottom + 16, "text-anchor": "middle", class: "mm-axis" }, `${two(v.lh)}:00`);
   });
   text({ x: x(steamHour) + step / 2, y: H - M.bottom + 32, "text-anchor": "middle", class: "mm-hrs-lbl" }, "▲ Steam's usual time");
+  // The median game per hour, as a row of its own: the typical game, next to the top-earner share above.
+  const meds = hours.map((v) => v.median).filter((v) => v != null).sort((a, b) => a - b);
+  const top3 = new Set(meds.slice(-3)), mid = meds.length ? meds[meds.length >> 1] : null;
+  const kfmt = (v) => v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)}k` : String(Math.round(v));
+  const my = H - M.bottom + 52;
+  text({ x: M.left - 6, y: my, "text-anchor": "end", class: "mm-axis" }, "Median $");
+  hours.forEach((v, i) => {
+    if (v.median == null || v.paid < LAUNCH_MIN_PAID) return;
+    text({ x: x(i) + step / 2, y: my, "text-anchor": "middle", class: `mm-hrs-med${top3.has(v.median) ? " is-top" : mid != null && v.median < mid * 0.75 ? " is-low" : ""}` }, kfmt(v.median));
+  });
   REGIONS.forEach(([name, tz], r) => {
     const sh = shiftOf(tz), yy = H - M.bottom + LANES_TOP - 8 + r * LANE;
     text({ x: M.left - 6, y: yy + 11, "text-anchor": "end", class: "mm-axis" }, name);
@@ -1724,7 +1734,7 @@ function hoursChart(l, hours, best, steamHour) {
       svg.append(rect);
     }
   });
-  return h("div.mm-chart", svg, tip, h("p.mm-small.mm-tight", "Each column is an hour of your day; the number on top is the % of paid games launched then that became top earners. Darker band: night where you are. The rows underneath show how busy each big player region is at that hour: the stronger the blue, the more people playing (a typical gaming day, peaking 20:00–22:00 their time)."));
+  return h("div.mm-chart", svg, tip, h("p.mm-small.mm-tight", "Each column is an hour of your day; the number on top is the % of paid games launched then that became top earners, and the “Median $” row is what the typical game launched that hour earned (the three best in green). Darker band: night where you are. The rows underneath show how busy each big player region is at that hour: the stronger the blue, the more people playing (a typical gaming day, peaking 20:00–22:00 their time)."));
 }
 
 // The seven days of the week, Monday first: how often paid games launched that day became top earners,
@@ -2415,6 +2425,9 @@ const CSS = `
 .mkv-merged .mm-days-wrap { margin: 18px 0 10px; }
 .mkv-merged .mm-hrs-wrap { margin: 18px 0 10px; }
 .mkv-merged .mm-hrs-read { margin: 4px 0 0; font-size: 0.88rem; font-weight: 600; min-height: 1.4em; }
+.mkv-merged .mm-hrs-med { font-size: 10px; fill: var(--fb-ink); }
+.mkv-merged .mm-hrs-med.is-top { fill: var(--fb-good-text); font-weight: 700; }
+.mkv-merged .mm-hrs-med.is-low { fill: var(--fb-negative); }
 .mkv-merged .mm-hrs-pct { font-size: 10px; fill: var(--fb-muted); }
 .mkv-merged .mm-hrs-lbl { font-size: 11px; font-weight: 700; fill: var(--fb-ink); }
 .mkv-merged .mm-hrs-lbl.is-good { fill: var(--fb-good-text); }

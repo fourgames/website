@@ -53,10 +53,14 @@ PRICES = {
 }
 
 
-def cost(model_id, tokens_in, tokens_out):
+def cost(model_id, tokens_in, tokens_out, batch=False):
     price = PRICES.get(model_id) or PRICES[FALLBACK_MODEL]
     price_in, price_out = price["beyond"] if tokens_in > price.get("over", float("inf")) else price["base"]
-    return (tokens_in * price_in + tokens_out * price_out) / 1e6
+    return (tokens_in * price_in + tokens_out * price_out) / 1e6 * (BATCH_DISCOUNT if batch else 1)
+
+
+# The Message Batches API: the same calls, answered within 24 hours (most within one) at half price.
+BATCH_DISCOUNT = 0.5
 
 
 # Tokens used by the Claude calls of this process, added up, in total and per task; run.py reads it
@@ -81,13 +85,17 @@ def _parse(task, **kwargs):
     if m["effort"]:
         kwargs["output_config"] = {"effort": "low"}
     response = client().messages.parse(model=m["id"], **kwargs)
-    usage = response.usage
+    _count(task, m["id"], response.usage)
+    return response
+
+
+def _count(task, model_id, usage, batch=False):
+    """Adds one call's tokens and cost to USAGE, in total and under `task`."""
     tokens_in = usage.input_tokens + (usage.cache_creation_input_tokens or 0) + (usage.cache_read_input_tokens or 0)
-    used = {"input": tokens_in, "output": usage.output_tokens, "calls": 1, "cost": cost(m["id"], tokens_in, usage.output_tokens)}
+    used = {"input": tokens_in, "output": usage.output_tokens, "calls": 1, "cost": cost(model_id, tokens_in, usage.output_tokens, batch)}
     for bucket in (USAGE, USAGE["tasks"].setdefault(task, {"input": 0, "output": 0, "calls": 0, "cost": 0.0})):
         for k, v in used.items():
             bucket[k] += v
-    return response
 
 
 def describe_error(error):
@@ -206,17 +214,18 @@ call the dynamite a rip-off, that's two points: sound, and dynamite value). Ever
 developer can see at a glance whether it's a bug, complaint, suggestion, question or praise."""
 
 
-def triage(game_name, item, issues, context=None):
-    """Returns a Triage for one post. `issues` are the game's open issues ({id, kind, title, area, mentions})."""
-    if DRY_RUN:
-        return _dry_triage(item)
-    issue_lines = "\n".join(
+def _issue_lines(issues):
+    return "\n".join(
         f"{i['id']} [{i['kind']}, {i['area']}] {i['title']} ({i['mentions']} mentions)"
         + (f" (likely fixed in {i['fixedIn']}" + (f" on {time.strftime('%Y-%m-%d', time.gmtime(i['fixedAt']))}" if i.get("fixedAt") else "")
            + f": {i['fixReason']})" if i.get("fixedIn") else "")
         for i in issues
     )
-    meta = [f"Game: {game_name}", f"Post type: {item['kind']}", f"Posted: {time.strftime('%Y-%m-%d', time.gmtime(item['created']))}"]
+
+
+def _post_parts(item, context):
+    """(what the post is, its text) for the triage prompt."""
+    meta = [f"Post type: {item['kind']}", f"Posted: {time.strftime('%Y-%m-%d', time.gmtime(item['created']))}"]
     if item["kind"] == "review":
         meta.append(f"Review: {'recommended' if item.get('votedUp') else 'NOT recommended'}, {item.get('playtime', 0)} h played")
     if item["kind"] == "video":
@@ -232,10 +241,18 @@ def triage(game_name, item, issues, context=None):
     if context:
         meta.append(context)
     text = (f"Title: {item['title']}\n\n" if item.get("title") else "") + (item.get("text") or "")
+    return meta, f"<post>\n{text[:12000]}\n</post>"
+
+
+def triage(game_name, item, issues, context=None):
+    """Returns a Triage for one post. `issues` are the game's open issues ({id, kind, title, area, mentions})."""
+    if DRY_RUN:
+        return _dry_triage(item)
+    meta, post = _post_parts(item, context)
     content = (
-        "\n".join(meta)
-        + f"\n\nOpen issues:\n{issue_lines or '(none yet)'}"
-        + f"\n\n<post>\n{text[:12000]}\n</post>"
+        "\n".join([f"Game: {game_name}", *meta])
+        + f"\n\nOpen issues:\n{_issue_lines(issues) or '(none yet)'}"
+        + f"\n\n{post}"
     )
     response = _parse("sort",
         max_tokens=16000,
@@ -246,6 +263,53 @@ def triage(game_name, item, issues, context=None):
     if response.stop_reason != "end_turn" or response.parsed_output is None:
         raise RuntimeError(f"triage stopped with {response.stop_reason}")
     return response.parsed_output
+
+
+def triage_batch_send(game_name, posts, issues):
+    """Sends [(item, context)] to be triaged as one batch, all against the same open issues; returns the
+    batch id. Request i is post i. The game and its issues come first and are the same in every request,
+    so they're cached and the batch pays for them about once."""
+    from anthropic.lib._parse._transform import transform_schema
+
+    if PAUSED:
+        raise Paused(PAUSED)
+    m = model()
+    output_config = {"format": {"type": "json_schema", "schema": transform_schema(Triage.model_json_schema())}}
+    if m["effort"]:
+        output_config["effort"] = "low"
+    shared = {"type": "text", "text": f"Game: {game_name}\n\nOpen issues:\n{_issue_lines(issues) or '(none yet)'}",
+              "cache_control": {"type": "ephemeral"}}
+    requests = []
+    for n, (item, context) in enumerate(posts):
+        meta, post = _post_parts(item, context)
+        requests.append({"custom_id": f"p{n}", "params": {
+            "model": m["id"], "max_tokens": 16000, "system": TRIAGE_SYSTEM, "output_config": output_config,
+            "messages": [{"role": "user", "content": [shared, {"type": "text", "text": "\n".join(meta) + f"\n\n{post}"}]}],
+        }})
+    return client().messages.batches.create(requests=requests).id
+
+
+def triage_batch_results(batch_id):
+    """None while the batch is still running; once it has ended, {post number: Triage}, without the
+    posts that failed or ran out of time (they're sent again). Counts what the answers used, at the
+    batch price."""
+    c = client()
+    if c.messages.batches.retrieve(batch_id).processing_status != "ended":
+        return None
+    out = {}
+    for entry in c.messages.batches.results(batch_id):
+        if entry.result.type != "succeeded":
+            continue
+        message = entry.result.message
+        _count("sort", message.model, message.usage, batch=True)
+        text = next((b.text for b in message.content if b.type == "text"), "")
+        if message.stop_reason != "end_turn" or not text:
+            continue
+        try:
+            out[int(entry.custom_id[1:])] = Triage.model_validate_json(text)
+        except ValueError:
+            continue
+    return out
 
 
 def _dry_triage(item):

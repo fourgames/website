@@ -29,7 +29,11 @@ DATA = Path(os.environ.get("FEEDBACK_DATA_DIR") or HERE / "data")  # override fo
 SCHEMA_VERSION = 1
 
 MAX_TRIAGE_PER_RUN = 400  # bounds the first backfill; the rest is picked up next run
-RESEARCH_TRIAGE_PER_RUN = 150  # the same for each research game, on its own budget
+# Research games are sorted in batches (half price, answered within the hour, at most a day): one batch of
+# up to this many posts per game at a time, all sorted against the same open issues, so similar posts
+# may start the same issue twice; merge_duplicates joins those before the next batch goes out.
+RESEARCH_BATCH_SIZE = 500
+RESEARCH_BATCH_GIVE_UP = 26 * 3600  # a batch ends within 24 hours; one not heard from after this is dropped
 RESEARCH_CAP = 40.0  # dollars of Claude per research game; sorting stops there
 # loop.sh stops a run at FEEDBACK_RUN_LIMIT. Sorting stops this long before, so the run ends on its own
 # and what it sorted is saved (a stopped run loses the game it was on). Measured from the start.
@@ -586,7 +590,8 @@ def triage_pending(state, game, run, budget, until=None):
     failures = 0
     for item in pending:
         if budget["left"] <= 0:
-            print(f"[triage] budget used up; {len([i for i in pending if i.get('pending')])} posts wait for the next run")
+            if not budget.get("quiet"):
+                print(f"[triage] budget used up; {len([i for i in pending if i.get('pending')])} posts wait for the next run")
             break
         if time.time() > DEADLINE:
             print(f"[triage] out of time; {len([i for i in pending if i.get('pending')])} posts wait for the next run")
@@ -605,19 +610,24 @@ def triage_pending(state, game, run, budget, until=None):
             continue
         status.active("claude", "sorted a post")
         budget["left"] -= 1
-        result = t.model_dump()
-        if not result["english"].strip() or result["english"].strip() == (item.get("text") or "").strip():
-            result.pop("english")  # an English post: the dashboard shows its own text
-        # A YouTube comment about the video or the creator, not the game: kept, but joins nothing.
-        item["offTopic"] = not result.pop("about_game", True) or None
-        result["points"] = [] if item["offTopic"] else result["points"] or fallback_points(result)
-        refund_rules(item, result)
-        assign_issues(state, item, result, run)
-        item["triage"] = result
-        item["pending"] = False
-        run["triaged"].append(item["id"])
-        if t.urgency == "urgent":
-            run["urgent"].append(item["id"])
+        apply_triage(state, item, t, run)
+
+
+def apply_triage(state, item, t, run):
+    """Saves Claude's triage `t` of a post and joins it to its issues (or starts new ones)."""
+    result = t.model_dump()
+    if not result["english"].strip() or result["english"].strip() == (item.get("text") or "").strip():
+        result.pop("english")  # an English post: the dashboard shows its own text
+    # A YouTube comment about the video or the creator, not the game: kept, but joins nothing.
+    item["offTopic"] = not result.pop("about_game", True) or None
+    result["points"] = [] if item["offTopic"] else result["points"] or fallback_points(result)
+    refund_rules(item, result)
+    assign_issues(state, item, result, run)
+    item["triage"] = result
+    item["pending"] = False
+    run["triaged"].append(item["id"])
+    if t.urgency == "urgent":
+        run["urgent"].append(item["id"])
 
 
 def refund_rules(item, result):
@@ -905,6 +915,7 @@ def resort(state, game):
     state["issues"] = {}
     state["mergedAt"] = None
     state["initialized"] = False
+    state.pop("batch", None)  # its answers were sorted against the old issues
     print(f"[resort] {game['name']}: every post will be sorted again")
 
 
@@ -1668,7 +1679,7 @@ def research_run(game):
         resort(state, game)
     waiting = any(i.get("pending") and not i.get("dev") for i in state["items"].values())
     spent = (state.get("usage") or {}).get("cost", 0)
-    if not ((waiting and spent < RESEARCH_CAP) or media._due("research", app_id, RESEARCH_EVERY)):
+    if not ((waiting and (spent < RESEARCH_CAP or state.get("batch"))) or media._due("research", app_id, RESEARCH_EVERY)):
         return False
     run = {"new": [], "edited": [], "flips": [], "urgent": [], "triaged": [], "touched": set()}
     used_before = json.loads(json.dumps(triage.USAGE))
@@ -1693,12 +1704,15 @@ def research_run(game):
         author = item.get("author") or {}
         if "profile" not in author and str(author.get("id") or "").isdigit():
             author["profile"] = steam.profile_url(author["id"])
-    budget = {"left": RESEARCH_TRIAGE_PER_RUN if spent < RESEARCH_CAP else 0}
-    process_in_order(state, game, run, budget, events)
+    collect_batch(state, game, run)
+    # Patch notes are matched once the posts before them are sorted; nothing is sorted here one at a time.
+    process_in_order(state, game, run, {"left": 0, "quiet": True}, events)
+    send_batch(state, game, run)
     refresh_issues(state, game)
     state["initialized"] = not any(i.get("pending") for i in state["items"].values())
     game["pending"] = sum(1 for i in state["items"].values() if i.get("pending") and not i.get("dev"))
-    game["capped"] = bool(game["pending"]) and spent >= RESEARCH_CAP
+    game["capped"] = bool(game["pending"]) and not state.get("batch") and (state.get("usage") or {}).get("cost", 0) >= RESEARCH_CAP
+    game["sorting"] = len((state.get("batch") or {}).get("ids", [])) or None
     game["lastPost"] = max((i["created"] for i in state["items"].values() if not i.get("dev")), default=None)
     record_usage(state, used_before)
     game["claude"] = usage_summary(state)
@@ -1706,6 +1720,73 @@ def research_run(game):
     print(f"[research] {game['name']}: {len(run['new'])} new, {len(run['triaged'])} sorted, {game['pending']} waiting, "
           f"{len(state['issues'])} issues, ${(state.get('usage') or {}).get('cost', 0):.2f} so far")
     return save(path, state)
+
+
+def collect_batch(state, game, run):
+    """A research game's batch, once Claude has answered it: each post's triage is saved in the order
+    the posts were written, as if sorted one at a time. Posts with no answer stay waiting and go out
+    again in the next batch."""
+    import triage
+
+    batch = state.get("batch")
+    if not batch:
+        return
+    try:
+        results = triage.triage_batch_results(batch["id"])
+    except Exception as error:  # noqa: BLE001 - asked again next run
+        print(f"[batch] {game['name']}: {type(error).__name__}: {error}")
+        status.fail("claude", f"{triage.describe_error(error)[0]} A batch of posts waits to be collected.")
+        return
+    if results is None:
+        if now() - batch["sent"] < RESEARCH_BATCH_GIVE_UP:
+            print(f"[batch] {game['name']}: {len(batch['ids'])} posts with Claude, sent {(now() - batch['sent']) // 60} min ago")
+            return
+        print(f"[batch] {game['name']}: no answer after {RESEARCH_BATCH_GIVE_UP // 3600} h; its posts go out again")
+        state.pop("batch")
+        return
+    done = sorted(((state["items"].get(item_id), results.get(n)) for n, item_id in enumerate(batch["ids"])),
+                  key=lambda pair: pair[0]["created"] if pair[0] else 0)
+    for item, t in done:
+        if item and t and item.get("pending"):
+            apply_triage(state, item, t, run)
+    state.pop("batch")
+    status.active("claude", "sorted a batch")
+    print(f"[batch] {game['name']}: {len(results)} of {len(batch['ids'])} posts sorted")
+
+
+def send_batch(state, game, run):
+    """Sends a research game's oldest waiting posts to Claude as one batch, when none is out and the
+    game is under RESEARCH_CAP. Posts written before an update whose patch notes aren't matched yet go
+    first, on their own, so the matching sees them sorted (as process_in_order does)."""
+    import triage
+
+    spent = (state.get("usage") or {}).get("cost", 0)
+    if state.get("batch") or spent >= RESEARCH_CAP or triage.PAUSED:
+        return
+    pending = sorted((i for i in state["items"].values() if i.get("pending") and not i.get("dev")), key=lambda i: i["created"])
+    release = next((r for r in state["releases"] if not r.get("checked", True)), None)
+    if release and any(i["created"] < release["time"] for i in pending):
+        pending = [i for i in pending if i["created"] < release["time"]]
+    # No more than the money left under the cap allows, at what a post has cost this game so far.
+    sort = ((state.get("usage") or {}).get("tasks") or {}).get("sort") or {}
+    per_post = max(sort.get("cost", 0) / sort["calls"], 0.0002) * triage.BATCH_DISCOUNT if sort.get("calls") else 0.001
+    posts = pending[:max(1, min(RESEARCH_BATCH_SIZE, int((RESEARCH_CAP - spent) / per_post)))]
+    if not posts:
+        return
+    issues = open_issues(state)
+    if triage.DRY_RUN:  # no API: sorted on the spot
+        for item in posts:
+            apply_triage(state, item, triage.triage(game["name"], item, issues), run)
+        return
+    try:
+        batch_id = triage.triage_batch_send(game["name"], [(i, thread_context(state, i)) for i in posts], issues)
+    except Exception as error:  # noqa: BLE001 - sent next run
+        print(f"[batch] {game['name']}: {type(error).__name__}: {error}")
+        status.fail("claude", f"{triage.describe_error(error)[0]} {len(pending)} posts wait to be sorted.")
+        return
+    state["batch"] = {"id": batch_id, "sent": now(), "ids": [i["id"] for i in posts]}
+    save(game_path(game["appId"]), state)  # at once: a run stopped later mustn't lose the batch it paid for
+    print(f"[batch] {game['name']}: sent {len(posts)} posts ({len(pending) - len(posts)} more wait)")
 
 
 def test_discord():

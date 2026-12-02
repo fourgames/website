@@ -1187,7 +1187,7 @@ function researchStatus(g) {
   if (g.paused) return g.pending ? `paused · ${fmtNum(g.pending)} posts not sorted` : "paused";
   if (g.added && !g.status) return "added: read on the next run (within 5 min)";
   if (g.capped) return `stopped at the Claude cap · ${fmtNum(g.pending)} posts not sorted`;
-  if (g.pending) return `sorting: ${fmtNum(g.pending)} posts to go`;
+  if (g.pending) return `sorting: ${fmtNum(g.pending)} posts to go${g.sorting ? ` · ${fmtNum(g.sorting)} with Claude now` : ""}`;
   return g.lastPost ? `last player post ${ago(g.lastPost)}` : "no player posts yet";
 }
 

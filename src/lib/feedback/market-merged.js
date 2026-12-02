@@ -1519,7 +1519,7 @@ function crowdSection() {
     shown.push(crowdBars(s.years, s.rel, s.users, compact, s.partial, tip, s.q, aiYear, aiTop));
     shown.push(h("div.mm-legend",
       h("span", h("i.mm-key", { style: "background:var(--sw-3)" }), "Line: Steam's peak players (growth since " + s.years[0] + ")"),
-      h("span", h("i.mm-key", { style: "background:var(--sw-2)" }), "Dashed line: games that say they use AI"),
+      h("span", h("i.mm-key", { style: "background:var(--sw-2)" }), "Line: games that say they use AI"),
       h("span", h("i.mm-key", { style: "background:var(--sw-1)" }), "Pillar: new games a year"),
       s.q ? h("span", h("i.mm-key", { style: "background:var(--sw-1)" }), `Solid: reached ${s.qMin}+ reviews (% on top) · faded: didn't`) : null,
       null));
@@ -2275,7 +2275,7 @@ function crowdBars(years, games, players, fmt, paced, tip = () => "", found = nu
   // The AI line: games that say they use AI, on the same scale as the pillars (× the first year's games).
   const apts = ai.map((v, i) => v == null ? null : [M.left + (i + 0.5) * step, y(v / g0)]).filter(Boolean);
   if (apts.length > 1) {
-    svg.append(svgEl("polyline", { points: apts.map((q) => q.join(",")).join(" "), fill: "none", stroke: "var(--sw-2)", "stroke-width": 2.5, "stroke-dasharray": "6 4", "stroke-linejoin": "round" }));
+    svg.append(svgEl("polyline", { points: apts.map((q) => q.join(",")).join(" "), fill: "none", stroke: "var(--sw-2)", "stroke-width": 2.5, "stroke-linejoin": "round" }));
     apts.forEach(([cx, cy]) => svg.append(svgEl("circle", { cx, cy, r: 3, fill: "var(--sw-2)" })));
     const la = ai.length - 1;
     if (ai[la] != null) text({ x: M.left + (la + 0.5) * step + bw / 2 + 6, y: y(ai[la] / g0) + 4, class: "mm-axis" }, `AI ${Math.round(ai[la] / games[la] * 100)}%`);

@@ -52,7 +52,7 @@ from collections import defaultdict
 from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
-from . import cadence
+from . import cadence, insights
 from .config import DEFAULT_DB_PATH, USER_AGENT
 
 log = logging.getLogger("steamdata.market")
@@ -1116,6 +1116,11 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
         add_earn_index(games, today)
         trend = trends(games, tag_names, latest, first, past)
         godot = godot_rows(db, games)
+        try:
+            extra = insights.build(db, games, today)
+        except Exception:  # one question failing mustn't stop the market files
+            log.exception("insights failed")
+            extra = None
         discounts = launch_discounts(games, launch_day_rows(db, first) if first is not None else [], first, latest,
                                      relaunched(db) if first is not None else set())
     finally:
@@ -1135,7 +1140,8 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
                 "newAlerts": len(fresh)}
     sizes = {
         "growth": write_json(os.path.join(out_dir, "growth.json.gz"),
-                             {**growth(games, tag_names, genre_names, today, measured), "launchDiscounts": discounts}),
+                             {**growth(games, tag_names, genre_names, today, measured), "launchDiscounts": discounts,
+                              "insights": extra}),
         "games": write_json(os.path.join(out_dir, "games.json.gz"), recent_rows(games, today)),
         "godot": write_json(os.path.join(out_dir, "godot.json.gz"), {"games": godot}),
         "upcoming": write_json(os.path.join(out_dir, "upcoming.json.gz"), upcoming_rows(games, today)),

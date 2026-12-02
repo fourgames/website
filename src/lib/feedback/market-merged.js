@@ -20,6 +20,7 @@ import { gapView, topPairsWith } from "./market-gaps.js";
 import { ideasView } from "./market-ideas.js";
 import { tagsView, openWith as openTagsWith } from "./market-tags.js";
 import { priceView, priceTrends } from "./market-price.js";
+import { insightsSection } from "./market-insights.js";
 
 const DAY = 86400;
 const PREFIX = "mkv-merged-";
@@ -1454,7 +1455,7 @@ function gapBlock() {
 
 function steamView() {
   const h = C.h;
-  return h("div", crowdSection(), launchSection(), priceSection(), releasesSection(), alertsFold());
+  return h("div", crowdSection(), launchSection(), insightsSection(C, st.files.growth?.insights, { section, pct, num }), priceSection(), releasesSection(), alertsFold());
 }
 
 // A big number with a label over it and a line under it.

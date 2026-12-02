@@ -18,11 +18,17 @@ export function insightsSection(C, d, u) {
   const h = C.h, { section, pct } = u;
   const title = "Before and after launch";
   if (!d) return section(title, null, h("p.mm-note", "No numbers yet: they come with the next daily market build."));
-  const blocks = [leadBlock, demoBlock, saleBlock, langBlock, deckBlock].map((f) => {
+  const blocks = [leadBlock, demoBlock, langBlock, deckBlock].map((f) => {
     try { return f(h, d, u); } catch (e) { console.error(e); return null; }
   });
   return section(title, `Paid games of ${d.years[0]}–${d.years.at(-1)}, at least a year old (${u.num(d.games)}). A top earner is in the top 20% of its year by estimated revenue (normal: 20%). `
     + "“Against alike games” compares each group with games of the same price and number of languages, so bigger games doing more of everything doesn't count.", ...blocks);
+}
+
+// The sale lift has only weeks of data, so it sits with the other too-early numbers at the bottom.
+export function saleEarly(C, d, u) {
+  if (!d) return null;
+  try { return saleBlock(C.h, d, u); } catch (e) { console.error(e); return null; }
 }
 
 const usd = (n) => n == null ? "–" : n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e4 ? `$${Math.round(n / 1e3)}k` : `$${Math.round(n).toLocaleString("en-US")}`;

@@ -20,7 +20,7 @@ import { gapView, topPairsWith } from "./market-gaps.js";
 import { ideasView } from "./market-ideas.js";
 import { tagsView, openWith as openTagsWith } from "./market-tags.js";
 import { priceView, priceTrends } from "./market-price.js";
-import { insightsSection } from "./market-insights.js";
+import { insightsSection, saleEarly } from "./market-insights.js";
 
 const DAY = 86400;
 const PREFIX = "mkv-merged-";
@@ -1455,7 +1455,11 @@ function gapBlock() {
 
 function steamView() {
   const h = C.h;
-  return h("div", crowdSection(), launchSection(), insightsSection(C, st.files.growth?.insights, { section, pct, num }), priceSection(), releasesSection(), alertsFold());
+  const g = st.files.growth;
+  // Numbers with only weeks of data (launch discounts, the sale lift) go last, under one warning.
+  const early = section("Too early to trust", "Weeks of daily data, not years: a first look that fills in by itself. Check again in spring 2027.",
+    launchDiscounts(g?.launchDiscounts), saleEarly(C, g?.insights, { section, pct, num }));
+  return h("div", crowdSection(), launchSection(), insightsSection(C, g?.insights, { section, pct, num }), priceSection(), releasesSection(), early, alertsFold());
 }
 
 // A big number with a label over it and a line under it.
@@ -1541,7 +1545,7 @@ function launchSection() {
   return section(title, null,
     h("p.mm-big", (() => { const q = l.worstList[0].share / l.base; const part = q < 0.4 ? "about a third of" : q < 0.6 ? "about half" : `${pct(q)} of`;
       return `Above all, avoid the bad weeks: a game launched in the worst one had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best weeks are barely above normal (${pct(l.bestList[0].around)}), close to chance: any normal week does about as well.`; })()),
-    launchDays(l), launchHours(l), launchDiscounts(st.files.growth?.launchDiscounts), l.cells ? launchHeat(l) : launchCalendar(l),
+    launchDays(l), launchHours(l), l.cells ? launchHeat(l) : launchCalendar(l),
     l.cells ? fold("launch-weeks", "Week by week, with Steam's events", launchCalendar(l)) : null, fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
 }
 

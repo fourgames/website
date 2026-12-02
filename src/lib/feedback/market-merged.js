@@ -572,15 +572,21 @@ export function launchWeeks(g) {
     return p >= LAUNCH_MIN_PAID ? ks.reduce((t, k) => t + lw.top[k], 0) / p : null;
   });
   const perYear = lw.n.map((n, w) => lw.seenYears[w] ? n / lw.seenYears[w] : null);
+  const range = labels.map((_, w) => {
+    const mon = new Date(thursday + (w * 7 - 3) * DAY * 1000), sun = new Date(thursday + (w * 7 + 3) * DAY * 1000);
+    const m1 = MONTHS[mon.getUTCMonth()], m2 = MONTHS[sun.getUTCMonth()];
+    return m1 === m2 ? `${m1} ${mon.getUTCDate()}–${sun.getUTCDate()}` : `${m1} ${mon.getUTCDate()} – ${m2} ${sun.getUTCDate()}`;
+  });
   const base = lw.topShare || 0.2;
   const ranked = share.map((v, w) => [v, w]).filter(([v]) => v != null).sort((a, b) => a[0] - b[0]);
   const worst = ranked.slice(0, 3), best = ranked.slice(-3).reverse();
-  const wk = ([v, w]) => `${labels[w]} (${pct(v)})`;
+  const wk = ([v, w]) => `${range[w]} (${pct(v)})`;
+  const item = ([v, w]) => ({ week: w + 1, range: range[w], share: v, top: lw.top[w], paid: lw.paid[w], perYear: perYear[w] });
   const busy = perYear.map((v, w) => [v, w]).filter(([v]) => v != null).sort((a, b) => a[0] - b[0]);
-  const sentence = `Paid games launched the week around ${wk(worst[0])} became top earners least often, against ${pct(base)} if the week made no difference; then ${wk(worst[1])} and ${wk(worst[2])}. `
+  const sentence = `Paid games launched ${wk(worst[0])} became top earners least often, against ${pct(base)} if the week made no difference; then ${wk(worst[1])} and ${wk(worst[2])}. `
     + `The best weeks: ${wk(best[0])}, ${wk(best[1])} and ${wk(best[2])}.`;
   const busySentence = `The busiest week is ${labels[busy.at(-1)[1]]} (${num(busy.at(-1)[0])} new games a year), the quietest ${labels[busy[0][1]]} (${num(busy[0][0])}).`;
-  return { labels, share, smooth, perYear, paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
+  return { labels, range, share, smooth, perYear, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
     years: lw.years, cut: lw.cut, minAge: lw.minAge || 365, paidTotal: lw.paid.reduce((a, b) => a + b, 0) };
 }
 
@@ -1430,26 +1436,95 @@ function launchSection() {
   const h = C.h, title = "Is there a best week to launch?";
   const l = memo("launchWeeks", () => launchWeeks(st.files.growth));
   const about = fold("launch-about", "How this is worked out",
-    h("p.mm-line", "Every paid game released in " + (l ? `${l.years[0]}–${l.years.at(-1)}` : "the last three full years") + " that has been out at least a year, by the week of the year it came out (ISO weeks, Monday to Sunday; each is labeled by its Thursday in the newest year, and the dates move a few days from year to year). A top earner is in the top 20% of its own release year by the estimated lifetime revenue (built from reviews and price, see the revenue model), so Steam growing from one year to the next favours no week. "
+    h("p.mm-line", "Every paid game released in " + (l ? `${l.years[0]}–${l.years.at(-1)}` : "the last three full years") + " that has been out at least a year, by the week of the year it came out (ISO weeks, Monday to Sunday; the dates are from " + (l ? l.years.at(-1) : "the newest year") + " and move a few days from year to year). A top earner is in the top 20% of its own release year by the estimated lifetime revenue (built from reviews and price, see the revenue model), so Steam growing from one year to the next favours no week. "
       + (l ? `That meant about ${Object.values(l.cut).map(usd).join(", ")} or more for ${l.years.join(", ")}. ` : "")
       + "Steam's sales (Summer, Autumn, Winter) and Next Fest move by a week or so each year, which blurs them a little. It shows when games did well, not why: bigger studios avoid the bad weeks too."));
   if (!l) return section(title, null, h("p.mm-note", "No launch-week numbers yet: they come with the next daily market build."), about);
-  const fmt = (v) => v == null ? "–" : `${Math.round(v * 100)}%`;
-  const chart = lineChart({
-    labels: l.labels, yLabel: "Share that became top earners", fmt, indexed: false, max: 0.4,
-    series: [
-      { name: "That week", color: "var(--sw-1)", values: l.share, raw: l.paid.map((p, i) => [l.top[i], p]), rawFmt: ([t, p]) => `${num(t)} of ${num(p)}` },
-      { name: "Three weeks around it", color: "var(--sw-2)", values: l.smooth },
-      { name: "No difference", color: "var(--fb-muted)", values: l.labels.map(() => l.base) },
-    ],
-    note: `Each week has about ${num(l.paidTotal / 52)} paid games, so a week moves about ±3 points by chance alone: trust the dips more than small bumps.`,
-  });
-  const releases = lineChart({
-    labels: l.labels, yLabel: "New games a year", fmt: (v) => v == null ? "–" : num(v), indexed: false,
-    series: [{ name: "Released that week", color: "var(--sw-3)", values: l.perYear }],
-    note: "All games, free ones too, averaged over the years counted.",
-  });
-  return section(title, null, h("p.mm-big", l.sentence), chartCard(chart), h("p.mm-line", l.busySentence), chartCard(releases), about);
+  const row = (it, i, kind) => h("li.mm-lw-item", { class: `is-${kind}` },
+    h("span.mm-lw-rank", String(i + 1)),
+    h("span.mm-lw-when", h("b", it.range), h("span.mm-small", ` week ${it.week}`)),
+    h("span.mm-lw-pct", pct(it.share)),
+    h("span.mm-small.mm-lw-n", `${num(it.top)} of ${num(it.paid)} paid games · ${num(it.perYear)} releases a year`));
+  const lists = h("div.mm-lw-lists",
+    h("div", h("h3.mm-lw-h", "Best weeks to launch"), h("ol.mm-lw-list", ...l.bestList.map((it, i) => row(it, i, "best")))),
+    h("div", h("h3.mm-lw-h", "Worst weeks to launch"), h("ol.mm-lw-list", ...l.worstList.map((it, i) => row(it, i, "worst")))));
+  return section(title, null,
+    h("p.mm-big", `${pct(l.base)} of paid games become top earners. Launch in the right week and it's up to ${pct(l.bestList[0].share)}; in the wrong one ${pct(l.worstList[0].share)}.`),
+    lists, chartCard(launchChart(l)), about);
+}
+
+// Columns: new games a year that week (right axis). Line: the share that became top earners (left
+// axis), with the 20% "no difference" line and the best and worst three weeks marked.
+function launchChart(l) {
+  const h = C.h, svgEl = C.svgEl;
+  const W = 760, H = 300, M = { top: 22, right: 52, bottom: 30, left: 44 };
+  const n = l.labels.length, step = (W - M.left - M.right) / n;
+  const x = (i) => M.left + (i + 0.5) * step;
+  const sMax = 0.4, rMax = niceMax(Math.max(...l.perYear.filter((v) => v != null)) * 1.05);
+  const ys = (v) => H - M.bottom - (v / sMax) * (H - M.top - M.bottom);
+  const yr = (v) => H - M.bottom - (v / rMax) * (H - M.top - M.bottom);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "mm-svg", role: "img", "aria-label": "Share of paid games that became top earners, and new games a year, by launch week" });
+  const text = (attrs, t) => { const e = svgEl("text", attrs); e.textContent = t; svg.append(e); return e; };
+  for (let k = 0; k <= 4; k++) {
+    svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: ys((sMax / 4) * k), y2: ys((sMax / 4) * k), class: k ? "mm-grid" : "mm-base" }));
+    text({ x: M.left - 8, y: ys((sMax / 4) * k) + 4, "text-anchor": "end", class: "mm-axis" }, `${Math.round((sMax / 4) * k * 100)}%`);
+    text({ x: W - M.right + 8, y: yr((rMax / 4) * k) + 4, class: "mm-axis" }, num((rMax / 4) * k));
+  }
+  text({ x: M.left, y: 12, class: "mm-axis mm-axis-title" }, "Became top earners");
+  text({ x: W - M.right + 8, y: 12, "text-anchor": "end", class: "mm-axis mm-axis-title" }, "New games a year");
+  l.perYear.forEach((v, i) => { if (v != null) svg.append(svgEl("rect", { x: x(i) - step * 0.36, width: step * 0.72, y: yr(v), height: H - M.bottom - yr(v), rx: 1.5, fill: "var(--fb-muted)", opacity: 0.2 })); });
+  // A month name under the first week whose Thursday is in that month.
+  let prev = "";
+  l.labels.forEach((lab, i) => { const m = lab.split(" ")[0]; if (m !== prev) { prev = m; text({ x: x(i), y: H - 8, "text-anchor": "middle", class: "mm-axis" }, m); } });
+  svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: ys(l.base), y2: ys(l.base), stroke: "var(--fb-ink)", "stroke-width": 1.2, "stroke-dasharray": "5 4", opacity: 0.55 }));
+  let d = "";
+  l.share.forEach((v, i) => { if (v != null) d += `${d ? "L" : "M"}${x(i).toFixed(1)},${ys(v).toFixed(1)}`; });
+  svg.append(svgEl("path", { d, fill: "none", stroke: "var(--sw-1)", "stroke-width": 2.5, "stroke-linejoin": "round", "stroke-linecap": "round" }));
+  const mark = (it, i, color, above) => {
+    const cx = x(it.week - 1), cy = ys(it.share);
+    svg.append(svgEl("circle", { cx, cy, r: 9, fill: color, stroke: "var(--fb-card)", "stroke-width": 2 }));
+    text({ x: cx, y: cy + 4, "text-anchor": "middle", class: "mm-lw-dot" }, String(i + 1));
+  };
+  l.bestList.forEach((it, i) => mark(it, i, "var(--fb-good-text)"));
+  l.worstList.forEach((it, i) => mark(it, i, "var(--fb-negative)"));
+  const cross = svgEl("line", { y1: M.top, y2: H - M.bottom, class: "mm-cross", visibility: "hidden" });
+  svg.append(cross);
+  const tip = h("div.mm-tip", { role: "status" });
+  const legend = h("div.mm-legend",
+    h("span", h("i.mm-line-key", { style: "background:var(--sw-1)" }), "Share of paid games that became top earners"),
+    h("span", h("i.mm-key", { style: "background:var(--fb-muted);opacity:.45;border-radius:2px" }), "New games a year that week"),
+    h("span", h("i.mm-line-key", { style: "background:none;border-top:2px dashed var(--fb-ink);opacity:.55;height:0" }), `${pct(l.base)}: no difference`),
+    h("span", h("i.mm-key", { style: "background:var(--fb-good-text)" }), "Best 3"),
+    h("span", h("i.mm-key", { style: "background:var(--fb-negative)" }), "Worst 3"));
+  const table = fold("table:launchWeeks", "Data table", h("div.mm-scroll", h("table.mm-table",
+    h("thead", h("tr", h("th", "Week"), h("th", "Became top earners"), h("th", "New games a year"))),
+    h("tbody", ...l.labels.map((_, i) => h("tr", h("td", `${l.range[i]} (week ${i + 1})`),
+      h("td", l.share[i] == null ? "–" : `${pct(l.share[i])} (${num(l.top[i])} of ${num(l.paid[i])})`), h("td", num(l.perYear[i]))))))));
+  return {
+    svg, tip, legend, table,
+    note: `Each week has about ${num(l.paidTotal / 52)} paid games, so a week moves about ±3 points by chance alone: trust the deep dips more than small bumps.`,
+    attach(card) {
+      const move = (ev) => {
+        const box = svg.getBoundingClientRect();
+        const px = ((ev.clientX - box.left) / box.width) * W;
+        const i = Math.max(0, Math.min(n - 1, Math.floor((px - M.left) / step)));
+        cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+        tip.replaceChildren(h("div.mm-tip-t", `${l.range[i]} (week ${i + 1})`),
+          h("div", h("b", l.share[i] == null ? "–" : pct(l.share[i])), " became top earners", h("span.mm-tip-raw", ` · ${num(l.top[i])} of ${num(l.paid[i])}`)),
+          h("div", h("b", num(l.perYear[i])), " new games a year"));
+        tip.style.display = "block";
+        const cbox = card.getBoundingClientRect();
+        let left = box.left - cbox.left + (x(i) / W) * box.width + 14;
+        if (left + tip.offsetWidth > cbox.width - 8) left -= tip.offsetWidth + 28;
+        tip.style.left = `${Math.max(4, left)}px`;
+        tip.style.top = `${box.top - cbox.top + 10}px`;
+      };
+      const hide = () => { tip.style.display = "none"; cross.setAttribute("visibility", "hidden"); };
+      svg.addEventListener("pointermove", move);
+      svg.addEventListener("pointerdown", move);
+      svg.addEventListener("pointerleave", hide);
+    },
+  };
 }
 
 function priceSection() {
@@ -1841,6 +1916,18 @@ const CSS = `
 .mkv-merged .mm-key-zone { background: var(--sw-3); opacity: .3; border-radius: 2px; width: 12px; height: 12px; }
 .mkv-merged .mm-line-key { display: inline-block; width: 12px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; }
 .mkv-merged .mm-dash-key { background: repeating-linear-gradient(90deg, var(--fb-ink-2) 0 4px, transparent 4px 7px); }
+.mkv-merged .mm-lw-lists { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 24px; margin: 6px 0 12px; }
+.mkv-merged .mm-lw-h { font-size: 0.95rem; margin: 0 0 6px; }
+.mkv-merged .mm-lw-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.mkv-merged .mm-lw-item { display: grid; grid-template-columns: 24px 1fr auto; grid-template-rows: auto auto; column-gap: 10px; align-items: center; padding: 7px 10px; border: 1px solid var(--fb-line); border-radius: 8px; background: var(--fb-card); }
+.mkv-merged .mm-lw-rank { grid-row: span 2; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-size: 0.8rem; font-weight: 700; color: #fff; }
+.mkv-merged .mm-lw-item.is-best .mm-lw-rank { background: var(--fb-good-text); }
+.mkv-merged .mm-lw-item.is-worst .mm-lw-rank { background: var(--fb-negative); }
+.mkv-merged .mm-lw-pct { font-size: 1.15rem; font-weight: 700; text-align: right; }
+.mkv-merged .mm-lw-item.is-best .mm-lw-pct { color: var(--fb-good-text); }
+.mkv-merged .mm-lw-item.is-worst .mm-lw-pct { color: var(--fb-negative); }
+.mkv-merged .mm-lw-n { grid-column: 2 / 4; color: var(--fb-muted); }
+.mkv-merged .mm-lw-dot { font-size: 10px; font-weight: 700; fill: #fff; pointer-events: none; }
 .mkv-merged .mm-tip { display: none; position: absolute; pointer-events: none; z-index: 5; background: var(--fb-card); color: var(--fb-ink); border: 1px solid var(--fb-line); border-radius: 8px; padding: 6px 10px; font-size: 0.84rem; line-height: 1.45; box-shadow: 0 6px 20px rgba(0,0,0,0.18); max-width: 300px; }
 .mkv-merged .mm-tip-t { font-weight: 700; color: var(--fb-title); margin-bottom: 1px; }
 .mkv-merged .mm-tip-raw { color: var(--fb-muted); }

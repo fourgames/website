@@ -146,7 +146,7 @@ def id_clock(games: list) -> Callable[[int], int | None]:
     return created
 
 
-LEAD_BANDS = ((0, 30, "Under 1 month"), (30, 90, "1–3 months"), (90, 180, "3–6 months"), (180, 365, "6–12 months"),
+LEAD_BANDS = ((0, 14, "Under 2 weeks"), (14, 30, "2–4 weeks"), (30, 90, "1–3 months"), (90, 180, "3–6 months"), (180, 365, "6–12 months"),
               (365, 545, "12–18 months"), (545, 730, "18–24 months"), (730, 1095, "2–3 years"),
               (1095, None, "3 years or more"))
 LEAD_BASE = "1–3 months"   # the base the others are held against: the usual short project

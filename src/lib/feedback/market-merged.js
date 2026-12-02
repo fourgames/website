@@ -1672,7 +1672,12 @@ function launchHours(l) {
 // Steam's usual time marked. Night hours sit on a darker band. Hover a column for its numbers.
 function hoursChart(l, hours, best, steamHour) {
   const h = C.h, svgEl = C.svgEl, two = (n) => String(n).padStart(2, "0");
-  const W = 760, H = 260, M = { top: 34, right: 12, bottom: 40, left: 40 };
+  // When the biggest player regions are awake (08:00-23:59 their time), and their evening (18:00-23:59),
+  // shown as rows under the columns in the viewer's clock.
+  const REGIONS = [["US west", "America/Los_Angeles"], ["US east", "America/New_York"], ["Europe", "Europe/Berlin"], ["China", "Asia/Shanghai"]];
+  const now = new Date(), shiftOf = (tz) => Math.round((now - new Date(now.toLocaleString("en-US", { timeZone: tz }))) / 3600000);
+  const LANE = 17, LANES_TOP = 58;
+  const W = 760, H = 260 + LANES_TOP - 40 + REGIONS.length * LANE + 6, M = { top: 34, right: 12, bottom: LANES_TOP + REGIONS.length * LANE + 6, left: 70 };
   const step = (W - M.left - M.right) / 24, x = (i) => M.left + i * step;
   const max = Math.max(0.3, ...hours.map((v) => v.share || 0)) * 1.08;
   const y = (v) => H - M.bottom - (v / max) * (H - M.top - M.bottom);
@@ -1704,7 +1709,18 @@ function hoursChart(l, hours, best, steamHour) {
     if (i % 3 === 0) text({ x: x(i) + step / 2, y: H - M.bottom + 16, "text-anchor": "middle", class: "mm-axis" }, `${two(v.lh)}:00`);
   });
   text({ x: x(steamHour) + step / 2, y: H - M.bottom + 32, "text-anchor": "middle", class: "mm-hrs-lbl" }, "▲ Steam's usual time");
-  return h("div.mm-chart", svg, tip, h("p.mm-small.mm-tight", "Each column is an hour of your day; the number on top is the % of paid games launched then that became top earners. Darker band: night where you are."));
+  REGIONS.forEach(([name, tz], r) => {
+    const sh = shiftOf(tz), yy = H - M.bottom + LANES_TOP - 8 + r * LANE;
+    text({ x: M.left - 6, y: yy + 11, "text-anchor": "end", class: "mm-axis" }, name);
+    for (let i = 0; i < 24; i++) {
+      const zh = (i - sh + 48) % 24;
+      if (zh < 8) continue;
+      const rect = svgEl("rect", { x: x(i) + 1, y: yy, width: step - 2, height: LANE - 4, rx: 2, fill: "var(--sw-1)", opacity: zh >= 18 ? 0.75 : 0.3 });
+      const t = svgEl("title"); t.textContent = `${name}: ${two(zh)}:00 there${zh >= 18 ? " (evening, when most people play)" : " (awake)"}`; rect.append(t);
+      svg.append(rect);
+    }
+  });
+  return h("div.mm-chart", svg, tip, h("p.mm-small.mm-tight", "Each column is an hour of your day; the number on top is the % of paid games launched then that became top earners. Darker band: night where you are. The rows underneath show when each big player region is awake (light) and in its evening, when most people play (dark)."));
 }
 
 // The seven days of the week, Monday first: how often paid games launched that day became top earners,

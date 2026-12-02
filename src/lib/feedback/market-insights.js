@@ -14,7 +14,9 @@
 const GOOD = 0.03;
 const SWEET_STEP = 0.15;   // a longer lead time adding less than this many "× as likely" is past the sweet spot   // a matched gap this big (3 points) is shown as a real difference, in colour
 
+let svgEl = null;
 export function insightsSection(C, d, u) {
+  svgEl = C.svgEl;
   const h = C.h, { section, pct } = u;
   const title = "Before and after launch";
   if (!d) return section(title, null, h("p.mm-note", "No numbers yet: they come with the next daily market build."));
@@ -84,16 +86,66 @@ function nthBlock(h, d, { pct, num }) {
   const ok = b.filter((x) => x.n >= 100 && x.times != null);
   const peak = ok.length ? ok.reduce((a, x) => (x.times > a.times ? x : a)) : null;
   const one = r.sizes[0], four = r.sizes.filter((s, i) => i >= 3).reduce((a, s) => a + s.devs, 0);
+  const ord = (k) => /^\d+$/.test(k) ? k + (["th", "st", "nd", "rd"][(k % 100 > 10 && k % 100 < 14) ? 0 : Math.min(+k % 10, 4) % 4] || "th") + " game" : k + " games";
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "Do developers get better with each game?"),
-    peak ? h("p.mm-line", h("b", `Yes, up to a point: the ${peak.key.toLowerCase()} did best. `),
+    peak ? h("p.mm-line", h("b", `Yes, up to a point: the ${ord(peak.key)} did best. `),
       `${times(peak.times)} to be a top earner as an alike 1st game, and the median game made ${usd(peak.median)} against ${usd(first.median)} for a 1st game. `
       + "After about ten games it drops again: those are mostly studios putting out many quick games.") : null,
     h("p.mm-line", `${pct(one.share)} of the ${num(r.developers)} developers on Steam released only one game. ${num(four)} (${pct(four / r.developers)}) got to four or more.`),
-    cards(h, b, pct, num, first.key, "as a 1st game", peak?.key),
-    h("div.mm-legend", ...r.sizes.map((s) => h("span", `${s.key}: ${num(s.devs)} developers (${pct(s.share)})`))),
+    nthTowers(h, b, peak, pct, num, ord),
+    h("div.mm-legend",
+      h("span", h("i.mm-key", { style: "background:var(--sw-3)" }), "1.15× or more as likely to be a top earner as an alike 1st game"),
+      h("span", h("i.mm-key", { style: "background:var(--fb-muted)" }), "About the same"),
+      h("span", h("i.mm-key", { style: "background:var(--fb-negative)" }), "Less likely (0.87× or less)"),
+      h("span", "Bar height: median game's estimated revenue · ★ best with 100+ games")),
+    h("h4.mm-disc-h", "How many games do developers release?"),
+    devTowers(h, r.sizes, pct, num),
     h("p.mm-small", "Counted per developer (the first one listed), all its released games in order, free ones too. "
       + "Developers who reached their 4th game are partly the ones whose first games went well enough to keep going, so this mixes learning with who stays."));
+}
+
+// Towers: one per game number, height = the median game's money, colour = × against alike 1st games.
+function nthTowers(h, rows, peak, pct, num, ord) {
+  const W = 760, H = 230, M = { top: 30, right: 8, bottom: 34, left: 8 };
+  const max = Math.max(...rows.map((r) => r.median || 0)) * 1.15 || 1;
+  const n = rows.length, step = (W - M.left - M.right) / n;
+  const y = (v) => H - M.bottom - (v / max) * (H - M.top - M.bottom);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "mm-svg", role: "img", "aria-label": "Median game revenue by which of its developer's games it was" });
+  const text = (a, t) => { const e = svgEl("text", a); e.textContent = t; svg.append(e); return e; };
+  text({ x: M.left, y: 12, class: "mm-axis mm-axis-title" }, "Median game, by which of the developer's games it was");
+  svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: H - M.bottom, y2: H - M.bottom, class: "mm-base" }));
+  rows.forEach((r, i) => {
+    const cx = M.left + (i + 0.5) * step, v = r.median || 0;
+    const fill = r.times == null ? "var(--fb-muted)" : r.times >= 1.15 ? "var(--sw-3)" : r.times <= 0.87 ? "var(--fb-negative)" : "var(--fb-muted)";
+    const rect = svgEl("rect", { x: cx - step * 0.36, width: step * 0.72, y: y(v), height: H - M.bottom - y(v), rx: 2, fill, opacity: r.n < 100 ? 0.4 : 0.85 });
+    const t = svgEl("title");
+    t.textContent = `${ord(r.key)}: median ${usd(r.median)}, ${pct(r.share)} top earners, ${i ? (times(r.times) || "–") + " as an alike 1st game" : "the base"} · ${num(r.n)} games`;
+    rect.append(t); svg.append(rect);
+    text({ x: cx, y: y(v) - 5, "text-anchor": "middle", class: "mm-axis" }, (r === peak ? "★ " : "") + usd(r.median));
+    text({ x: cx, y: H - M.bottom + 14, "text-anchor": "middle", class: "mm-axis" }, r.key);
+    text({ x: cx, y: H - M.bottom + 27, "text-anchor": "middle", class: "mm-axis" }, pct(r.share));
+  });
+  return h("div.mm-chart", svg, h("p.mm-small.mm-tight", "Under each tower: the game number, then the share of top earners. Faded: under 100 games."));
+}
+
+// Towers: how many developers released 1, 2, 3... games.
+function devTowers(h, sizes, pct, num) {
+  const W = 760, H = 170, M = { top: 22, right: 8, bottom: 22, left: 8 };
+  const max = Math.max(...sizes.map((s) => s.devs)) * 1.15 || 1;
+  const n = sizes.length, step = (W - M.left - M.right) / n;
+  const y = (v) => H - M.bottom - (v / max) * (H - M.top - M.bottom);
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "mm-svg", role: "img", "aria-label": "Developers by how many games they released" });
+  const text = (a, t) => { const e = svgEl("text", a); e.textContent = t; svg.append(e); return e; };
+  svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: H - M.bottom, y2: H - M.bottom, class: "mm-base" }));
+  sizes.forEach((s, i) => {
+    const cx = M.left + (i + 0.5) * step;
+    const rect = svgEl("rect", { x: cx - step * 0.3, width: step * 0.6, y: y(s.devs), height: H - M.bottom - y(s.devs), rx: 2, fill: i ? "var(--sw-1)" : "var(--fb-muted)", opacity: 0.85 });
+    const t = svgEl("title"); t.textContent = `${s.key}: ${num(s.devs)} developers`; rect.append(t); svg.append(rect);
+    text({ x: cx, y: y(s.devs) - 5, "text-anchor": "middle", class: "mm-axis" }, `${num(s.devs)} (${pct(s.share)})`);
+    text({ x: cx, y: H - 6, "text-anchor": "middle", class: "mm-axis" }, s.key);
+  });
+  return h("div.mm-chart", svg);
 }
 
 function demoBlock(h, d, { pct, num }) {

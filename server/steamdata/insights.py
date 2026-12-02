@@ -166,8 +166,8 @@ def lead_time(rows: list[tuple[Any, bool]], created: Callable[[int], int | None]
 
 # --- 1b. Which game of the developer's ------------------------------------------------------------------
 
-NTH_BANDS = ((1, 1, "1st game"), (2, 2, "2nd game"), (3, 3, "3rd game"), (4, 5, "4th–5th"), (6, 9, "6th–9th"),
-             (10, 19, "10th–19th"), (20, None, "20th or later"))
+# Each game number on its own up to the 12th, then wider steps where games get few.
+NTH_BANDS = tuple((k, k, str(k)) for k in range(1, 13)) + ((13, 19, "13–19"), (20, 49, "20–49"), (50, None, "50+"))
 DEV_SIZES = ((1, 1, "1 game"), (2, 2, "2 games"), (3, 3, "3 games"), (4, 5, "4–5 games"), (6, 10, "6–10 games"),
              (11, None, "11 or more"))
 

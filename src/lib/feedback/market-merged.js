@@ -1557,6 +1557,16 @@ function launchSection() {
 // with its dates and how often paid games launched then became top earners. Weeks clearly below the
 // baseline say Avoid, clearly above it Good; the rest stay plain so the two stand out. Under each
 // week, the Steam sales, Next Fests and holidays that fell in it.
+// Months by the median game against the middle month's median: Avoid at 87% of it or less, Good at 105% or more.
+const MONTH_AVOID = 0.87, MONTH_GOOD = 1.05;
+function monthKinds(l) {
+  if (!l.months) return null;
+  const meds = l.months.map((m) => m.median).filter((v) => v != null).sort((a, b) => a - b);
+  if (meds.length < 12) return null;
+  const ref = (meds[5] + meds[6]) / 2;
+  return { ref, kinds: l.months.map((m) => m.median == null ? "" : m.median <= ref * MONTH_AVOID ? "avoid" : m.median >= ref * MONTH_GOOD ? "good" : "") };
+}
+const monthTag = (k) => k ? C.h("span.mm-cal-tag.is-top", { class: `is-${k}` }, k === "good" ? "★ Good month" : "⚠ Avoid month") : null;
 const GOOD_BY = 3, AVOID_BY = 3;  // whole points from the baseline, on the rounded % shown: Good 23%+, Avoid 17% and under
 function launchCalendar(l) {
   const h = C.h, evs = launchEvents(l.years), yrs = l.years.length;
@@ -1581,8 +1591,9 @@ function launchCalendar(l) {
       ...LANES.map(([, name, color]) => h("span.mm-cal-ev", h("i", { style: `background:${color}` }), name))),
     h("div.mm-cal", ...months.map((weeks, mi) => {
       const mo = l.months?.[mi];
-      return h("div.mm-cal-month",
-        h("div.mm-cal-name", full[mi]),
+      const mk = monthKinds(l)?.kinds[mi] || "";
+      return h("div.mm-cal-month", { class: mk ? `is-${mk}` : null },
+        h("div.mm-cal-name", full[mi], monthTag(mk)),
         mo ? h("div.mm-cal-sum", { title: `Games released in ${full[mi]}: ${num(mo.top)} of ${num(mo.paid)} paid games became top earners; ${num(mo.perYear)} new games a year. Median: the middle paid game's estimated lifetime earnings.` },
           h("span", "Top earners ", h("b", { class: `is-${kind(mo.share) || "plain"}` }, pct(mo.share))),
           h("span", "Median game ", h("b", money(mo.median)))) : null,
@@ -1655,18 +1666,21 @@ function launchHeat(l) {
   const known = STEAM_EVENTS.filter(([lane, , a]) => lane === "sale" && a.startsWith(String(Y))).map(([, n]) => n);
   const full = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const wdName = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-  const steps = [-0.1, -0.05, 0, 0.05, 0.1];
+  const steps = [-0.1, -0.05, 0, 0.05, 0.1], mks = monthKinds(l);
   return h("div.mm-hm-wrap",
     h("h3.mm-lw-h", `${Y}, day by day`),
     h("p.mm-line", `Each day is coloured by how paid games launched on that weekday around that date did in ${l.years[0]}–${l.years.at(-1)}. `,
       h("b", "Green: more top earners than normal. Red: fewer. "), "Hover a day for its numbers."),
+    mks ? h("p.mm-line", "Months go by what the typical (median) game launched in them earned: ", h("b", "⚠ Avoid month"),
+      ` when it's ${Math.round((1 - MONTH_AVOID) * 100)}% or more below a typical month ($${num(Math.round(mks.ref))}), `, h("b", "★ Good month"), ` when it's ${Math.round((MONTH_GOOD - 1) * 100)}% or more above.`) : null,
     h("div.mm-cal-legend",
       h("span.mm-hm-scale", ...steps.map((st2) => h("span.mm-hm-sw", { style: `background:${heatColor(base + st2, base)}` }, pct(base + st2)))),
       ...LANES.map(([, name, color]) => h("span.mm-cal-ev", h("i", { style: `background:${color}` }), name))),
     h("div.mm-hm", ...full.map((mname, m) => {
       const mo = l.months?.[m], days = new Date(Date.UTC(Y, m + 1, 0)).getUTCDate(), lead = (new Date(Date.UTC(Y, m, 1)).getUTCDay() + 6) % 7;
-      return h("div.mm-hm-month",
-        h("div.mm-cal-name", mname),
+      const mk = mks?.kinds[m] || "";
+      return h("div.mm-hm-month", { class: mk ? `is-${mk}` : null },
+        h("div.mm-cal-name", mname, monthTag(mk)),
         mo ? h("div.mm-cal-sum", h("span", "Top earners ", h("b", pct(mo.share))), h("span", "Median game ", h("b", "$" + num(mo.median)))) : null,
         h("div.mm-hm-grid",
           ...wdName.map((n) => h("span.mm-hm-wd", n.slice(0, 2))),
@@ -2199,6 +2213,9 @@ const CSS = `
 .mkv-merged .mm-hm-wrap { margin: 18px 0 10px; }
 .mkv-merged .mm-hm { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 8px 0; }
 .mkv-merged .mm-hm-month { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 10px; }
+.mkv-merged .mm-hm-month.is-avoid, .mkv-merged .mm-cal-month.is-avoid { border: 2px solid var(--fb-negative); }
+.mkv-merged .mm-hm-month.is-good, .mkv-merged .mm-cal-month.is-good { border: 2px solid var(--fb-good-text); }
+.mkv-merged .mm-cal-name .mm-cal-tag { margin-left: 8px; vertical-align: 2px; }
 .mkv-merged .mm-hm-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
 .mkv-merged .mm-hm-wd { font-size: 0.7rem; color: var(--fb-muted); text-align: center; font-weight: 600; }
 .mkv-merged .mm-hm-d { position: relative; aspect-ratio: 1; border-radius: 5px; font-size: 0.74rem; display: flex; align-items: flex-start; justify-content: center; padding-top: 3px; color: var(--fb-ink); cursor: default; }

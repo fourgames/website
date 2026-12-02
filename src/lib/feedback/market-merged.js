@@ -1660,6 +1660,7 @@ function launchHours(l) {
   const def = l.hours[10], worst = ok.reduce((a, b) => (b.share < a.share ? b : a));
   return h("div.mm-hrs-wrap",
     h("h3.mm-lw-h", "What time of day?"),
+    h("p.mm-line", h("b", `Safest pick: ${two((best.from + 1) % 24)}:00 your time`), ", the middle of the best three hours, so launching an hour early or late still lands well. "),
     h("p.mm-line", `Games that went live ${two(best.from)}:00–${two(best.to)}:59 your time (${two(best.pf)}:00 Pacific onwards) became top earners most often (${pct(best.v)}). `
       + `Steam's usual time, 10:00 Pacific, is ${two(local(10))}:00 your time (${pct(def.share)}). The worst hour was ${two(worst.lh)}:00 (${pct(worst.share)}). `
       + "Big studios and publishers launch at Steam's standard morning time, so part of this is who launches when."),
@@ -1710,6 +1711,13 @@ function hoursChart(l, hours, best, steamHour) {
     bar.addEventListener("pointerleave", () => { tip.textContent = idle; });
     svg.append(bar);
     if (v.share != null) text({ x: x(i) + step / 2, y: top - 4, "text-anchor": "middle", class: "mm-hrs-pct" }, String(Math.round(v.share * 100)));
+    // The safest hour: the middle of the best three, a good hour on each side, so a slip either way still lands well.
+    if (i === (best.from + 1) % 24) {
+      svg.append(svgEl("rect", { x: x(i) + step * 0.12 - 2, y: top - 2, width: step * 0.76 + 4, height: H - M.bottom - top + 2, rx: 4, fill: "none", stroke: "var(--fb-good-text)", "stroke-width": 2.5 }));
+      // Inside the column, written upwards: above it sits the "Best" label and the % number.
+      const mid = (top + H - M.bottom) / 2;
+      text({ x: x(i) + step / 2 + 4, y: mid, "text-anchor": "middle", class: "mm-hrs-safe", transform: `rotate(-90 ${x(i) + step / 2} ${mid})` }, "★ SAFEST");
+    }
     if (i % 3 === 0) text({ x: x(i) + step / 2, y: H - M.bottom + 16, "text-anchor": "middle", class: "mm-axis" }, `${two(v.lh)}:00`);
   });
   text({ x: x(steamHour) + step / 2, y: H - M.bottom + 32, "text-anchor": "middle", class: "mm-hrs-lbl" }, "▲ Steam's usual time");
@@ -2425,6 +2433,7 @@ const CSS = `
 .mkv-merged .mm-days-wrap { margin: 18px 0 10px; }
 .mkv-merged .mm-hrs-wrap { margin: 18px 0 10px; }
 .mkv-merged .mm-hrs-read { margin: 4px 0 0; font-size: 0.88rem; font-weight: 600; min-height: 1.4em; }
+.mkv-merged .mm-hrs-safe { font-size: 11px; font-weight: 800; fill: #fff; letter-spacing: 0.5px; }
 .mkv-merged .mm-hrs-med { font-size: 10px; fill: var(--fb-ink); }
 .mkv-merged .mm-hrs-med.is-top { fill: var(--fb-good-text); font-weight: 700; }
 .mkv-merged .mm-hrs-med.is-low { fill: var(--fb-negative); }

@@ -1566,7 +1566,7 @@ const MONTH_WEAK = 0.9, MONTH_STRONG = 1.1, MONTH_MIN_PAID = 200;
 const MONTH_KINDS = {
   avoid: ["avoid", "⚠ Avoid", "Weak every year"],
   weak: ["avoid", "⚠ Often weak", "Weak most years"],
-  stable: ["good", "✓ Stable", "At or above a typical month every year"],
+  stable: ["good", "✓ Stable good", "At or above a typical month every year"],
   good: ["good", "★ Often good", "Strong most years"],
 };
 function monthKinds(l) {
@@ -1697,7 +1697,7 @@ function launchHeat(l) {
     mks ? h("p.mm-line", `Months go by what the typical (median) game launched in them earned, checked year by year (${l.years.join(", ")}): `,
       h("b", "⚠ Avoid"), ` = more than ${Math.round((1 - MONTH_WEAK) * 100)}% below a typical month every year, `,
       h("b", "⚠ Often weak"), " = most years, ",
-      h("b", "✓ Stable"), " = at or above a typical month every year, ",
+      h("b", "✓ Stable good"), " = at or above a typical month every year, ",
       h("b", "★ Often good"), ` = ${Math.round((MONTH_STRONG - 1) * 100)}%+ above in most years. Hover a month for each year.`) : null,
     h("div.mm-cal-legend",
       h("span.mm-hm-scale", ...steps.map((st2) => h("span.mm-hm-sw", { style: `background:${heatColor(base + st2, base)}` }, pct(base + st2)))),

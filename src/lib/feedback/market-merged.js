@@ -600,9 +600,15 @@ const STEAM_EVENTS = [
   ["sale", "Winter", "2024-12-19", "2025-01-02"],
   ["sale", "Spring", "2025-03-13", "2025-03-20"], ["sale", "Summer", "2025-06-26", "2025-07-10"], ["sale", "Autumn", "2025-09-29", "2025-10-06"],
   ["sale", "Winter", "2025-12-18", "2026-01-05"],
+  ["sale", "Spring", "2026-03-19", "2026-03-26"], ["sale", "Summer", "2026-06-25", "2026-07-09"], ["sale", "Autumn", "2026-10-01", "2026-10-08"],
+  ["sale", "Black Friday", "2026-11-26", "2026-11-30"], ["sale", "Winter", "2026-12-17", "2027-01-04"],
+  ["sale", "Spring", "2027-03-18", "2027-03-25"], ["sale", "Summer", "2027-06-24", "2027-07-08"],
   ["fest", "Feb", "2023-02-06", "2023-02-13"], ["fest", "June", "2023-06-19", "2023-06-26"], ["fest", "Oct", "2023-10-09", "2023-10-16"],
   ["fest", "Feb", "2024-02-05", "2024-02-12"], ["fest", "June", "2024-06-10", "2024-06-17"], ["fest", "Oct", "2024-10-14", "2024-10-21"],
   ["fest", "Feb", "2025-02-24", "2025-03-03"], ["fest", "June", "2025-06-09", "2025-06-16"], ["fest", "Oct", "2025-10-13", "2025-10-20"],
+  ["fest", "Feb", "2026-02-23", "2026-03-02"], ["fest", "June", "2026-06-15", "2026-06-22"], ["fest", "Oct", "2026-10-19", "2026-10-26"],
+  // February 2027 was cancelled (Steamworks, Nov 30 2026): no Next Fest that month.
+  ["fest", "June", "2027-06-14", "2027-06-21"],
 ];
 const LUNAR_NEW_YEAR = { 2022: "02-01", 2023: "01-22", 2024: "02-10", 2025: "01-29", 2026: "02-17", 2027: "02-06", 2028: "01-26", 2029: "02-13", 2030: "02-03" };
 const LANES = [["sale", "Steam sale", "var(--fb-negative)"], ["fest", "Next Fest", "var(--sw-4)"], ["holiday", "Holidays", "var(--sw-5)"]];
@@ -1505,7 +1511,42 @@ function launchSection() {
     h("div", h("h3.mm-lw-h", "Worst weeks to launch"), h("ol.mm-lw-list", ...l.worstList.map((it, i) => row(it, i, "worst")))));
   return section(title, null,
     h("p.mm-big", `${pct(l.base)} of paid games become top earners. Launch in the right week and it's up to ${pct(l.bestList[0].share)}; in the wrong one ${pct(l.worstList[0].share)}.`),
-    lists, chartCard(launchChart(l)), about);
+    lists, launchCalendar(l), fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
+}
+
+// The year as twelve month boxes, like a wall calendar: a row per week (in the month of its Thursday)
+// with its dates, how often paid games launched then became top earners (green above the 20% baseline,
+// red below), and the Steam sales, Next Fests and holidays that fell in it.
+function launchCalendar(l) {
+  const h = C.h, evs = launchEvents(l.years), yrs = l.years.length;
+  const rank = new Map([...l.bestList.map((it, i) => [it.week - 1, ["best", i + 1]]), ...l.worstList.map((it, i) => [it.week - 1, ["worst", i + 1]])]);
+  const tint = (v) => {
+    if (v == null) return "";
+    const d = v - l.base, k = d >= 0 ? Math.min(1, d / 0.05) : Math.min(1, -d / 0.1);
+    return `background: color-mix(in srgb, ${d >= 0 ? "var(--fb-good-text)" : "var(--fb-negative)"} ${Math.round(8 + 40 * k)}%, transparent)`;
+  };
+  const chips = (w) => LANES.flatMap(([key, , color]) => [...evs.lanes[key][w]].map(([nm, ys]) => h("span.mm-cal-chip", {
+    style: `border-color:${color};opacity:${(0.45 + 0.55 * ys.size / yrs).toFixed(2)}`,
+    title: `${nm}: ${[...ys].sort().join(", ")}${ys.size < yrs ? ` (${ys.size} of the ${yrs} years)` : ""}`,
+  }, SHORT[nm] || nm.replace(" Next Fest", " Fest"))));
+  const months = MONTHS.map((m) => ({ m, weeks: [] }));
+  l.labels.forEach((lab, w) => months[MONTHS.indexOf(lab.split(" ")[0])].weeks.push(w));
+  const full = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  return h("div",
+    h("div.mm-legend.mm-cal-legend",
+      h("span", h("i.mm-key", { style: "background:color-mix(in srgb, var(--fb-good-text) 45%, transparent);border-radius:3px" }), `more top earners than ${pct(l.base)}`),
+      h("span", h("i.mm-key", { style: "background:color-mix(in srgb, var(--fb-negative) 45%, transparent);border-radius:3px" }), "fewer"),
+      ...LANES.map(([, name, color]) => h("span", h("i.mm-key", { style: `background:none;border:2px solid ${color};border-radius:3px` }), name))),
+    h("div.mm-cal", ...months.map(({ m, weeks }, mi) => h("div.mm-cal-month",
+      h("div.mm-cal-name", full[mi]),
+      ...weeks.map((w) => {
+        const r = rank.get(w);
+        return h("div.mm-cal-week", { style: tint(l.share[w]), title: `${l.range[w]} (week ${w + 1}): ${l.share[w] == null ? "too few games" : `${pct(l.share[w])} became top earners, ${num(l.top[w])} of ${num(l.paid[w])}`}; ${num(l.perYear[w])} new games a year` },
+          h("span.mm-cal-when", l.range[w], h("span.mm-cal-n", `${num(l.perYear[w])} new/yr`)),
+          h("span.mm-cal-pct", r ? h("span.mm-lw-rank.mm-cal-rank", { class: `is-${r[0]}` }, String(r[1])) : null, l.share[w] == null ? "–" : pct(l.share[w])),
+          h("span.mm-cal-chips", ...chips(w)));
+      })))),
+    evs.missing.length ? h("p.mm-small", `Steam's sale dates for ${evs.missing.join(", ")} aren't in the list yet.`) : null);
 }
 
 // Columns: new games a year that week (right axis). Line: the share that became top earners (left
@@ -1548,7 +1589,7 @@ function launchChart(l) {
       let j = i; const names = new Map();
       while (j < 52 && cells[j].size) { for (const [nm, ys] of cells[j]) names.set(nm, (names.get(nm) || 0) + ys.size); j++; }
       const top = [...names].sort((a, b) => b[1] - a[1])[0][0];
-      const label = SHORT[top] || top.replace(" Sale", "").replace(" Next Fest", "");
+      const label = SHORT[top] || top.replace(" Sale", "").replace(" Next Fest", "").replace("Black Friday", "Black Fri");
       text({ x: (x(i) + x(j - 1)) / 2, y: y0 + 10, "text-anchor": "middle", class: "mm-lw-lane" }, label);
       i = j;
     }
@@ -2010,6 +2051,19 @@ const CSS = `
 .mkv-merged .mm-lw-item.is-best .mm-lw-pct { color: var(--fb-good-text); }
 .mkv-merged .mm-lw-item.is-worst .mm-lw-pct { color: var(--fb-negative); }
 .mkv-merged .mm-lw-n { grid-column: 2 / 4; color: var(--fb-muted); }
+.mkv-merged .mm-cal { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin: 6px 0 10px; }
+.mkv-merged .mm-cal-month { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 8px 8px 6px; }
+.mkv-merged .mm-cal-name { font-weight: 700; font-size: 0.92rem; margin: 0 2px 5px; }
+.mkv-merged .mm-cal-week { display: grid; grid-template-columns: 96px 46px 1fr; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; margin-bottom: 3px; font-size: 0.8rem; }
+.mkv-merged .mm-cal-when { display: flex; flex-direction: column; line-height: 1.2; font-weight: 600; white-space: nowrap; }
+.mkv-merged .mm-cal-n { font-weight: 400; font-size: 0.7rem; color: var(--fb-muted); }
+.mkv-merged .mm-cal-pct { font-weight: 700; font-size: 0.92rem; display: flex; align-items: center; gap: 4px; }
+.mkv-merged .mm-cal-rank { width: 17px; height: 17px; font-size: 0.68rem; flex: none; }
+.mkv-merged .mm-lw-rank.is-best { background: var(--fb-good-text); }
+.mkv-merged .mm-lw-rank.is-worst { background: var(--fb-negative); }
+.mkv-merged .mm-cal-chips { display: flex; flex-wrap: wrap; gap: 3px; justify-content: flex-end; }
+.mkv-merged .mm-cal-chip { font-size: 0.66rem; line-height: 1.3; padding: 0 5px; border: 1.5px solid; border-radius: 4px; white-space: nowrap; }
+.mkv-merged .mm-cal-legend { margin-top: 4px; }
 .mkv-merged .mm-lw-lane { font-size: 10px; font-weight: 600; fill: var(--fb-ink); pointer-events: none; }
 .mkv-merged .mm-lw-dot { font-size: 10px; font-weight: 700; fill: #fff; pointer-events: none; }
 .mkv-merged .mm-tip { display: none; position: absolute; pointer-events: none; z-index: 5; background: var(--fb-card); color: var(--fb-ink); border: 1px solid var(--fb-line); border-radius: 8px; padding: 6px 10px; font-size: 0.84rem; line-height: 1.45; box-shadow: 0 6px 20px rgba(0,0,0,0.18); max-width: 300px; }

@@ -268,3 +268,6 @@ def test_launch_weeks_top_earners_per_release_year():
     # The top 20% of each year are March games, though later years earn more overall.
     assert sum(lw["top"]) == 4 + 4 + 2 and lw["top"][xmas] == 0
     assert lw["n"][march] == 31 and lw["median"][xmas] == 55
+    months = lw["months"]
+    assert months["n"][2] == 31 and months["paid"][2] == 30 and months["top"][2] == 10
+    assert months["paid"][11] == 20 and months["top"][11] == 0 and months["median"][11] == 55

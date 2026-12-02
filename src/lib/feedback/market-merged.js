@@ -586,7 +586,12 @@ export function launchWeeks(g) {
   const sentence = `Paid games launched ${wk(worst[0])} became top earners least often, against ${pct(base)} if the week made no difference; then ${wk(worst[1])} and ${wk(worst[2])}. `
     + `The best weeks: ${wk(best[0])}, ${wk(best[1])} and ${wk(best[2])}.`;
   const busySentence = `The busiest week is ${labels[busy.at(-1)[1]]} (${num(busy.at(-1)[0])} new games a year), the quietest ${labels[busy[0][1]]} (${num(busy[0][0])}).`;
-  return { labels, range, share, smooth, perYear, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
+  // Per calendar month of the release date (older files have no months: null).
+  const mo = lw.months ? MONTHS.map((_, m) => ({
+    share: lw.months.paid[m] >= LAUNCH_MIN_PAID ? lw.months.top[m] / lw.months.paid[m] : null,
+    median: lw.months.median[m], paid: lw.months.paid[m], top: lw.months.top[m], perYear: lw.months.n[m] / lw.years.length,
+  })) : null;
+  return { labels, range, share, smooth, perYear, months: mo, median: lw.median, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
     years: lw.years, cut: lw.cut, minAge: lw.minAge || 365, paidTotal: lw.paid.reduce((a, b) => a + b, 0) };
 }
 
@@ -1536,12 +1541,15 @@ function launchCalendar(l) {
     h("div.mm-legend.mm-cal-legend",
       h("span", h("i.mm-key", { style: "background:color-mix(in srgb, var(--fb-good-text) 45%, transparent);border-radius:3px" }), `more top earners than ${pct(l.base)}`),
       h("span", h("i.mm-key", { style: "background:color-mix(in srgb, var(--fb-negative) 45%, transparent);border-radius:3px" }), "fewer"),
-      ...LANES.map(([, name, color]) => h("span", h("i.mm-key", { style: `background:none;border:2px solid ${color};border-radius:3px` }), name))),
+      ...LANES.map(([, name, color]) => h("span", h("i.mm-key", { style: `background:none;border:2px solid ${color};border-radius:3px` }), name)),
+      l.months ? h("span", "Each month: its share of top earners and the median paid game's estimated lifetime earnings") : null),
     h("div.mm-cal", ...months.map(({ m, weeks }, mi) => h("div.mm-cal-month",
-      h("div.mm-cal-name", full[mi]),
+      h("div.mm-cal-head", h("span.mm-cal-name", full[mi]), l.months?.[mi] ? h("span.mm-cal-sum", {
+        title: `Games released in ${full[mi]}: ${num(l.months[mi].top)} of ${num(l.months[mi].paid)} paid games became top earners; the median paid game earns about ${l.months[mi].median == null ? "–" : usd(l.months[mi].median)} over its lifetime (estimated). ${num(l.months[mi].perYear)} new games a year.`,
+      }, h("b", { style: tint(l.months[mi].share) }, pct(l.months[mi].share)), h("span.mm-cal-med", `median ${l.months[mi].median == null ? "–" : "$" + num(l.months[mi].median)}`)) : null),
       ...weeks.map((w) => {
         const r = rank.get(w);
-        return h("div.mm-cal-week", { style: tint(l.share[w]), title: `${l.range[w]} (week ${w + 1}): ${l.share[w] == null ? "too few games" : `${pct(l.share[w])} became top earners, ${num(l.top[w])} of ${num(l.paid[w])}`}; ${num(l.perYear[w])} new games a year` },
+        return h("div.mm-cal-week", { style: tint(l.share[w]), title: `${l.range[w]} (week ${w + 1}): ${l.share[w] == null ? "too few games" : `${pct(l.share[w])} became top earners, ${num(l.top[w])} of ${num(l.paid[w])}`}; median paid game ${l.median?.[w] == null ? "–" : usd(l.median[w])}; ${num(l.perYear[w])} new games a year` },
           h("span.mm-cal-when", l.range[w], h("span.mm-cal-n", `${num(l.perYear[w])} new/yr`)),
           h("span.mm-cal-pct", r ? h("span.mm-lw-rank.mm-cal-rank", { class: `is-${r[0]}` }, String(r[1])) : null, l.share[w] == null ? "–" : pct(l.share[w])),
           h("span.mm-cal-chips", ...chips(w)));
@@ -2053,7 +2061,11 @@ const CSS = `
 .mkv-merged .mm-lw-n { grid-column: 2 / 4; color: var(--fb-muted); }
 .mkv-merged .mm-cal { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 10px; margin: 6px 0 10px; }
 .mkv-merged .mm-cal-month { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 8px 8px 6px; }
-.mkv-merged .mm-cal-name { font-weight: 700; font-size: 0.92rem; margin: 0 2px 5px; }
+.mkv-merged .mm-cal-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin: 0 2px 5px; }
+.mkv-merged .mm-cal-name { font-weight: 700; font-size: 0.92rem; }
+.mkv-merged .mm-cal-sum { display: flex; align-items: baseline; gap: 6px; font-size: 0.8rem; }
+.mkv-merged .mm-cal-sum b { padding: 0 6px; border-radius: 4px; font-size: 0.86rem; }
+.mkv-merged .mm-cal-med { color: var(--fb-muted); }
 .mkv-merged .mm-cal-week { display: grid; grid-template-columns: 96px 46px 1fr; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; margin-bottom: 3px; font-size: 0.8rem; }
 .mkv-merged .mm-cal-when { display: flex; flex-direction: column; line-height: 1.2; font-weight: 600; white-space: nowrap; }
 .mkv-merged .mm-cal-n { font-weight: 400; font-size: 0.7rem; color: var(--fb-muted); }

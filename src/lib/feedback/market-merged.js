@@ -1518,10 +1518,10 @@ function crowdSection() {
     });
     shown.push(crowdBars(s.years, s.rel, s.users, compact, s.partial, tip, s.q, aiYear, aiTop));
     shown.push(h("div.mm-legend",
-      h("span", h("i.mm-key", { style: "background:var(--sw-1)" }), "Line: Steam's peak players (growth since " + s.years[0] + ")"),
-      h("span", h("i.mm-key", { style: "background:var(--sw-4)" }), "Dashed line: games that say they use AI"),
-      h("span", h("i.mm-key", { style: "background:var(--fb-muted)" }), "Pillar: new games a year"),
-      s.q ? h("span", h("i.mm-key", { style: "background:var(--fb-text);opacity:.55" }), `Solid: reached ${s.qMin}+ reviews (% on top) · faded: didn't`) : null,
+      h("span", h("i.mm-key", { style: "background:var(--sw-3)" }), "Line: Steam's peak players (growth since " + s.years[0] + ")"),
+      h("span", h("i.mm-key", { style: "background:var(--sw-2)" }), "Dashed line: games that say they use AI"),
+      h("span", h("i.mm-key", { style: "background:var(--sw-1)" }), "Pillar: new games a year"),
+      s.q ? h("span", h("i.mm-key", { style: "background:var(--sw-1)" }), `Solid: reached ${s.qMin}+ reviews (% on top) · faded: didn't`) : null,
       null));
     if (s.partial) shown.push(h("p.mm-small", `${s.years.at(-1)} is still going: its pillar is this year's pace for a whole year (${num(s.sofar)} out so far). Where a pillar rises over the players line, games grew faster than players. Point at a pillar for its numbers.`));
     folds.push(fold("crowd-chart", "Growth chart and sources",
@@ -2256,8 +2256,8 @@ function crowdBars(years, games, players, fmt, paced, tip = () => "", found = nu
     const total = gx[i];
     const f = found?.[i] != null ? found[i] / g0 : 0;                                   // games with 10+ reviews
     let lo = 0;
-    seg(x, lo, lo + f, "var(--fb-muted)", 1 * fade); lo += f;                          // reached 10+ reviews
-    seg(x, lo, total, "var(--fb-muted)", 0.45 * fade);                                  // the rest
+    seg(x, lo, lo + f, "var(--sw-1)", 0.9 * fade); lo += f;                          // reached 10+ reviews
+    seg(x, lo, total, "var(--sw-1)", 0.3 * fade);                                  // the rest
     // One hover target over the whole pillar with every number.
     const hit = svgEl("rect", { x, width: bw, y: y(total), height: H - M.bottom - y(total), rx: 2, fill: "transparent", stroke: "var(--fb-border, rgba(255,255,255,.15))" });
     const t = svgEl("title");
@@ -2275,15 +2275,15 @@ function crowdBars(years, games, players, fmt, paced, tip = () => "", found = nu
   // The AI line: games that say they use AI, on the same scale as the pillars (× the first year's games).
   const apts = ai.map((v, i) => v == null ? null : [M.left + (i + 0.5) * step, y(v / g0)]).filter(Boolean);
   if (apts.length > 1) {
-    svg.append(svgEl("polyline", { points: apts.map((q) => q.join(",")).join(" "), fill: "none", stroke: "var(--sw-4)", "stroke-width": 2.5, "stroke-dasharray": "6 4", "stroke-linejoin": "round" }));
-    apts.forEach(([cx, cy]) => svg.append(svgEl("circle", { cx, cy, r: 3, fill: "var(--sw-4)" })));
+    svg.append(svgEl("polyline", { points: apts.map((q) => q.join(",")).join(" "), fill: "none", stroke: "var(--sw-2)", "stroke-width": 2.5, "stroke-dasharray": "6 4", "stroke-linejoin": "round" }));
+    apts.forEach(([cx, cy]) => svg.append(svgEl("circle", { cx, cy, r: 3, fill: "var(--sw-2)" })));
     const la = ai.length - 1;
     if (ai[la] != null) text({ x: M.left + (la + 0.5) * step + bw / 2 + 6, y: y(ai[la] / g0) + 4, class: "mm-axis" }, `AI ${Math.round(ai[la] / games[la] * 100)}%`);
   }
   // The players line: through the middle of each pillar, so it bends year to year.
   const pts = px.map((v, i) => v == null ? null : `${M.left + (i + 0.5) * step},${y(v)}`).filter(Boolean);
-  svg.append(svgEl("polyline", { points: pts.join(" "), fill: "none", stroke: "var(--sw-1)", "stroke-width": 2.5, "stroke-linejoin": "round" }));
-  px.forEach((v, i) => { if (v != null) svg.append(svgEl("circle", { cx: M.left + (i + 0.5) * step, cy: y(v), r: 3, fill: "var(--sw-1)" })); });
+  svg.append(svgEl("polyline", { points: pts.join(" "), fill: "none", stroke: "var(--sw-3)", "stroke-width": 2.5, "stroke-linejoin": "round" }));
+  px.forEach((v, i) => { if (v != null) svg.append(svgEl("circle", { cx: M.left + (i + 0.5) * step, cy: y(v), r: 3, fill: "var(--sw-3)" })); });
   const li = n - 1, lx = M.left + (li + 0.5) * step + bw / 2 + 6;
   text({ x: lx, y: y(gx[li]) + 4, class: "mm-axis" }, `×${gx[li].toFixed(1)} games`);
   if (px[li] != null) text({ x: lx, y: y(px[li]) + 4, class: "mm-axis" }, `×${px[li].toFixed(1)} players`);

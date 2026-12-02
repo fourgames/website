@@ -1858,7 +1858,7 @@ function launchHeat(l) {
     h("div.mm-cal-legend",
       h("span.mm-hm-scale", ...steps.map((st2) => h("span.mm-hm-sw", { style: `background:${heatColor(base + st2, base)}` }, pct(base + st2)))),
       ...LANES.map(([, name, color]) => h("span.mm-cal-ev", h("i", { style: `background:${color}` }), name)),
-      h("span.mm-cal-tag.is-good.is-top", { title: "Good, and the same weekday a week before and after is good too, with no Steam sale or Next Fest that day: a launch that slips a week still lands well." }, "★ Safe day")),
+      h("span.mm-cal-tag.is-good.is-top", { title: "Good, and the same weekday a week before and after is good too, with no Steam sale or Next Fest that day: a launch that slips a week still lands well. Each day already pools three weeks of launches, so the neighbours overlap: read it as a steady stretch, not three separate proofs." }, "★ Safe day")),
     h("div.mm-hm", ...full.map((mname, m) => {
       const mo = l.months?.[m], days = new Date(Date.UTC(Y, m + 1, 0)).getUTCDate(), lead = (new Date(Date.UTC(Y, m, 1)).getUTCDay() + 6) % 7;
       const mk = mks?.kinds[m];

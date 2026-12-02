@@ -131,8 +131,9 @@ def topic_pages(url, first_reply_page):
         time.sleep(0.5)
 
 
-def ingest(state, game, run):
-    """New threads, new replies, and edits to the posts on the pages it reads."""
+def ingest(state, game, run, deadline=None):
+    """New threads, new replies, and edits to the posts on the pages it reads. Past `deadline` (a
+    time.time()), it stops between threads; the rest are read next run."""
     app_id = game["appId"]
     try:
         owner, forums = subforums(app_id)
@@ -158,7 +159,7 @@ def ingest(state, game, run):
         topics.sort(key=lambda t: t["lastPost"])  # oldest activity first, so the watermark can follow
         done = 0
         for topic in topics:
-            if budget <= 0:
+            if budget <= 0 or (deadline and time.time() > deadline):
                 break
             known = threads.get(topic["id"], {}).get("replies", 0)
             try:

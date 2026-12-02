@@ -33,7 +33,10 @@ MAX_TRIAGE_PER_RUN = 400  # bounds the first backfill; the rest is picked up nex
 # up to this many posts per game at a time, all sorted against the same open issues, so similar posts
 # may start the same issue twice; merge_duplicates joins those before the next batch goes out.
 RESEARCH_BATCH_SIZE = 500
-RESEARCH_BATCH_GIVE_UP = 26 * 3600  # a batch ends within 24 hours; one not heard from after this is dropped
+RESEARCH_BATCH_GIVE_UP = 26 * 3600
+# A research game's forum reading stops after this long (a big game's threads can take an hour), so
+# every game gets its turn and its batch goes out; the rest of its threads are read next run.
+RESEARCH_FORUM_TIME = 600  # a batch ends within 24 hours; one not heard from after this is dropped
 RESEARCH_CAP = 40.0  # dollars of Claude per research game; sorting stops there
 # loop.sh stops a run at FEEDBACK_RUN_LIMIT. Sorting stops this long before, so the run ends on its own
 # and what it sorted is saved (a stopped run loses the game it was on). Measured from the start.
@@ -1697,7 +1700,7 @@ def research_run(game):
     # A demo's players too, like your own games' (often out before the game is).
     if game.get("demo"):
         record_players(state, game, game["demo"]["appId"], "demoPlayers")
-    discussions.ingest(state, game, run)
+    discussions.ingest(state, game, run, min(DEADLINE, time.time() + RESEARCH_FORUM_TIME))
     community.record_achievements(state, game)
     # Only the profile link: looking up thousands of names and avatars isn't worth the requests.
     for item in state["items"].values():

@@ -1593,11 +1593,12 @@ function launchDays(l) {
     h("p.mm-line", `Paid games launched on a ${names[best[1]]} became top earners most often (${pct(best[0])}), on a ${names[worst[1]]} least often (${pct(worst[0])}). `
       + "Part of it is who launches when: bigger studios pick the same days, so it shows when games did well, not only why."),
     h("div.mm-days", ...l.days.map((d, i) => {
-      const k = kind(d.share);
+      const k = kind(d.share), top = i === best[1] ? "best" : i === worst[1] ? "worst" : "";
       return h("div.mm-day", { class: k ? `is-${k}` : null, title: `${names[i]}: ${num(d.top)} of ${num(d.paid)} paid games became top earners. ${pct(d.ofAll)} of all releases.` },
         h("div.mm-day-name", names[i]),
         h("div.mm-day-pct", d.share == null ? "–" : pct(d.share)),
-        k ? h("span.mm-cal-tag", { class: `is-${k}` }, k === "good" ? "Good" : "Avoid") : h("span.mm-small", "normal"),
+        top ? h("span.mm-cal-tag.is-top", { class: top === "best" ? "is-good" : "is-avoid" }, top === "best" ? "★ Best day" : "⚠ Worst day")
+          : k ? h("span.mm-cal-tag", { class: `is-${k}` }, k === "good" ? "Good" : "Avoid") : h("span.mm-small", "normal"),
         h("div.mm-small", `Median game $${num(d.median)}`),
         h("div.mm-small", `${pct(d.ofAll)} of releases`));
     })));

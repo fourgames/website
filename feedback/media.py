@@ -228,6 +228,12 @@ def _due(source, app_id, every):
     return now() - _cache.get(f"{source}:{app_id}", 0) >= every
 
 
+def _last(source, app_id):
+    """When it last ran (0: never)."""
+    _due(source, app_id, 0)  # loads the cache
+    return _cache.get(f"{source}:{app_id}", 0)
+
+
 def _ran(source, app_id):
     _cache[f"{source}:{app_id}"] = now()
     CACHE.parent.mkdir(exist_ok=True)

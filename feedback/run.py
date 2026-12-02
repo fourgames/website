@@ -31,6 +31,11 @@ SCHEMA_VERSION = 1
 MAX_TRIAGE_PER_RUN = 400  # bounds the first backfill; the rest is picked up next run
 RESEARCH_TRIAGE_PER_RUN = 150  # the same for each research game, on its own budget
 RESEARCH_CAP = 40.0  # dollars of Claude per research game; sorting stops there
+# loop.sh stops a run at FEEDBACK_RUN_LIMIT. Sorting stops this long before, so the run ends on its own
+# and what it sorted is saved (a stopped run loses the game it was on). Measured from the start.
+STARTED = time.time()
+RUN_LIMIT = int(os.environ.get("FEEDBACK_RUN_LIMIT") or 1500)
+DEADLINE = STARTED + RUN_LIMIT - max(300, RUN_LIMIT // 5)
 CLUSTER_LEVELS = [3, 5, 10, 25, 50, 100, 250, 500]
 URGENCY = ["low", "medium", "high", "urgent"]
 DAY = 86400
@@ -583,6 +588,9 @@ def triage_pending(state, game, run, budget, until=None):
         if budget["left"] <= 0:
             print(f"[triage] budget used up; {len([i for i in pending if i.get('pending')])} posts wait for the next run")
             break
+        if time.time() > DEADLINE:
+            print(f"[triage] out of time; {len([i for i in pending if i.get('pending')])} posts wait for the next run")
+            break
         try:
             t = triage.triage(game["name"], item, open_issues(state), thread_context(state, item))
         except Exception as error:  # noqa: BLE001 - leave it pending and try again next run
@@ -917,6 +925,9 @@ def merge_duplicates(state, game):
     status.active("claude", "checked issues")
     number = lambda issue_id: int(issue_id[1:])
     for group in groups:
+        # An issue can be named in two groups; once merged by the first, the second is skipped.
+        if any(i not in state["issues"] for i in group["ids"]) or len(set(group["ids"])) < 2:
+            continue
         # Issues started by the same post were sorted apart on purpose, with the whole post in view.
         founders = [state["issues"][i]["items"][0] for i in group["ids"]]
         if len(set(founders)) < len(founders):
@@ -1446,12 +1457,22 @@ def full_run(part="all"):
             index["changedAt"] = now()
         save(DATA / "index.json", index)
     if part != "own":
+        import media
+
         summary = load(RESEARCH_INDEX, None) or {"games": load(DATA / "index.json", {}).get("research", [])}
         summary["games"] = research_games(summary["games"])
-        for game in summary["games"]:
-            if not game.get("paused") and research_run(game):
+        save(RESEARCH_INDEX, summary)  # a game just added shows as looked up at once
+        # The game that waited longest goes first, so when time runs out it's a different game that waits
+        # each run, and a new one never waits behind all the others.
+        for game in sorted(summary["games"], key=lambda g: media._last("research", g["appId"])):
+            if game.get("paused"):
+                continue
+            if time.time() > DEADLINE:
+                print(f"[research] out of time: {game['name']} waits for the next run")
+                continue
+            if research_run(game):
                 changed.append(game["name"])
-        save(RESEARCH_INDEX, summary)
+            save(RESEARCH_INDEX, summary)  # after each game, so a stopped run still shows what it did
     print(f"[run] changed: {', '.join(changed) or 'nothing'}")
 
 

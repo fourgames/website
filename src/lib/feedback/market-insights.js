@@ -78,11 +78,17 @@ function demoBlock(h, d, { pct, num }) {
   const answer = !from ? "Not clearly: games with a demo did about as well as alike games without one."
     : `Yes, if it's out ${from.key.replace(" before", "").toLowerCase()} before launch or earlier: ${times(from.times)} to be a top earner as an alike game without one, up to ${times(Math.max(...b.slice(1).map((x) => x.times || 0)))}.`
       + (soon.times != null && soon.times < 0.95 ? ` A demo out ${soon.key.replace(" before", "").toLowerCase()} before launch did worse than none (${soon.times.toFixed(1)}×).` : "");
+  // Sweet spot: the first step out from launch that gets within 0.05× of the best; earlier adds nothing.
+  const timed = b.slice(1).filter((x) => x.times != null && x.n >= 100);
+  const top = timed.length ? Math.max(...timed.map((x) => x.times)) : null;
+  const sweet = from && top != null ? timed.find((x) => x.times >= top - 0.05) : null;
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "Does a demo help?"),
     h("p.mm-line", h("b", answer.split(": ")[0] + ": "), answer.split(": ").slice(1).join(": ")),
+    sweet ? h("p.mm-line", h("b", `★ Sweet spot: ${sweet.key.replace(" before", "").toLowerCase()} before launch. `),
+      `${times(sweet.times)} to be a top earner as an alike game without a demo. Earlier adds nothing more.`) : null,
     h("p.mm-line", `Median game: ${usd(early.median)} with a demo out ${early.key.toLowerCase()} before launch, ${usd(none.median)} with no demo.`),
-    cards(h, b, pct, num, "No demo", "with no demo"),
+    cards(h, b, pct, num, "No demo", "with no demo", sweet?.key),
     h("p.mm-small", "When the demo was set up comes from its app id, like above (to within a few weeks), which can be earlier than the demo went public. Next Fest isn't recorded per game yet, so it can't be split out. Games with an early demo are often bigger projects too."));
 }
 

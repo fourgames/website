@@ -50,6 +50,7 @@ import time
 import urllib.request
 from collections import defaultdict
 from typing import Any, Iterable
+from zoneinfo import ZoneInfo
 
 from . import cadence
 from .config import DEFAULT_DB_PATH, USER_AGENT
@@ -254,7 +255,8 @@ class Game:
                  "earn",           # the earn index: rev as a percentile among paid games out the same fortnight
                  "players_recent",  # the most players in a day over the last 28 days (None: no samples)
                  "players_now", "players_before",  # average daily peak in the demand windows
-                 "demo")           # its demos' traction (dict) for games with followed demos
+                 "demo",           # its demos' traction (dict) for games with followed demos
+                 "release_hour")   # the hour it went live, Pacific time (Steam's clock); None: no time stored
 
     def __init__(self, **values: Any):
         for name in self.__slots__:
@@ -283,6 +285,18 @@ def first_release(release_ts: int | None, original_ts: int | None) -> int | None
     return min(stamps) // DAY if stamps else None
 
 
+PACIFIC = ZoneInfo("America/Los_Angeles")
+
+
+def release_hour(release_ts: int | None, original_ts: int | None) -> int | None:
+    """The hour (0-23, Pacific time, as Steam schedules releases) of the first release. Steam stores the
+    moment a game went live; a stamp at exactly midnight UTC is a date with no time, so None."""
+    stamps = [t for t in (release_ts, original_ts) if t]
+    if not stamps or min(stamps) % DAY == 0:
+        return None
+    return datetime.datetime.fromtimestamp(min(stamps), PACIFIC).hour
+
+
 def connect(db_path: str) -> sqlite3.Connection:
     db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=30)
     db.row_factory = sqlite3.Row
@@ -307,6 +321,7 @@ def read_games(db: sqlite3.Connection) -> list[Game]:
             appid=r["appid"], name=r["name"] or f"App {r['appid']}",
             # The first release: a game that left Early Access counts from when it first came out.
             release_day=first_release(r["release_ts"], r["original_release_ts"]),
+            release_hour=release_hour(r["release_ts"], r["original_release_ts"]),
             coming_soon=bool(r["coming_soon"]), early_access=bool(r["early_access"]),
             is_free=bool(r["is_free"]), reviews=r["reviews"] or 0, positive_pct=r["positive_pct"],
             price=full_price, tags=tuple(ids.setdefault(t, t) for t in _json_list(r["tags"])[:ROW_TAGS] if isinstance(t, int)),
@@ -488,6 +503,8 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
     d_n, d_paid, d_top, d_revs = [0] * 7, [0] * 7, [0] * 7, [[] for _ in range(7)]
     # And per week and weekday together (index week * 7 + weekday), for the day-by-day calendar.
     c_paid, c_top = [0] * 364, [0] * 364
+    # And per hour of the day it went live (Pacific time), for "what time?".
+    h_n, h_paid, h_top, h_revs = [0] * 24, [0] * 24, [0] * 24, [[] for _ in range(24)]
     # And per release year and month, to see whether a month is good or bad every year or only once.
     ym_revs: dict[int, list[list[float]]] = {y: [[] for _ in range(12)] for y in years}
     revs: list[list[float]] = [[] for _ in range(52)]
@@ -504,13 +521,16 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
         seen[w].add(y)
         m_n[date.month - 1] += 1
         d_n[wd - 1] += 1
+        hour = getattr(g, "release_hour", None)
+        if hour is not None:
+            h_n[hour] += 1
         if g.rev is not None:
-            picked.append((y, w, date.month - 1, wd - 1, g.rev))
+            picked.append((y, w, date.month - 1, wd - 1, g.rev, hour))
     by_year: dict[int, list[float]] = defaultdict(list)
-    for y, _, _, _, rev in picked:
+    for y, _, _, _, rev, _ in picked:
         by_year[y].append(rev)
     cut = {y: sorted(v)[int(len(v) * (1 - LAUNCH_TOP))] for y, v in by_year.items() if v}
-    for y, w, m, d, rev in picked:
+    for y, w, m, d, rev, hour in picked:
         paid[w] += 1
         top[w] += rev >= cut[y]
         revs[w].append(rev)
@@ -521,6 +541,10 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
         d_top[d] += rev >= cut[y]
         d_revs[d].append(rev)
         ym_revs[y][m].append(rev)
+        if hour is not None:
+            h_paid[hour] += 1
+            h_top[hour] += rev >= cut[y]
+            h_revs[hour].append(rev)
         c_paid[w * 7 + d] += 1
         c_top[w * 7 + d] += rev >= cut[y]
     return {
@@ -529,6 +553,7 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
         "cut": {str(y): _round_money(c) for y, c in sorted(cut.items())},
         "months": {"n": m_n, "paid": m_paid, "top": m_top, "median": [_round_money(_median(v)) for v in m_revs]},
         "cells": {"paid": c_paid, "top": c_top},
+        "hours": {"n": h_n, "paid": h_paid, "top": h_top, "median": [_round_money(_median(v)) for v in h_revs]},
         "monthYears": {"paid": [[len(v) for v in ym_revs[y]] for y in years],
                        "median": [[_round_money(_median(v)) for v in ym_revs[y]] for y in years]},
         "weekdays": {"n": d_n, "paid": d_paid, "top": d_top, "median": [_round_money(_median(v)) for v in d_revs]},

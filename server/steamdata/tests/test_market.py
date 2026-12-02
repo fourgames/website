@@ -249,6 +249,14 @@ def test_steam_users_from_records_and_the_feed(tmp_path, monkeypatch):
     assert (values, kinds) == ([50_000_000], ["measured"])
 
 
+def test_release_hour_is_pacific_and_skips_dates_without_a_time():
+    # 2024-07-04 17:00 UTC is 10:00 in Seattle (summer time); 2024-01-04 18:00 UTC is 10:00 (winter).
+    assert market.release_hour(1720112400, None) == 10
+    assert market.release_hour(1704391200, None) == 10
+    assert market.release_hour(1704326400, None) is None  # exactly midnight UTC: a date, no time
+    assert market.release_hour(1720112400, 1704391200) == 10  # the first release counts
+
+
 def test_launch_weeks_top_earners_per_release_year():
     day = lambda y, m, d: (datetime.date(y, m, d) - datetime.date(1970, 1, 1)).days
     today = day(2026, 6, 1)
@@ -275,6 +283,7 @@ def test_launch_weeks_top_earners_per_release_year():
     days = lw["weekdays"]
     assert days["n"] == [0, 10, 10, 11, 20, 0, 0] and days["paid"] == [0, 10, 10, 10, 20, 0, 0]
     assert days["top"] == [0, 4, 0, 4, 2, 0, 0]
+    assert sum(lw["hours"]["n"]) == 0  # these games have no release time
     my = lw["monthYears"]
     assert my["paid"][0][2] == 10 and my["paid"][2][11] == 0 and my["median"][1][11] == 55
     cells = lw["cells"]

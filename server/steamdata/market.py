@@ -503,6 +503,7 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
     d_n, d_paid, d_top, d_revs = [0] * 7, [0] * 7, [0] * 7, [[] for _ in range(7)]
     # And per week and weekday together (index week * 7 + weekday), for the day-by-day calendar.
     c_paid, c_top = [0] * 364, [0] * 364
+    c_revs: list[list[float]] = [[] for _ in range(364)]
     # And per hour of the day it went live (Pacific time), for "what time?".
     h_n, h_paid, h_top, h_revs = [0] * 24, [0] * 24, [0] * 24, [[] for _ in range(24)]
     # And per release year and month, to see whether a month is good or bad every year or only once.
@@ -547,12 +548,20 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
             h_revs[hour].append(rev)
         c_paid[w * 7 + d] += 1
         c_top[w * 7 + d] += rev >= cut[y]
+        c_revs[w * 7 + d].append(rev)
+    # The median game per day of the calendar, pooled like its colour: that weekday, a week either side.
+    c_median = []
+    for i in range(364):
+        w, d = divmod(i, 7)
+        pool = [r for k in (w - 1, w, w + 1) for r in c_revs[(k % 52) * 7 + d]]
+        c_median.append(_round_money(_median(pool)) if len(pool) >= 60 else None)
     return {
         "years": years, "seenYears": [len(s) for s in seen], "n": n, "paid": paid, "top": top,
         "median": [_round_money(_median(v)) for v in revs], "topShare": LAUNCH_TOP, "minAge": LAUNCH_MIN_AGE,
         "cut": {str(y): _round_money(c) for y, c in sorted(cut.items())},
         "months": {"n": m_n, "paid": m_paid, "top": m_top, "median": [_round_money(_median(v)) for v in m_revs]},
-        "cells": {"paid": c_paid, "top": c_top},
+        "cells": {"paid": c_paid, "top": c_top, "median": c_median},
+        "allMedian": _round_money(_median([p[4] for p in picked])),
         "hours": {"n": h_n, "paid": h_paid, "top": h_top, "median": [_round_money(_median(v)) for v in h_revs]},
         "monthYears": {"paid": [[len(v) for v in ym_revs[y]] for y in years],
                        "median": [[_round_money(_median(v)) for v in ym_revs[y]] for y in years]},
@@ -569,6 +578,8 @@ DISCOUNT_BANDS = ((0, 0, "No discount"), (1, 19, "10–19%"), (20, 29, "20–29%
 DISCOUNT_MAX = 40
 # The same comparison within full-price groups (cents), so a game is held against games priced like it.
 DISCOUNT_PRICES = ((0, 400, "Under $4"), (400, 800, "$4–7.99"), (800, 1500, "$8–14.99"), (1500, None, "$15 and up"))
+# And the common exact prices our games use or might, as their own rows.
+DISCOUNT_EXACT = (499, 799)
 DISCOUNT_DAYS = 7      # reviews counted this many days after launch
 DISCOUNT_HIT = 10      # "took off": at least this many reviews by then
 
@@ -632,6 +643,10 @@ def launch_discounts(games: list[Game], rows: list[tuple], first: int | None, la
             part = [g for g in games if g.price and g.price >= lo and (hi is None or g.price < hi)]
             sub = launch_discounts(part, rows, first, latest, skip, split=False)
             by_price.append({"label": label, "bands": [{"n": b["n"], "took": b["took"]} for b in sub["bands"]]})
+        for cents in DISCOUNT_EXACT:
+            sub = launch_discounts([g for g in games if g.price == cents], rows, first, latest, skip, split=False)
+            by_price.append({"label": f"${cents / 100:.2f} exactly", "exact": True,
+                             "bands": [{"n": b["n"], "took": b["took"]} for b in sub["bands"]]})
     return {"byPrice": by_price, "days": DISCOUNT_DAYS, "hit": DISCOUNT_HIT, "since": first, "games": total,
             "bands": [{"label": b["label"], "n": b["n"],
                        "share": round(b["n"] / total, 3) if total else None,

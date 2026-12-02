@@ -600,7 +600,7 @@ export function launchWeeks(g) {
   // Per day of the week, Monday first (older files have none: null).
   const wd = lw.weekdays, wdTotal = wd ? wd.n.reduce((a, b) => a + b, 0) : 0;
   const days = wd ? wd.paid.map((p, d) => ({ share: p >= LAUNCH_MIN_PAID ? wd.top[d] / p : null, median: wd.median[d], paid: p, top: wd.top[d], ofAll: wd.n[d] / wdTotal })) : null;
-  return { labels, range, share, smooth, perYear, months: mo, days, cells: lw.cells || null,
+  return { labels, range, share, smooth, perYear, months: mo, days, cells: lw.cells || null, allMedian: lw.allMedian ?? null,
     hours: lw.hours?.paid ? lw.hours.paid.map((p, i) => ({ share: p >= LAUNCH_MIN_PAID ? lw.hours.top[i] / p : null, median: lw.hours.median[i], paid: p, top: lw.hours.top[i] })) : null, monthYears: lw.monthYears || null, median: lw.median, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
     years: lw.years, cut: lw.cut, minAge: lw.minAge || 365, paidTotal: lw.paid.reduce((a, b) => a + b, 0) };
 }
@@ -1806,7 +1806,7 @@ function discountByPrice(d) {
       h("tbody", ...d.byPrice.map((row) => {
         const ok = row.bands.filter((b) => b.n >= DISC_CELL_MIN && b.took != null);
         const top = ok.length ? Math.max(...ok.map((b) => b.took)) : null;
-        return h("tr", h("th", row.label), ...row.bands.map((b) => {
+        return h("tr", { class: row.exact ? "is-exact" : null }, h("th", row.label), ...row.bands.map((b) => {
           const few = b.n < DISC_CELL_MIN || b.took == null;
           return h("td", { class: !few && top - b.took < 0.03 ? "is-good" : null, title: `${num(b.n)} games` },
             few ? h("span.mm-small", b.n ? `few (${b.n})` : "–") : pct(b.took));
@@ -1879,6 +1879,13 @@ function launchHeat(l) {
         h("span.mm-cal-tag", { class: k ? `is-${k}` : null }, say)),
       h("p.mm-hm-card-p", x.v == null ? "Too few games launched around this date to say."
         : `${num(x.t)} of ${num(x.p)} paid games launched on a ${fullWd[wd]} within a week of this date became top earners (${l.years[0]}–${l.years.at(-1)}). Normal is ${pct(base)}.`),
+      // Money first: what the median game launched then earned, against the median game of any day.
+      (() => { const med = l.cells?.median?.[w * 7 + wd];
+        if (med == null) return null;
+        const vs = l.allMedian ? Math.round((med / l.allMedian - 1) * 100) : null;
+        return h("div.mm-hm-card-money", h("div", "Median game launched then: ", h("b.mm-hm-card-usd", "$" + num(med))),
+          vs == null ? null : h("div", `Normal is $${num(l.allMedian)}: `, h("b", { class: vs > 0 ? "is-up" : vs < 0 ? "is-down" : null }, vs === 0 ? "the same" : `${vs > 0 ? "+" : "−"}${Math.abs(vs)}%`)));
+      })(),
       x.v == null ? null : h("div.mm-hm-card-facts",
         h("div", `Against normal (${pct(base)}): `, gap(x.v, base)),
         wk?.share != null ? h("div", `Against a typical ${fullWd[wd]} (${pct(wk.share)}): `, gap(x.v, wk.share)) : null,
@@ -2254,13 +2261,17 @@ const CSS = `
 .mkv-merged .mm-small { color: var(--fb-muted); font-size: 0.86rem; margin: 6px 0 8px; max-width: 80ch; }
 .mkv-merged .mm-tight { margin: 4px 0 0; }
 .mkv-merged .mm-inline-note { margin: 0; }
-.mkv-merged .mm-hm-card-facts .is-up { color: var(--fb-good-text); }
+.mkv-merged .mm-hm-card-facts .is-up, .mkv-merged .mm-hm-card-money .is-up { color: var(--fb-good-text); }
+.mkv-merged .mm-hm-card-money { margin: 6px 0; font-size: 0.9rem; }
+.mkv-merged .mm-hm-card-usd { font-size: 1.15rem; }
+.mkv-merged .mm-hm-card-money .is-down { color: var(--fb-negative); }
 .mkv-merged .mm-hm-card-facts .is-down { color: var(--fb-negative); }
 .mkv-merged .mm-disc-price { margin-top: 12px; }
 .mkv-merged .mm-disc-h { margin: 0 0 6px; font-size: 0.95rem; }
 .mkv-merged .mm-disc-t { width: 100%; border-collapse: separate; border-spacing: 3px; font-size: 0.85rem; }
 .mkv-merged .mm-disc-t th { text-align: left; font-weight: 600; color: var(--fb-muted); padding: 4px 6px; }
 .mkv-merged .mm-disc-t td { text-align: center; padding: 6px; border-radius: 6px; background: var(--fb-card); border: 1px solid var(--fb-line); font-weight: 600; }
+.mkv-merged .mm-disc-t tr.is-exact th { color: var(--fb-ink); }
 .mkv-merged .mm-disc-t td.is-good { background: color-mix(in srgb, var(--fb-good-text) 22%, var(--fb-card)); border-color: var(--fb-good-text); color: var(--fb-good-text); }
 .mkv-merged .mm-weak { border-left: 3px solid var(--fb-negative); background: color-mix(in srgb, var(--fb-negative) 10%, transparent); padding: 8px 12px; border-radius: 6px; margin: 6px 0 10px; }
 .mkv-merged .mm-note { color: var(--fb-ink-2); padding: 10px 0; }

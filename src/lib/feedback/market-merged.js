@@ -1665,7 +1665,12 @@ function launchDays(l) {
 // launched on that weekday, within a week either side of that date, became top earners in the counted
 // years (the same weekday across three weeks: about 300 games a day, so the colours aren't noise).
 // Steam's sales, Next Fests and holidays of that year sit as dots under the day.
-const HEAT_MIN = 60, HEAT_SPAN = 0.1;  // fewest games for a colour; how far from normal is full colour
+const HEAT_MIN = 60, HEAT_SPAN = 0.1;
+const EVENT_NOTE = {
+  sale: "Steam sale: players shop discounts, so new full-price games get less attention",
+  fest: "Next Fest: the store is full of free demos, and players are trying those",
+  holiday: "holiday: many players are away, busy or spending elsewhere",
+};  // fewest games for a colour; how far from normal is full colour
 function heatYear() { const t = new Date(today() * DAY * 1000); return t.getUTCFullYear() + (t.getUTCMonth() >= 8 ? 1 : 0); }
 function heatColor(v, base) {
   if (v == null) return "var(--fb-line)";
@@ -1682,7 +1687,7 @@ function launchHeat(l) {
   // The year's events by day: [colour, name] lists keyed by "m-d".
   const evs = new Map(), at = (lane) => LANES.find(([k]) => k === lane)[2];
   const mark = (lane, name, from, to) => { for (let t = Math.max(from, Date.UTC(Y, 0, 1)); t <= Math.min(to, Date.UTC(Y, 11, 31)); t += DAY * 1000) {
-    const d = new Date(t), k = `${d.getUTCMonth()}-${d.getUTCDate()}`; if (!evs.has(k)) evs.set(k, []); evs.get(k).push([at(lane), name]); } };
+    const d = new Date(t), k = `${d.getUTCMonth()}-${d.getUTCDate()}`; if (!evs.has(k)) evs.set(k, []); evs.get(k).push([at(lane), name, lane]); } };
   const day = (x) => Date.parse(`${x}T00:00:00Z`);
   for (const [lane, name, a, b] of STEAM_EVENTS) mark(lane, lane === "sale" ? `${name} Sale` : `${name} Next Fest`, day(a), day(b));
   for (const yy of [Y - 1, Y]) for (const [name, a, b] of holidays(yy)) mark("holiday", name, a, b);
@@ -1690,22 +1695,59 @@ function launchHeat(l) {
   const full = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   const wdName = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const steps = [-0.1, -0.05, 0, 0.05, 0.1], mks = monthKinds(l);
+  const fullWd = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+  // One card for the day under the pointer (or the last one tapped): shown at once, no browser tooltip delay.
+  const card = h("div.mm-hm-card", { hidden: true, role: "status" });
+  let pinned = null;
+  const verdict = (v) => {
+    if (v == null) return ["", "Too few games to say"];
+    const r = Math.round(v * 100), b = Math.round(base * 100);
+    return r >= b + GOOD_BY ? ["good", "Good day to launch"] : r <= b - AVOID_BY ? ["avoid", "Avoid"] : ["", "Normal"];
+  };
+  const showDay = (el, info) => {
+    const { m, d, wd, w, x, ev } = info, [k, say] = verdict(x.v), mk = mks?.kinds[m], wk = l.days?.[wd];
+    const uniq = [...new Map(ev.map((e) => [e[1], e])).values()];
+    card.replaceChildren(
+      h("div.mm-hm-card-date", `${fullWd[wd]} ${full[m]} ${d}, ${Y}`),
+      h("div.mm-hm-card-top", h("span.mm-hm-card-pct", { class: k ? `is-${k}` : null }, x.v == null ? "–" : pct(x.v)),
+        h("span.mm-cal-tag", { class: k ? `is-${k}` : null }, say)),
+      h("p.mm-hm-card-p", x.v == null ? "Too few games launched around this date to say."
+        : `${num(x.t)} of ${num(x.p)} paid games launched on a ${fullWd[wd]} within a week of this date became top earners (${l.years[0]}–${l.years.at(-1)}). Normal is ${pct(base)}.`),
+      h("div.mm-hm-card-facts",
+        wk?.share != null ? h("div", `Every ${fullWd[wd]}: `, h("b", pct(wk.share)), wk.median != null ? ` · median game $${num(wk.median)}` : "") : null,
+        l.share[w] != null ? h("div", `This week (${weekOf(m, d)}), any day: `, h("b", pct(l.share[w]))) : null,
+        l.months?.[m] ? h("div", `${full[m]}: median game `, h("b", "$" + num(l.months[m].median)), mk?.label ? ` · ${mk.label}` : "") : null),
+      uniq.length ? h("div.mm-hm-card-evs", ...uniq.map(([col, name, lane]) => h("div", h("i", { style: `background:${col}` }), h("b", name), h("span.mm-small", ` · ${EVENT_NOTE[lane]}`))))
+        : h("div.mm-small", "No Steam sale, Next Fest or holiday this day."));
+    card.hidden = false;
+    // Below the day, kept inside the calendar's width.
+    const wrap = card.parentElement.getBoundingClientRect(), r = el.getBoundingClientRect();
+    const left = Math.max(0, Math.min(r.left - wrap.left + r.width / 2 - card.offsetWidth / 2, wrap.width - card.offsetWidth));
+    card.style.left = `${left}px`;
+    card.style.top = `${r.bottom - wrap.top + 6}px`;
+  };
+  const hideDay = () => { if (!pinned) card.hidden = true; };
+  // Monday to Sunday of the week this day is in, in the year shown.
+  const weekOf = (m, d) => {
+    const t = Date.UTC(Y, m, d), mon = new Date(t - ((new Date(t).getUTCDay() + 6) % 7) * DAY * 1000), sun = new Date(mon.getTime() + 6 * DAY * 1000);
+    return mon.getUTCMonth() === sun.getUTCMonth() ? `${MONTHS[mon.getUTCMonth()]} ${mon.getUTCDate()}–${sun.getUTCDate()}` : `${MONTHS[mon.getUTCMonth()]} ${mon.getUTCDate()} – ${MONTHS[sun.getUTCMonth()]} ${sun.getUTCDate()}`;
+  };
   return h("div.mm-hm-wrap",
     h("h3.mm-lw-h", `${Y}, day by day`),
     h("p.mm-line", `Each day is coloured by how paid games launched on that weekday around that date did in ${l.years[0]}–${l.years.at(-1)}. `,
-      h("b", "Green: more top earners than normal. Red: fewer. "), "Hover a day for its numbers."),
+      h("b", "Green: more top earners than normal. Red: fewer. "), "Point at a day (or tap it) to see its numbers and what's on that day."),
     mks ? h("p.mm-line", `Months go by what the typical (median) game launched in them earned, checked year by year (${l.years.join(", ")}): `,
       h("b", "⚠ Avoid"), ` = more than ${Math.round((1 - MONTH_WEAK) * 100)}% below a typical month every year, `,
       h("b", "⚠ Often weak"), " = most years, ",
       h("b", "✓ Stable good"), " = at or above a typical month every year, ",
-      h("b", "★ Often good"), ` = ${Math.round((MONTH_STRONG - 1) * 100)}%+ above in most years. Hover a month for each year.`) : null,
+      h("b", "★ Often good"), ` = ${Math.round((MONTH_STRONG - 1) * 100)}%+ above in most years. Point at a month's tag for each year.`) : null,
     h("div.mm-cal-legend",
       h("span.mm-hm-scale", ...steps.map((st2) => h("span.mm-hm-sw", { style: `background:${heatColor(base + st2, base)}` }, pct(base + st2)))),
       ...LANES.map(([, name, color]) => h("span.mm-cal-ev", h("i", { style: `background:${color}` }), name))),
     h("div.mm-hm", ...full.map((mname, m) => {
       const mo = l.months?.[m], days = new Date(Date.UTC(Y, m + 1, 0)).getUTCDate(), lead = (new Date(Date.UTC(Y, m, 1)).getUTCDay() + 6) % 7;
       const mk = mks?.kinds[m];
-      return h("div.mm-hm-month", { class: mk?.cls ? `is-${mk.cls}` : null, title: mk?.tip || null },
+      return h("div.mm-hm-month", { class: mk?.cls ? `is-${mk.cls}` : null },
         h("div.mm-cal-name", mname, monthTag(mk)),
         mo ? h("div.mm-cal-sum", h("span", "Top earners ", h("b", pct(mo.share))), h("span", "Median game ", h("b", "$" + num(mo.median)))) : null,
         h("div.mm-hm-grid",
@@ -1716,12 +1758,19 @@ function launchHeat(l) {
             const [iy, iw] = isoWeek(t);
             const w = iw === 53 ? (m === 0 ? 0 : 51) : iy > Y ? 0 : iw - 1;
             const x = cell(Math.min(w, 51), wd), ev = evs.get(`${m}-${i + 1}`) || [];
-            const tip = `${wdName[wd]} ${MONTHS[m]} ${i + 1}, ${Y}: ` + (x.v == null ? "too few games" : `${pct(x.v)} became top earners (${num(x.t)} of ${num(x.p)} paid games launched on a ${wdName[wd]} within a week of this date, ${l.years[0]}–${l.years.at(-1)}). Normal is ${pct(base)}.`)
-              + (ev.length ? ` ${[...new Set(ev.map(([, n]) => n))].join(", ")}.` : "");
-            return h("span.mm-hm-d", { style: `background:${heatColor(x.v, base)}`, title: tip, class: Math.abs((x.v ?? base) - base) >= HEAT_SPAN * 0.7 ? "is-strong" : null },
+            const info = { m, d: i + 1, wd, w: Math.min(w, 51), x, ev };
+            const label = `${fullWd[wd]} ${full[m]} ${i + 1}: ${x.v == null ? "too few games" : pct(x.v)}${ev.length ? `, ${[...new Set(ev.map((e) => e[1]))].join(", ")}` : ""}`;
+            return h("span.mm-hm-d", { style: `background:${heatColor(x.v, base)}`, "aria-label": label, tabindex: "0",
+              class: Math.abs((x.v ?? base) - base) >= HEAT_SPAN * 0.7 ? "is-strong" : null,
+              onpointerenter: (e) => { if (!pinned) showDay(e.currentTarget, info); },
+              onpointerleave: hideDay,
+              onfocus: (e) => showDay(e.currentTarget, info),
+              onblur: () => { pinned = null; card.hidden = true; },
+              onclick: (e) => { pinned = pinned === e.currentTarget ? null : e.currentTarget; showDay(e.currentTarget, info); } },
               String(i + 1), ev.length ? h("span.mm-hm-dots", ...[...new Map(ev.map(([col]) => [col, col])).keys()].map((col) => h("i", { style: `background:${col}` }))) : null);
           })));
     })),
+    card,
     h("p.mm-small", `Steam's ${Y} events shown: ${known.length ? known.map((n) => `${n} Sale`).join(", ") : "none announced yet"}${STEAM_EVENTS.some(([lane, , a]) => lane === "fest" && a.startsWith(String(Y))) ? " and the Next Fests announced so far" : ""}. Sales Valve hasn't announced yet still show in the colours, since past years had them.`));
 }
 
@@ -2236,7 +2285,20 @@ const CSS = `
 .mkv-merged .mm-tile-l { font-size: 0.85rem; color: var(--fb-muted); font-weight: 600; }
 .mkv-merged .mm-tile-v { font-size: 1.7rem; font-weight: 700; line-height: 1.2; margin: 2px 0; }
 .mkv-merged .mm-tile-s { font-size: 0.8rem; color: var(--fb-muted); }
-.mkv-merged .mm-hm-wrap { margin: 18px 0 10px; }
+.mkv-merged .mm-hm-wrap { margin: 18px 0 10px; position: relative; }
+.mkv-merged .mm-hm-d:focus-visible { outline: 2px solid var(--fb-ink); outline-offset: 1px; }
+.mkv-merged .mm-hm-card { position: absolute; z-index: 20; width: 320px; max-width: 100%; background: var(--fb-card); border: 1px solid var(--fb-line); border-radius: 10px; padding: 12px 14px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35); pointer-events: none; font-size: 0.88rem; }
+.mkv-merged .mm-hm-card[hidden] { display: none; }
+.mkv-merged .mm-hm-card-date { font-weight: 700; font-size: 1rem; }
+.mkv-merged .mm-hm-card-top { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
+.mkv-merged .mm-hm-card-pct { font-size: 1.8rem; font-weight: 700; }
+.mkv-merged .mm-hm-card-pct.is-good { color: var(--fb-good-text); }
+.mkv-merged .mm-hm-card-pct.is-avoid { color: var(--fb-negative); }
+.mkv-merged .mm-hm-card-top .mm-cal-tag:not(.is-good):not(.is-avoid) { border: 1.5px solid var(--fb-muted); color: var(--fb-muted); }
+.mkv-merged .mm-hm-card-p { margin: 0 0 8px; color: var(--fb-muted); }
+.mkv-merged .mm-hm-card-facts { display: grid; gap: 2px; padding: 6px 0; border-top: 1px solid var(--fb-line); border-bottom: 1px solid var(--fb-line); margin-bottom: 8px; }
+.mkv-merged .mm-hm-card-evs { display: grid; gap: 4px; }
+.mkv-merged .mm-hm-card-evs i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
 .mkv-merged .mm-hm { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; margin: 8px 0; }
 .mkv-merged .mm-hm-month { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 10px; }
 .mkv-merged .mm-hm-month.is-avoid, .mkv-merged .mm-cal-month.is-avoid { border: 2px solid var(--fb-negative); }

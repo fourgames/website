@@ -1522,7 +1522,7 @@ function crowdSection() {
       h("span", h("i.mm-key", { style: "background:var(--sw-4)" }), "Dashed line: games that say they use AI"),
       h("span", h("i.mm-key", { style: "background:var(--fb-muted)" }), "Pillar: new games a year"),
       s.q ? h("span", h("i.mm-key", { style: "background:var(--fb-text);opacity:.55" }), `Solid: reached ${s.qMin}+ reviews · faded: didn't`) : null,
-      h("span", h("i.mm-key", { style: "background:var(--sw-2)" }), "Above the line: more games than players grew for")));
+      null));
     if (s.partial) shown.push(h("p.mm-small", `${s.years.at(-1)} is still going: its pillar is this year's pace for a whole year (${num(s.sofar)} out so far). Where a pillar rises over the players line, games grew faster than players. Point at a pillar for its numbers.`));
     folds.push(fold("crowd-chart", "Growth chart and sources",
       s.q || g?.total?.q ? h("div.mm-controls", h("span.mm-small.mm-inline-note", "Third line: games with at least"),
@@ -2233,8 +2233,8 @@ function alertsFold() {
 
 // Towers: one bar per year with its value on top; a paced (unfinished) year is drawn lighter.
 // One pillar per year (new games, as × its first year): solid at the bottom for the games that reached 10+
-// reviews, faded for the rest. Two lines on the same "× first year" scale: Steam's peak players (the part
-// of a pillar above it is orange, games that grew past the players) and games that say they use AI.
+// reviews, faded for the rest. Two lines on the same "× first year" scale: Steam's peak players and games
+// that say they use AI.
 function crowdBars(years, games, players, fmt, paced, tip = () => "", found = null, ai = [], aiFound = []) {
   const svgEl = C.svgEl, W = 760, H = 260, M = { top: 26, right: 74, bottom: 22, left: 40 };
   const g0 = games[0], p0 = players[0];
@@ -2257,9 +2257,7 @@ function crowdBars(years, games, players, fmt, paced, tip = () => "", found = nu
     const f = found?.[i] != null ? found[i] / g0 : 0;                                   // games with 10+ reviews
     let lo = 0;
     seg(x, lo, lo + f, "var(--fb-muted)", 1 * fade); lo += f;                          // reached 10+ reviews
-    const line = px[i] != null ? px[i] : Infinity;
-    seg(x, lo, Math.min(total, Math.max(lo, line)), "var(--fb-muted)", 0.45 * fade);   // others under the players line
-    seg(x, Math.max(lo, line), total, "var(--sw-2)", 0.75 * fade);                     // the part past the players
+    seg(x, lo, total, "var(--fb-muted)", 0.45 * fade);                                  // the rest
     // One hover target over the whole pillar with every number.
     const hit = svgEl("rect", { x, width: bw, y: y(total), height: H - M.bottom - y(total), rx: 2, fill: "transparent", stroke: "var(--fb-border, rgba(255,255,255,.15))" });
     const t = svgEl("title");

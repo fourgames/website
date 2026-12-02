@@ -2267,6 +2267,8 @@ function crowdBars(years, games, players, fmt, paced, tip = () => "", found = nu
       + (players[i] != null ? ` · ${fmt(players[i])} peak players` : "") + tip(i);
     hit.append(t); svg.append(hit);
     text({ x: cx, y: H - 6, "text-anchor": "middle", class: "mm-axis" }, i === 0 || i === n - 1 ? String(yr) : `'${String(yr).slice(2)}`);
+    // How many games came out that year, above the pillar.
+    text({ x: cx, y: y(total) - 5, "text-anchor": "middle", class: "mm-axis" }, fmt(games[i]));
     // The share that reached 10+ reviews, on top of the solid part.
     if (found?.[i] != null) text({ x: cx, y: y(f) - 4, "text-anchor": "middle", class: "mm-axis" }, `${Math.round(found[i] / games[i] * 100)}%`);
   });

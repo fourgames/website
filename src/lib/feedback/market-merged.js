@@ -1702,7 +1702,8 @@ function hoursChart(l, hours, best, steamHour) {
   hours.forEach((v, i) => {
     const top = v.share == null ? H - M.bottom : y(v.share);
     const bar = svgEl("rect", { x: x(i) + step * 0.12, width: step * 0.76, y: top, height: H - M.bottom - top, rx: 3,
-      fill: v.share == null ? "var(--fb-line)" : heatColor(v.share, l.base), stroke: i === steamHour ? "var(--fb-ink)" : "none", "stroke-width": 1.5 });
+      // Close to normal, the calendar colour is nearly the card's: a plain grey keeps the column visible.
+      fill: v.share == null ? "var(--fb-line)" : Math.abs(v.share - l.base) < HEAT_SPAN * 0.3 ? "color-mix(in srgb, var(--fb-muted) 55%, var(--fb-card))" : heatColor(v.share, l.base), stroke: i === steamHour ? "var(--fb-ink)" : "none", "stroke-width": 1.5 });
     bar.addEventListener("pointerenter", () => {
       tip.textContent = `${two(v.lh)}:00 your time (${two(v.ph)}:00 Pacific): ` + (v.share == null ? "too few games." : `${pct(v.share)} became top earners (${num(v.top)} of ${num(v.paid)} paid games). Median game $${num(v.median)}.`);
     });

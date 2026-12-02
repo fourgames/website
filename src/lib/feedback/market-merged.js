@@ -599,7 +599,8 @@ export function launchWeeks(g) {
   // Per day of the week, Monday first (older files have none: null).
   const wd = lw.weekdays, wdTotal = wd ? wd.n.reduce((a, b) => a + b, 0) : 0;
   const days = wd ? wd.paid.map((p, d) => ({ share: p >= LAUNCH_MIN_PAID ? wd.top[d] / p : null, median: wd.median[d], paid: p, top: wd.top[d], ofAll: wd.n[d] / wdTotal })) : null;
-  return { labels, range, share, smooth, perYear, months: mo, days, cells: lw.cells || null, monthYears: lw.monthYears || null, median: lw.median, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
+  return { labels, range, share, smooth, perYear, months: mo, days, cells: lw.cells || null,
+    hours: lw.hours?.paid ? lw.hours.paid.map((p, i) => ({ share: p >= LAUNCH_MIN_PAID ? lw.hours.top[i] / p : null, median: lw.hours.median[i], paid: p, top: lw.hours.top[i] })) : null, monthYears: lw.monthYears || null, median: lw.median, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
     years: lw.years, cut: lw.cut, minAge: lw.minAge || 365, paidTotal: lw.paid.reduce((a, b) => a + b, 0) };
 }
 
@@ -1549,7 +1550,7 @@ function launchSection() {
   return section(title, null,
     h("p.mm-big", (() => { const q = l.worstList[0].share / l.base; const part = q < 0.4 ? "about a third of" : q < 0.6 ? "about half" : `${pct(q)} of`;
       return `Above all, avoid the bad weeks: a game launched in the worst one had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best stretches only add a little (${pct(l.bestList[0].around)}).`; })()),
-    lists, launchDays(l), l.cells ? launchHeat(l) : launchCalendar(l),
+    lists, launchDays(l), launchHours(l), l.cells ? launchHeat(l) : launchCalendar(l),
     l.cells ? fold("launch-weeks", "Week by week, with Steam's events", launchCalendar(l)) : null, fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
 }
 
@@ -1633,6 +1634,40 @@ function launchCalendar(l) {
         }));
     })),
     evs.missing.length ? h("p.mm-small", `Steam's sale dates for ${evs.missing.join(", ")} aren't in the list yet.`) : null);
+}
+
+// The hour of the day a game went live, in the viewer's own time (Steam stores it; the server counts it
+// in Pacific time, Steam's clock). One cell per hour, coloured like the calendar days.
+function pacificToLocal() { // hours to add to a Pacific hour for the viewer's clock, today
+  const now = new Date(), la = new Date(now.toLocaleString("en-US", { timeZone: "America/Los_Angeles" }));
+  return Math.round((now - la) / 3600000);
+}
+function launchHours(l) {
+  const h = C.h;
+  if (!l.hours) return null;
+  const shift = pacificToLocal(), local = (ph) => (ph + shift + 24) % 24, two = (n) => String(n).padStart(2, "0");
+  const byLocal = Array.from({ length: 24 }, (_, lh) => { const ph = (lh - shift + 48) % 24; return { ...l.hours[ph], ph, lh }; });
+  const ok = byLocal.filter((x) => x.share != null);
+  if (ok.length < 12) return null;
+  // The best run of three hours in a row, and Steam's default (10:00 Pacific).
+  let best = null;
+  for (let i = 0; i < 24; i++) {
+    const run = [0, 1, 2].map((k) => byLocal[(i + k) % 24]);
+    if (run.some((x) => x.share == null)) continue;
+    const p = run.reduce((t, x) => t + x.paid, 0), t = run.reduce((t2, x) => t2 + x.top, 0);
+    if (!best || t / p > best.v) best = { v: t / p, from: run[0].lh, to: run[2].lh, pf: run[0].ph };
+  }
+  const def = l.hours[10], worst = ok.reduce((a, b) => (b.share < a.share ? b : a));
+  return h("div.mm-hrs-wrap",
+    h("h3.mm-lw-h", "What time of day?"),
+    h("p.mm-line", `Games that went live ${two(best.from)}:00–${two(best.to)}:59 your time (${two(best.pf)}:00 Pacific onwards) became top earners most often (${pct(best.v)}). `
+      + `Steam's usual time, 10:00 Pacific, is ${two(local(10))}:00 your time (${pct(def.share)}). The worst hour was ${two(worst.lh)}:00 (${pct(worst.share)}). `
+      + "Big studios and publishers launch at Steam's standard morning time, so part of this is who launches when."),
+    h("div.mm-hrs", ...byLocal.map((x) => h("span.mm-hrs-h", {
+      style: `background:${heatColor(x.share, l.base)}`,
+      title: `${two(x.lh)}:00 your time (${two(x.ph)}:00 Pacific): ` + (x.share == null ? "too few games" : `${pct(x.share)} became top earners, ${num(x.top)} of ${num(x.paid)} paid games. Median game $${num(x.median)}.`),
+    }, h("b", two(x.lh)), h("span", x.share == null ? "–" : pct(x.share))))),
+    h("p.mm-small", `Hours in your own time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone}); Steam's clock is Pacific time, so when the US and your country change to summer time on different dates, these move by an hour for a few weeks.`));
 }
 
 // The seven days of the week, Monday first: how often paid games launched that day became top earners,
@@ -2321,6 +2356,10 @@ const CSS = `
 .mkv-merged .mm-pc-v { font-size: 1.5rem; font-weight: 700; margin-top: 6px; }
 .mkv-merged .mm-pc-odds { font-weight: 600; margin-top: 4px; font-size: 0.9rem; }
 .mkv-merged .mm-days-wrap { margin: 18px 0 10px; }
+.mkv-merged .mm-hrs-wrap { margin: 18px 0 10px; }
+.mkv-merged .mm-hrs { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 4px; margin-top: 8px; }
+.mkv-merged .mm-hrs-h { border-radius: 6px; padding: 5px 2px; display: flex; flex-direction: column; align-items: center; font-size: 0.78rem; cursor: default; }
+.mkv-merged .mm-hrs-h b { font-size: 0.9rem; }
 .mkv-merged .mm-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
 @media (max-width: 640px) { .mkv-merged .mm-days { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 .mkv-merged .mm-day { border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); padding: 9px 10px; display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }

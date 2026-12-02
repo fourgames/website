@@ -275,5 +275,7 @@ def test_launch_weeks_top_earners_per_release_year():
     days = lw["weekdays"]
     assert days["n"] == [0, 10, 10, 11, 20, 0, 0] and days["paid"] == [0, 10, 10, 10, 20, 0, 0]
     assert days["top"] == [0, 4, 0, 4, 2, 0, 0]
+    my = lw["monthYears"]
+    assert my["paid"][0][2] == 10 and my["paid"][2][11] == 0 and my["median"][1][11] == 55
     cells = lw["cells"]
     assert sum(cells["paid"]) == 50 and cells["paid"][xmas * 7 + 4] == 10 and cells["top"][march * 7 + 3] == 4

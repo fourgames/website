@@ -1568,7 +1568,7 @@ function launchSection() {
   if (!l) return section(title, null, h("p.mm-note", "No launch-week numbers yet: they come with the next daily market build."), about);
   return section(title, null,
     h("p.mm-big", (() => { const q = l.worstList[0].share / l.base; const part = q < 0.4 ? "about a third of" : q < 0.6 ? "about half" : `${pct(q)} of`;
-      return `Above all, avoid the bad weeks: a game launched in the worst one had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best weeks are barely above normal (${pct(l.bestList[0].around)}), close to chance: any normal week does about as well.`; })()),
+      return `Games launched in the worst week had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best weeks are barely above normal (${pct(l.bestList[0].around)}), close to chance: any normal week does about as well. But when the same developer launched in a bad week and a normal one, both earned about the same: the bad weeks are mostly where rushed and first-time games land, not a penalty in themselves. Skip them anyway, since it costs nothing.`; })()),
     launchDays(l), launchHours(l), l.cells ? launchHeat(l) : launchCalendar(l),
     sameNote("months", MONTHS.map((m, i) => [m, l.same?.months?.[i]])),
     l.cells ? fold("launch-weeks", "Week by week, with Steam's events", launchCalendar(l)) : null, fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);

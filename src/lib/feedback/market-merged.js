@@ -1584,9 +1584,9 @@ function sameNote(what, items) {
   const pm = Math.round(Math.max(...ok.map(([, v]) => v.pm)) * 100);
   return h("p.mm-small.mm-same", h("b", "Same-developer check: "),
     `when one developer launched on different ${what}, their games earned ${ok.map(([k, v]) => `${k} ${sameX(v)}`).join(" · ")} of their own usual. `
-    + (real.length ? `Only ${real.map(([k]) => k).join(", ")} stand${real.length === 1 ? "s" : ""} out beyond the noise (about ±${pm}%). `
-      : `None stands out beyond the noise (about ±${pm}%), `)
-    + "so most of the gap above is who launches when, not the slot itself: a free tiebreaker, not a big lever.");
+    + (real.length ? `Only ${real.map(([k]) => k).join(" and ")} edge${real.length === 1 ? "s" : ""} just past the noise; the rest are within it (up to ±${pm}%). `
+      : `None stands out beyond the noise (up to ±${pm}%). `)
+    + "So most of the gap above is who launches when, not the slot itself: a free tiebreaker, not a big lever.");
 }
 
 // The year as twelve month boxes, like a wall calendar: a row per week (in the month of its Thursday)

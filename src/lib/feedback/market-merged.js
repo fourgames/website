@@ -1906,7 +1906,7 @@ function heatColor(v, base) {
   return `color-mix(in srgb, ${v >= base ? "var(--fb-good-text)" : "var(--fb-negative)"} ${Math.round(8 + k * 80)}%, var(--fb-card))`;
 }
 function launchHeat(l) {
-  const h = C.h, Y = heatYear(), base = l.base, c = l.cells;
+  const h = C.h, Y = st.heatY || heatYear(), base = l.base, c = l.cells;
   const cell = (w, d) => {
     let p = 0, t = 0;
     for (const k of [w - 1, w, w + 1]) { const i = ((k + 52) % 52) * 7 + d; p += c.paid[i]; t += c.top[i]; }
@@ -1982,7 +1982,14 @@ function launchHeat(l) {
     return mon.getUTCMonth() === sun.getUTCMonth() ? `${MONTHS[mon.getUTCMonth()]} ${mon.getUTCDate()}–${sun.getUTCDate()}` : `${MONTHS[mon.getUTCMonth()]} ${mon.getUTCDate()} – ${MONTHS[sun.getUTCMonth()]} ${sun.getUTCDate()}`;
   };
   return h("div.mm-hm-wrap",
-    h("h3.mm-lw-h", `${Y}, day by day`),
+    // Step through years: the launch data stays the same (pooled years), only the dates, weekdays and
+    // Steam's events for that year change.
+    h("div.mm-hm-yearnav",
+      h("button.mm-hm-yb", { type: "button", "aria-label": "Previous year", disabled: Y <= heatYear() - 3 || null, onclick: () => { st.heatY = Y - 1; draw(); } }, "◀"),
+      h("h3.mm-lw-h", `${Y}, day by day`),
+      h("button.mm-hm-yb", { type: "button", "aria-label": "Next year", disabled: Y >= heatYear() + 1 || null, onclick: () => { st.heatY = Y + 1; draw(); } }, "▶"),
+      Y !== heatYear() ? h("button.mm-hm-yb.is-reset", { type: "button", onclick: () => { st.heatY = null; draw(); } }, `Back to ${heatYear()}`) : null,
+      h("span.mm-small", "Same launch data for every year; the dates, weekdays and Steam's events move.")),
     h("p.mm-line", `Each day is coloured by how paid games launched on that weekday around that date did in ${l.years[0]}–${l.years.at(-1)}. `,
       h("b", "Green: more top earners than normal. Red: fewer. "), "Point at a day (or tap it) to see its numbers and what's on that day."),
     mks ? h("p.mm-line", `Months go by what the typical (median) game launched in them earned, checked year by year (${l.years.join(", ")}): `,
@@ -2426,6 +2433,11 @@ const CSS = `
 .mkv-merged .mm-disc-t td { text-align: center; padding: 6px; border-radius: 6px; background: var(--fb-card); border: 1px solid var(--fb-line); font-weight: 600; }
 .mkv-merged .mm-disc-t tr.is-exact th { color: var(--fb-ink); }
 .mkv-merged .mm-towers { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; margin: 12px 0 4px; }
+.mkv-merged .mm-hm-yearnav { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.mkv-merged .mm-hm-yearnav .mm-lw-h { margin: 0; }
+.mkv-merged .mm-hm-yb { background: var(--fb-card); border: 1px solid var(--fb-line); color: var(--fb-text); border-radius: 6px; padding: 2px 10px; cursor: pointer; font: inherit; }
+.mkv-merged .mm-hm-yb:disabled { opacity: .35; cursor: default; }
+.mkv-merged .mm-hm-yb.is-reset { font-size: 12px; }
 .mkv-merged .mm-disc-t td.is-avoid { background: color-mix(in srgb, var(--fb-negative) 20%, var(--fb-card)); border-color: var(--fb-negative); color: var(--fb-negative); }
 .mkv-merged .mm-disc-t td.is-good { background: color-mix(in srgb, var(--fb-good-text) 22%, var(--fb-card)); border-color: var(--fb-good-text); color: var(--fb-good-text); }
 .mkv-merged .mm-weak { border-left: 3px solid var(--fb-negative); background: color-mix(in srgb, var(--fb-negative) 10%, transparent); padding: 8px 12px; border-radius: 6px; margin: 6px 0 10px; }

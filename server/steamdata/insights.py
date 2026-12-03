@@ -67,6 +67,33 @@ def counted(games: list, today: int) -> list[tuple[Any, bool]]:
     return out
 
 
+def same_developer(items: Iterable[tuple[Any, Any, float]]) -> dict[Any, dict[str, Any]]:
+    """The same-developer check: (developer, group, revenue) per game. Among developers with games in
+    two or more groups, each game's log revenue against its developer's own average, per group: x is
+    what a group's games made as a multiple of that developer's usual (1.0 = no difference), pm the
+    95% margin (+-, as a share). Takes out WHO picks a group, which the raw gaps can't."""
+    import math
+    by: dict[Any, list[tuple[Any, float]]] = defaultdict(list)
+    for dev, k, rev in items:
+        if dev and k is not None and rev is not None:
+            by[dev].append((k, math.log1p(rev)))
+    diffs: dict[Any, list[float]] = defaultdict(list)
+    for v in by.values():
+        if len({k for k, _ in v}) < 2:
+            continue
+        m = sum(r for _, r in v) / len(v)
+        for k, r in v:
+            diffs[k].append(r - m)
+    out = {}
+    for k, a in diffs.items():
+        if len(a) < MIN_N:
+            continue
+        d = sum(a) / len(a)
+        se = (sum((x - d) ** 2 for x in a) / (len(a) - 1) / len(a)) ** 0.5
+        out[k] = {"x": round(math.exp(d), 2), "pm": round(math.exp(2 * se) - 1, 2), "n": len(a)}
+    return out
+
+
 def compare(rows: list[tuple[Any, bool]], group: Callable[[Any], Any], stratum: Callable[[Any], Any],
             groups: list, base: Any) -> list[dict[str, Any]]:
     """Per group: games, the share of top earners, and the matched gap against `base` (the average, over
@@ -86,6 +113,8 @@ def compare(rows: list[tuple[Any, bool]], group: Callable[[Any], Any], stratum: 
         if s is not None:
             cells[k][s][0] += 1
             cells[k][s][1] += top
+    same = same_developer(((g.developers[0] if getattr(g, "developers", None) else None), group(g), getattr(g, "rev", None))
+                          for g, _ in rows)
     out = []
     for k in groups:
         n, t = totals[k]
@@ -103,8 +132,10 @@ def compare(rows: list[tuple[Any, bool]], group: Callable[[Any], Any], stratum: 
                 # how many times as likely as alike base games: (their share + the gap) / their share
                 times = round((bnum + num) / bnum, 2) if bnum > 0 else None
         r = sorted(revs[k])
+        sd = same.get(k)
         out.append({"key": k, "n": n, "share": round(t / n, 3) if n >= MIN_N else None, "gap": gap, "times": times,
-                    "median": round(r[len(r) // 2]) if len(r) >= MIN_N else None})
+                    "median": round(r[len(r) // 2]) if len(r) >= MIN_N else None,
+                    "same": sd["x"] if sd else None, "samePm": sd["pm"] if sd else None})
     return out
 
 

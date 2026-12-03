@@ -602,7 +602,7 @@ export function launchWeeks(g) {
   const wd = lw.weekdays, wdTotal = wd ? wd.n.reduce((a, b) => a + b, 0) : 0;
   const days = wd ? wd.paid.map((p, d) => ({ share: p >= LAUNCH_MIN_PAID ? wd.top[d] / p : null, median: wd.median[d], paid: p, top: wd.top[d], ofAll: wd.n[d] / wdTotal })) : null;
   return { labels, range, share, smooth, perYear, months: mo, days, cells: lw.cells || null, allMedian: lw.allMedian ?? null,
-    hours: lw.hours?.paid ? lw.hours.paid.map((p, i) => ({ share: p >= LAUNCH_MIN_PAID ? lw.hours.top[i] / p : null, median: lw.hours.median[i], paid: p, top: lw.hours.top[i] })) : null, monthYears: lw.monthYears || null, median: lw.median, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
+    hours: lw.hours?.paid ? lw.hours.paid.map((p, i) => ({ share: p >= LAUNCH_MIN_PAID ? lw.hours.top[i] / p : null, median: lw.hours.median[i], paid: p, top: lw.hours.top[i] })) : null, monthYears: lw.monthYears || null, same: lw.same || null, median: lw.median, bestList: best.map(item), worstList: worst.map(item), paid: lw.paid, top: lw.top, n: lw.n, base, sentence, busySentence,
     years: lw.years, cut: lw.cut, minAge: lw.minAge || 365, paidTotal: lw.paid.reduce((a, b) => a + b, 0) };
 }
 
@@ -1570,7 +1570,23 @@ function launchSection() {
     h("p.mm-big", (() => { const q = l.worstList[0].share / l.base; const part = q < 0.4 ? "about a third of" : q < 0.6 ? "about half" : `${pct(q)} of`;
       return `Above all, avoid the bad weeks: a game launched in the worst one had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best weeks are barely above normal (${pct(l.bestList[0].around)}), close to chance: any normal week does about as well.`; })()),
     launchDays(l), launchHours(l), l.cells ? launchHeat(l) : launchCalendar(l),
+    sameNote("months", MONTHS.map((m, i) => [m, l.same?.months?.[i]])),
     l.cells ? fold("launch-weeks", "Week by week, with Steam's events", launchCalendar(l)) : null, fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
+}
+
+// The same-developer check under a launch chart: what one developer's games made in each slot against
+// that developer's own usual (1.0× = no difference), so who launches when is taken out.
+const sameX = (v) => v == null || v.x == null ? null : `×${v.x.toFixed(2)}`;
+function sameNote(what, items) {
+  const h = C.h, ok = items.filter(([, v]) => v && v.x != null);
+  if (!ok.length) return null;
+  const real = ok.filter(([, v]) => Math.abs(v.x - 1) > v.pm);
+  const pm = Math.round(Math.max(...ok.map(([, v]) => v.pm)) * 100);
+  return h("p.mm-small.mm-same", h("b", "Same-developer check: "),
+    `when one developer launched on different ${what}, their games earned ${ok.map(([k, v]) => `${k} ${sameX(v)}`).join(" · ")} of their own usual. `
+    + (real.length ? `Only ${real.map(([k]) => k).join(", ")} stand${real.length === 1 ? "s" : ""} out beyond the noise (about ±${pm}%). `
+      : `None stands out beyond the noise (about ±${pm}%), `)
+    + "so most of the gap above is who launches when, not the slot itself: a free tiebreaker, not a big lever.");
 }
 
 // The year as twelve month boxes, like a wall calendar: a row per week (in the month of its Thursday)
@@ -1684,6 +1700,7 @@ function launchHours(l) {
       + `Steam's usual time, 10:00 Pacific, is ${two(local(10))}:00 your time (${pct(def.share)}). The worst hour was ${two(worst.lh)}:00 (${pct(worst.share)}). `
       + "Big studios and publishers launch at Steam's standard morning time, so part of this is who launches when."),
     hoursChart(l, byLocal, best, local(10)),
+    sameNote("hours", (l.same?.hours || []).map((b) => [`${two(local(b.from))}–${two((local(b.to) + 1) % 24)}`, b])),
     h("p.mm-small", `Hours in your own time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone}); Steam's clock is Pacific time, so when the US and your country change to summer time on different dates, these move by an hour for a few weeks.`));
 }
 
@@ -1785,8 +1802,10 @@ function launchDays(l) {
         top ? h("span.mm-cal-tag.is-top", { class: top === "best" ? "is-good" : "is-avoid" }, top === "best" ? "★ Best day" : "⚠ Worst day")
           : k ? h("span.mm-cal-tag", { class: `is-${k}` }, k === "good" ? "Good" : "Avoid") : h("span.mm-small", "normal"),
         h("div.mm-small", `Median game $${num(d.median)}`),
-        h("div.mm-small", `${pct(d.ofAll)} of releases`));
-    })));
+        h("div.mm-small", `${pct(d.ofAll)} of releases`),
+        sameX(l.same?.weekdays?.[i]) ? h("div.mm-small", `Same developer ${sameX(l.same.weekdays[i])}`) : null);
+    })),
+    sameNote("weekdays", names.map((n, i) => [n.slice(0, 3), l.same?.weekdays?.[i]])));
 }
 
 // Launch discounts: the discount on launch day against reviews in the first week. Only games launched

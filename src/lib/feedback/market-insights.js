@@ -54,7 +54,9 @@ function cards(h, rows, pct, num, base, baseName, star) {
     h("span.mm-small", "median game"),
     h("div.mm-small", `${b.share == null ? "–" : pct(b.share)} top earners`),
     h("div.mm-small", b.key === base ? "the base" : b.times == null ? "too few to match" : `${times(b.times)} as alike games ${baseName}`),
-    h("div.mm-small", `${num(b.n)} games`))));
+    h("div.mm-small", `${num(b.n)} games`),
+    b.same != null ? h("div.mm-small", { title: "What one developer's games here made against that developer's own other games (1.00 = no difference), so who picks this is taken out." },
+      `Same developer ×${b.same.toFixed(2)} ±${Math.round(b.samePm * 100)}%`) : null)));
 }
 
 function leadBlock(h, d, { pct, num }) {

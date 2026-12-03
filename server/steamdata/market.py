@@ -510,6 +510,7 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
     ym_revs: dict[int, list[list[float]]] = {y: [[] for _ in range(12)] for y in years}
     revs: list[list[float]] = [[] for _ in range(52)]
     picked = []  # (release year, ISO week index, calendar month index, weekday index, revenue)
+    by_dev = []  # (developer, weekday, hour block, month, revenue), for the same-developer check
     for g in released:
         if g.release_day > today - LAUNCH_MIN_AGE:
             continue
@@ -527,6 +528,8 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
             h_n[hour] += 1
         if g.rev is not None:
             picked.append((y, w, date.month - 1, wd - 1, g.rev, hour))
+            if not getattr(g, "is_free", False) and getattr(g, "developers", None):
+                by_dev.append((g.developers[0], wd - 1, hour_block(hour), date.month - 1, g.rev))
     by_year: dict[int, list[float]] = defaultdict(list)
     for y, _, _, _, rev, _ in picked:
         by_year[y].append(rev)
@@ -565,9 +568,27 @@ def launch_weeks(released: list[Game], today: int) -> dict[str, Any]:
         "hours": {"n": h_n, "paid": h_paid, "top": h_top, "median": [_round_money(_median(v)) for v in h_revs]},
         "monthYears": {"paid": [[len(v) for v in ym_revs[y]] for y in years],
                        "median": [[_round_money(_median(v)) for v in ym_revs[y]] for y in years]},
+        "same": {"weekdays": _same(by_dev, 1, range(7)), "months": _same(by_dev, 3, range(12)),
+                 "hours": [dict(b, **(insights.same_developer((r[0], r[2], r[4]) for r in by_dev).get(i) or {"x": None, "pm": None}))
+                           for i, b in enumerate(HOUR_BLOCKS)]},
         "weekdays": {"n": d_n, "paid": d_paid, "top": d_top, "median": [_round_money(_median(v)) for v in d_revs]},
     }
 
+
+
+# Launch hours (Pacific) in blocks for the same-developer check (single hours are too few per developer):
+# night and morning in Europe, the US waking up, the US day, the US evening.
+HOUR_BLOCKS = ({"from": 0, "to": 6}, {"from": 7, "to": 9}, {"from": 10, "to": 14}, {"from": 15, "to": 23})
+
+
+def hour_block(hour: int | None) -> int | None:
+    return None if hour is None else next(i for i, b in enumerate(HOUR_BLOCKS) if b["from"] <= hour <= b["to"])
+
+
+def _same(rows: list[tuple], col: int, keys: Iterable[int]) -> list[dict | None]:
+    """The same-developer check per weekday or month (insights.same_developer), in order."""
+    s = insights.same_developer((r[0], r[col], r[4]) for r in rows)
+    return [s.get(k) for k in keys]
 
 # Launch discounts: the discount a game had on its launch day (from app_daily, so only for games
 # launched since the daily history began) against how fast it gathered reviews in its first week.

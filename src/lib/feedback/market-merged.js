@@ -2004,7 +2004,7 @@ function launchHeat(l) {
     // Step through years: the launch data stays the same (pooled years), only the dates, weekdays and
     // Steam's events for that year change.
     h("div.mm-hm-yearnav",
-      h("button.mm-hm-yb", { type: "button", "aria-label": "Previous year", disabled: Y <= heatYear() - 3 || null, onclick: () => { st.heatY = Y - 1; draw(); } }, "◀"),
+      h("button.mm-hm-yb", { type: "button", "aria-label": "Previous year", disabled: Y <= new Date(today() * DAY * 1000).getUTCFullYear() || null, onclick: () => { st.heatY = Y - 1; draw(); } }, "◀"),
       h("h3.mm-lw-h", `${Y}, day by day`),
       h("button.mm-hm-yb", { type: "button", "aria-label": "Next year", disabled: Y >= heatYear() + 1 || null, onclick: () => { st.heatY = Y + 1; draw(); } }, "▶"),
       Y !== heatYear() ? h("button.mm-hm-yb.is-reset", { type: "button", onclick: () => { st.heatY = null; draw(); } }, `Back to ${heatYear()}`) : null,

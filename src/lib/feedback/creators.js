@@ -28,6 +28,9 @@
 //     their typical views (sm, 0.7-1.3). Anyone who already covered the game gets a boost the size of
 //     what that coverage did: their reach x how its videos did against their typical views, so a
 //     60-view demo video doesn't beat a 50k-view channel that fits.
+//   - Genre fit (filter, with a game picked): the genre half of that fit on its own, as a share of the
+//     best fit on the list (FITS). Size and views filter reach already; this one filters only how close
+//     their genres are, so "Great" is a short list to read rather than a long one to sort.
 //   - Best overall: our games' creators first, then reach x activity x pn/(pn+2) (more games behind
 //     their genres, more sure). Having an email is a filter, not a score.
 //   - Email quality (badge and filter, e[2], graded on the server in quality.py): Diamond replied to us
@@ -44,6 +47,13 @@ const DAY = 86400;
 const PAGE = 100;
 const SIZES = [["all", "Any size"], ["s0", "Under 1k"], ["s1", "1k–10k"], ["s2", "10k–100k"], ["s3", "100k–1M"], ["s4", "1M+"]];
 const SIZE_RANGE = { s0: [0, 1e3], s1: [1e3, 1e4], s2: [1e4, 1e5], s3: [1e5, 1e6], s4: [1e6, Infinity] };
+// Genre-fit bands, only with a game picked: the genre half of the fit (fit().genre), as a share of the
+// best fit on the list. Relative, not absolute, because the raw numbers are small and their ceiling is
+// a different height for each game (nothing gets closer than 0.26 to Deadstop, 0.36 to Reforge Front),
+// so one fixed cut would mean "a near twin" for one game and "nobody at all" for the next. Size and
+// views already filter reach, so this filters only how close their genres are.
+const FITS = [["all", "Any fit"], ["fair", "Fair+ (30%)"], ["good", "Good+ (50%)"], ["great", "Great (70%)"]];
+const FIT_MIN = { fair: 30, good: 50, great: 70 };
 // Views tiers: typical views per video (YouTube) or typical live viewers (Twitch), lowest first.
 export const TIERS = ["bronze", "silver", "gold", "diamond"];
 const TIER_NAME = { bronze: "Bronze", silver: "Silver", gold: "Gold", diamond: "Diamond" };
@@ -81,7 +91,7 @@ import { eventsView } from "./events.js";
 import { newsBadge } from "./news.js";
 
 let C = null;
-const st = { view: "creators", pf: { q: "", kind: "all", lang: "all", country: "all", reach: "all", email: "any" }, pshown: PAGE, data: null, error: null, loading: false, root: null, f: { q: "", email: "any", active: "all", size: "all", views: "all", type: "all", lang: "all", genre: "all", game: "all", sort: "best" }, shown: PAGE, open: new Set() };
+const st = { view: "creators", pf: { q: "", kind: "all", lang: "all", country: "all", reach: "all", email: "any" }, pshown: PAGE, data: null, error: null, loading: false, root: null, f: { q: "", email: "any", active: "all", size: "all", views: "all", type: "all", lang: "all", genre: "all", game: "all", fit: "all", sort: "best" }, shown: PAGE, open: new Set() };
 
 const now = () => Math.floor(Date.now() / 1000);
 const num = (n) => (n == null ? "–" : C.fmtNum(n));
@@ -294,7 +304,7 @@ function draw() {
 
   // Best for one of our games.
   const gamePick = h("div.cr-row", h("span.cr-label", "Best for"),
-    C.chips([["all", "No game (everyone)"], ...ownGames.map(([id, g]) => [String(id), g.n])], st.f.game, (v) => setF({ game: v, sort: v === "all" ? (st.f.sort === "fit" ? "best" : st.f.sort) : "fit" }), "Best creators for a game"));
+    C.chips([["all", "No game (everyone)"], ...ownGames.map(([id, g]) => [String(id), g.n])], st.f.game, (v) => setF({ game: v, fit: v === "all" ? "all" : st.f.fit, sort: v === "all" ? (st.f.sort === "fit" ? "best" : st.f.sort) : "fit" }), "Best creators for a game"));
 
   // Filters.
   const langs = Object.entries(all.reduce((m, c) => { const l = c.l || "?"; m[l] = (m[l] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]);
@@ -311,7 +321,8 @@ function draw() {
       select("Language", st.f.lang, [["all", "Any"], ...langs.map(([l, n]) => [l, `${LANGS[l] || (l === "?" ? "Not set" : l.toUpperCase())} (${n})`])], "lang"),
       select("Genre", st.f.genre, [["all", "Any"], ...genres.map(([t, n]) => [t, `${d.tags[t]} (${n})`])], "genre"),
       select("Sort", st.f.sort, [...(gameId ? [["fit", "Best fit for the game"]] : []), ["best", "Best overall"], ["views", tw ? "Most viewers" : "Most views per video"], ["subs", tw ? "Most followers" : "Most subscribers"], ["active", "Newest upload"], ["games", "Most games"], ["new", "Newest found"]], "sort")),
-    h("div.cr-row", C.chips(SIZES, st.f.size, (v) => setF({ size: v }), "Size"),
+    h("div.cr-row", ...(gameId ? [C.chips(FITS, st.f.fit, (v) => setF({ fit: v }), "Genre fit")] : []),
+      C.chips(SIZES, st.f.size, (v) => setF({ size: v }), "Size"),
       C.chips([["all", tw ? "Any viewers" : "Any views"], ["bronze", "🥉 Bronze+"], ["silver", "🥈 Silver+"], ["gold", "🥇 Gold+"], ["diamond", "💎 Diamond"]], st.f.views, (v) => setF({ views: v }), tw ? "Typical live viewers" : "Typical views per video"),
       C.chips([["all", "Any type"], ...Object.entries(TYPES)], st.f.type, (v) => setF({ type: v }), "Type")));
 
@@ -319,7 +330,17 @@ function draw() {
   function drawList() {
     let rows = filterCreators(all, st.f, d, today);
     const scored = new Map();
-    if (gameId) for (const c of rows) scored.set(c.id, fit(c, gameId, weights, today));
+    // Genre fit cuts before everything downstream, so the count, the emails and the Copy button all
+    // mean the filtered list. gshare is each creator's genre fit against the best one left after the
+    // other filters, the same way the Fit column's number is a share of the best score: the Fit column
+    // counts reach too, so a tiny channel with a perfect genre match shows a low Fit but a high gshare,
+    // and the row's tooltip says both.
+    if (gameId) {
+      for (const c of rows) scored.set(c.id, fit(c, gameId, weights, today));
+      const best = Math.max(...rows.map((c) => scored.get(c.id).genre), 1e-9);
+      for (const s of scored.values()) s.gshare = s.genre / best * 100;
+      if (st.f.fit !== "all") rows = rows.filter((c) => scored.get(c.id).gshare >= FIT_MIN[st.f.fit]);
+    }
     const overall = (c) => (c.own ? 10 : 0) + overallScore(c, today);  // our games' creators first
     const key = {
       fit: (c) => scored.get(c.id)?.score || 0,
@@ -359,7 +380,7 @@ function draw() {
       : c.b === 1 ? h("span.cr-muted", { title: "Has a business email behind YouTube's View email address button (needs a captcha)" }, "hidden")
       : h("span.cr-muted", "–");
     const main = h("tr.cr-main", { class: open ? "is-open" : null, onclick: toggle },
-      ...(f ? [h("td.cr-num", h("span.cr-fit", { title: `Genre overlap ${Math.round(f.overlap * 100)}%, ${Math.round(f.genre * 100)}% after how sure it is (${C.plural(c.pn ?? c.g.length, "game")} behind it)${f.played ? `. Already ${tw ? "streamed" : "made a video of"} this game: +${Math.round(f.bonus / top * 100)} for how that did` : ""}` }, Math.round(f.score / top * 100)),
+      ...(f ? [h("td.cr-num", h("span.cr-fit", { title: `Genre overlap ${Math.round(f.overlap * 100)}%, ${Math.round(f.genre * 100)}% after how sure it is (${C.plural(c.pn ?? c.g.length, "game")} behind it) — ${Math.round(f.gshare ?? 0)}% of the best genre fit here, what the Genre fit filter goes by${f.played ? `. Already ${tw ? "streamed" : "made a video of"} this game: +${Math.round(f.bonus / top * 100)} for how that did` : ""}` }, Math.round(f.score / top * 100)),
         f.played ? h("div.cr-muted", tw ? "streamed" : "played") : null)] : []),
       h("td.cr-chan", h("a", { href: url, target: "_blank", rel: "noopener", onclick: (e) => e.stopPropagation() }, c.t || c.id),
         tierBadge(c),

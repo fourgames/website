@@ -47,11 +47,11 @@ const DAY = 86400;
 const PAGE = 100;
 const SIZES = [["all", "Any size"], ["s0", "Under 1k"], ["s1", "1k–10k"], ["s2", "10k–100k"], ["s3", "100k–1M"], ["s4", "1M+"]];
 const SIZE_RANGE = { s0: [0, 1e3], s1: [1e3, 1e4], s2: [1e4, 1e5], s3: [1e5, 1e6], s4: [1e6, Infinity] };
-// Genre-fit bands, only with a game picked: the genre half of the fit (fit().genre), as a share of the
-// best fit on the list. Relative, not absolute, because the raw numbers are small and their ceiling is
-// a different height for each game (nothing gets closer than 0.26 to Deadstop, 0.36 to Reforge Front),
-// so one fixed cut would mean "a near twin" for one game and "nobody at all" for the next. Size and
-// views already filter reach, so this filters only how close their genres are.
+// Genre-fit bands, only with a game picked: the genre half of the fit (fit().genre, their best few
+// games against ours times their indie breadth), as a share of the best fit on the list. Relative,
+// not absolute, because the ceiling is a different height for each game, so one fixed cut would mean
+// "a near twin" for one game and "nobody at all" for the next. Size and views already filter reach,
+// so this filters only how close the games they cover are to ours.
 const FITS = [["all", "Any fit"], ["fair", "Fair+ (30%)"], ["good", "Good+ (50%)"], ["great", "Great (70%)"]];
 const FIT_MIN = { fair: 30, good: 50, great: 70 };
 // Views tiers: typical views per video (YouTube) or typical live viewers (Twitch), lowest first.
@@ -180,16 +180,57 @@ export function gameWeights(game, meta) {
   (game?.t || []).filter((t) => !meta.has(t)).forEach((t, i) => w.set(t, Math.max(0.2, 1 - i / 8)));
   return w;
 }
-// How well a creator fits a game: { score, base, bonus, genre, overlap, played }. Higher is better.
-// genre = overlap shrunk by the games behind it; bonus = playedBoost when they already covered it.
-export function fit(c, appid, weights, today = now()) {
+// A game this small (reviews) is the kind of game ours is: covering a lot of them is the signal we
+// want. SMALL_GAME in server/creators/export.py.
+const SMALL_GAME = 5000;
+// How close one covered game has to be to count as a game of our kind.
+const MATCH_HIT = 0.25;
+// Covering this many small games counts as full indie breadth, and a channel with none still keeps
+// BREADTH_FLOOR of its relevance.
+const BREADTH_GAMES = 8;
+const BREADTH_FLOOR = 0.3;
+// Tags per game that count, and the scale that puts a close neighbour of ours near 1.
+const TOP_TAGS = 10;
+const MATCH_SCALE = 3;
+// Their best match counts in full; the next two only confirm it.
+const MATCH_WEIGHTS = [1, 0.3, 0.15];
+// How close one game they covered is to ours, 0 to 1. Each game is judged on its own and the result
+// is divided by that game's own tag weight, never by the whole channel's, so covering fifty games
+// cannot dilute a match the way a channel-wide genre profile does.
+export function gameMatch(game, weights) {
+  const tags = (game?.t || []).slice(0, TOP_TAGS);
+  let hit = 0, all = 0;
+  tags.forEach((t, i) => {
+    const w = 1 - i / (TOP_TAGS + 2);
+    all += w;
+    hit += w * (weights.get(t) || 0);  // gameWeights already left the meta tags out
+  });
+  return all ? Math.min(1, hit / all * MATCH_SCALE) : 0;
+}
+// How well a creator fits a game: { score, base, bonus, genre, match, small, played }.
+//
+// It asks "would they cover our game?", not "is our genre what their channel is about?". Those come
+// apart badly for the creators worth the most: someone who plays a wide spread of new indie games is
+// the best target we have, but a channel-wide genre profile normalised over everything they touch
+// gives them a thin slice of every tag, and the profile is cut to its 8 strongest tags on the way
+// out, so our tags usually fall outside it and they score zero. Wanderbots (45 games) and Idle cub
+// (31) both scored exactly 0 for Deadstop that way, while a channel with two driving games sat in
+// the top twenty. So relevance is the best few games they actually covered, each judged on its own,
+// and breadth of small-game coverage lifts rather than dilutes.
+export function fit(c, appid, weights, games, today = now()) {
   const played = c.g.some((g) => g[0] === appid);
-  let overlap = 0;
-  for (const [t, pw] of c.p) overlap += pw * (weights.get(t) || 0);
-  const genre = Math.min(1, overlap) * confidence(c.pn ?? c.g.length);
-  const base = Math.pow(genre, 0.8) * ACTIVE_FACTOR[activity(c, today)] * reach(c) * smallGameFactor(c);
+  const sims = c.g.map((g) => gameMatch(games?.[g[0]], weights)).sort((a, b) => b - a);
+  // Their best match, plus fading credit for the next two confirming it. Not a mean of the top
+  // three: a mean divides one real match by three and so dilutes breadth all over again, which is
+  // the whole fault being fixed here. Everything else they cover can only add.
+  const match = Math.min(1, MATCH_WEIGHTS.reduce((a, f, i) => a + f * (sims[i] || 0), 0));
+  const small = c.g.filter((g) => ((games?.[g[0]] || {}).r ?? Infinity) < SMALL_GAME).length;
+  const breadth = BREADTH_FLOOR + (1 - BREADTH_FLOOR) * Math.min(1, small / BREADTH_GAMES);
+  const genre = Math.pow(match, 0.8) * breadth;
+  const base = genre * ACTIVE_FACTOR[activity(c, today)] * reach(c) * smallGameFactor(c);
   const bonus = played ? playedBoost(c, appid, today) : 0;
-  return { score: base + bonus, base, bonus, genre, overlap, played };
+  return { score: base + bonus, base, bonus, genre, match, small,
+           hits: sims.filter((s) => s >= MATCH_HIT).length, played };
 }
 
 export function filterCreators(list, f, data, today = now()) {
@@ -336,7 +377,7 @@ function draw() {
     // counts reach too, so a tiny channel with a perfect genre match shows a low Fit but a high gshare,
     // and the row's tooltip says both.
     if (gameId) {
-      for (const c of rows) scored.set(c.id, fit(c, gameId, weights, today));
+      for (const c of rows) scored.set(c.id, fit(c, gameId, weights, d.games, today));
       const best = Math.max(...rows.map((c) => scored.get(c.id).genre), 1e-9);
       for (const s of scored.values()) s.gshare = s.genre / best * 100;
       if (st.f.fit !== "all") rows = rows.filter((c) => scored.get(c.id).gshare >= FIT_MIN[st.f.fit]);
@@ -663,7 +704,7 @@ function recipientsFor(d, f, contacted) {
   const pool = f.audience === "streamers" ? [...d.streamers, ...d.creators.filter((c) => c.k.twitch)] : d.creators;
   const seen = new Set();
   return pool.filter((c) => bestEmail(c) && !contacted.has(bestEmail(c)[0]) && (!f.activeOnly || activity(c, today) !== "inactive"))
-    .map((c) => [fit(c, f.appid, weights, today).score, c]).sort((a, b) => b[0] - a[0])
+    .map((c) => [fit(c, f.appid, weights, d.games, today).score, c]).sort((a, b) => b[0] - a[0])
     .filter(([, c]) => !seen.has(bestEmail(c)[0]) && seen.add(bestEmail(c)[0])).slice(0, f.n)
     .map(([, c]) => ({ id: c.id, label: c.t, email: bestEmail(c)[0], lang: (c.l || "en").slice(0, 2) }));
 }

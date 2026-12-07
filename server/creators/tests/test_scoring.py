@@ -6,6 +6,8 @@ import sqlite3
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import pytest
+
 from creators import coverage, export, outreach, reveal, score
 from creators.db import Store
 from creators.games import Game, rank, read
@@ -38,10 +40,19 @@ def test_score_basics():
     assert score.similarity([1, 2, 3], [1, 2, 3], meta) == 1.0
     assert score.similarity([9, 5], [9, 6], meta) == 0.0
     assert score.similarity([1, 7, 8], [1, 2, 3], meta) > score.similarity([3, 7, 8], [1, 2, 3], meta)
-    # The same overlap is worth more with more games behind it.
-    profile = [[1, 0.6], [2, 0.4]]
+    # A game they covered is judged on its own tags, so breadth can't dilute a real match.
     w = score.tag_weights([1, 2], set())
-    assert score.genre_fit(profile, w, 1) < score.genre_fit(profile, w, 6)
+    assert score.game_match([1, 2], w) == 1.0 and score.game_match([7, 8], w) == 0.0
+    tags = {1: [1, 2], 2: [7, 8], 3: [7, 8]}
+    # Covering games nothing like ours never costs them: one match alongside two misses scores
+    # exactly as well as that match alone (same breadth, one small game, in both).
+    sizes = {1: 100, 2: 10 ** 6, 3: 10 ** 6}
+    assert score.genre_fit([1], tags, w, sizes) == score.genre_fit([1, 2, 3], tags, w, sizes)
+    # Covering more small games lifts it, and covering none keeps BREADTH_FLOOR of it.
+    wide = {a: [1, 2] for a in range(1, 10)}
+    tiny = {a: 100 for a in range(1, 10)}
+    assert score.genre_fit(range(1, 10), wide, w, tiny) > score.genre_fit([1], tags, w, {1: 10 ** 6})
+    assert score.genre_fit([1], tags, w, {1: 10 ** 6}) == pytest.approx(score.BREADTH_FLOOR)
     assert score.performance(None, 1000) == 1 and score.performance(100_000, 1000) == 1.5 and score.performance(10, 1000) == 0.5
 
 

@@ -37,6 +37,17 @@ SETTLED_DAYS = 7
 # Uploads in 90 days below this: "quiet" even with a recent upload.
 ACTIVE_UPLOADS_90D = 3
 ACTIVE_FACTOR = {"active": 1.0, "quiet": 0.6, "inactive": 0.15, "unknown": 0.5}
+# A game this small (reviews) is the kind of game ours is: covering a lot of them is the signal we
+# want. SMALL_GAME in export.py.
+SMALL_GAME = 5000
+# Covering this many small games counts as full indie breadth; a channel with none keeps BREADTH_FLOOR.
+BREADTH_GAMES = 8
+BREADTH_FLOOR = 0.3
+# The scale that puts a close neighbour of ours near 1, and how close a game has to be to count as one.
+MATCH_SCALE = 3.0
+MATCH_HIT = 0.25
+# Their best match counts in full; the next two only confirm it.
+MATCH_WEIGHTS = (1.0, 0.3, 0.15)
 # A game with at most this many Steam reviews counts as indie (a big studio's game has far more).
 INDIE_REVIEWS = 20_000
 
@@ -91,11 +102,6 @@ def activity(last_upload: int | None, uploads_90d: int | None, last_video: int |
     return "active"
 
 
-def confidence(n: int) -> float:
-    """How much to trust a genre overlap that n different games stand behind: 1 -> 0.33, 4 -> 0.67."""
-    return n / (n + 2) if n > 0 else 0.0
-
-
 def performance(game_mv: float | None, mv: float | None) -> float:
     """How a game's videos did against the channel's typical views, damped: 0.5 to 1.5 (1: not known)."""
     if not mv or game_mv is None:
@@ -105,7 +111,9 @@ def performance(game_mv: float | None, mv: float | None) -> float:
 
 def genre_profile(games: Iterable[tuple[int, int, float | None]], tags: dict[int, list[int]], meta: set[int],
                   mv: float | None = None) -> tuple[list[list], int]:
-    """games: [(appid, videos, typical views of those videos or None)]. Returns ([[tag, weight]], n):
+    """The Genres column on the Creators page. For display only: genre_fit says why it can't rank.
+
+    games: [(appid, videos, typical views of those videos or None)]. Returns ([[tag, weight]], n):
     the Steam tags of the games they covered, each game weighted by its videos (at most 3) and by how
     its videos did against their typical views, and n, the games behind it."""
     profile: Counter = Counter()
@@ -123,10 +131,39 @@ def genre_profile(games: Iterable[tuple[int, int, float | None]], tags: dict[int
     return [[t, round(w / total, 3)] for t, w in profile.most_common(PROFILE_TAGS)], n
 
 
-def genre_fit(profile: list[list], weights: dict[int, float], n: int) -> float:
-    """Overlap of a profile with a game's tag weights, shrunk by the evidence (n games), 0 to 1."""
-    overlap = sum(pw * weights.get(t, 0) for t, pw in profile)
-    return min(1.0, overlap) * confidence(n)
+def game_match(game_tags: list[int], weights: dict[int, float]) -> float:
+    """How close one game they covered is to ours, 0 to 1. Judged on its own and divided by its own
+    tag weight, never by the whole channel's, so covering fifty games cannot dilute a real match."""
+    hit = total = 0.0
+    for i, tag in enumerate(game_tags[:TOP_TAGS]):
+        w = 1 - i / (TOP_TAGS + 2)
+        total += w
+        hit += w * weights.get(tag, 0)  # tag_weights already left the meta tags out
+    return min(1.0, hit / total * MATCH_SCALE) if total else 0.0
+
+
+def genre_fit(games: Iterable[int], tags: dict[int, list[int]], weights: dict[int, float],
+              reviews: dict[int, int]) -> float:
+    """How well the games a channel covers fit ours, 0 to 1.
+
+    It asks "would they cover our game?", not "is our genre what their channel is about?". Those come
+    apart badly for the creators worth the most: someone who plays a wide spread of new indie games is
+    the best target we have, but a channel-wide genre profile normalised over everything they touch
+    gives them a thin slice of every tag, and the profile is cut to its PROFILE_TAGS strongest on the
+    way out, so our tags usually fall outside it and they score zero. Wanderbots (45 games) and Idle
+    cub (31) both scored exactly 0 for Deadstop that way, while a channel with two driving games sat
+    in the top twenty. So relevance is the best few games they actually covered, each judged on its
+    own, and breadth of small-game coverage lifts it rather than diluting it.
+    """
+    appids = list(games)
+    sims = sorted((game_match(tags.get(a) or [], weights) for a in appids), reverse=True)
+    # Their best match, plus fading credit for the next two confirming it. Not a mean of the top
+    # three: a mean divides one real match by three and so dilutes breadth all over again, which is
+    # the whole fault being fixed here. Everything else they cover can only add.
+    match = min(1.0, sum(s * f for s, f in zip(sims, MATCH_WEIGHTS)))
+    small = sum(1 for a in appids if reviews.get(a, 10 ** 9) < SMALL_GAME)
+    breadth = BREADTH_FLOOR + (1 - BREADTH_FLOOR) * min(1.0, small / BREADTH_GAMES)
+    return match ** 0.8 * breadth
 
 
 def typical(views: list[int]) -> int | None:
@@ -213,8 +250,7 @@ def channel_details(db: sqlite3.Connection, ids: Iterable[str], own: set[int], n
             act = activity(r["last_upload"], r["u90"], max((x[2] for x in g.values()), default=0) or None, now)
             fit = 1.0
             if own_weights:
-                profile, n = genre_profile([(a, x[0], typical(x[1])) for a, x in g.items()], tags, meta, mv)
-                fit = max(genre_fit(profile, w, n) for w in own_weights) ** 0.8
+                fit = max(genre_fit(g, tags, w, reviews) for w in own_weights)
             known = [a for a in g if a in reviews]
             indie = sum(reviews[a] <= INDIE_REVIEWS for a in known) / len(known) if known else None
             out[cid] = {"mv": mv, "subscribers": r["subscribers"], "activity": act, "fit": fit,

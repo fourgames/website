@@ -232,7 +232,16 @@ const SMALL_GAME = 5000;
 const MATCH_HIT = 0.25;
 // Covering this many small games counts as full indie breadth, and a channel with none still keeps
 // BREADTH_FLOOR of its relevance.
-const BREADTH_GAMES = 8;
+//
+// 16, not 8: at 8 the term saturated so early that it stopped telling the two apart. Camodo Gaming
+// covers exactly 8 and so scored full breadth, level with Idle cub on 31, and came 3rd for Deadstop
+// while mostly playing big games. Weighting by the share of their games that are small doesn't fix
+// it, because that barely separates them either (Camodo 50%, Wanderbots 53%) - the count is what
+// does: 8 against 24. Raising it moves Camodo to 38th while lifting every channel that really does
+// live on small games (Wanderbots 209th to 95th, Splattercatgaming 17th to 10th, Idle cub 62nd to
+// 33rd). Higher still would start burying honest small channels like iampanax, 11 small games and
+// nothing else.
+const BREADTH_GAMES = 16;
 const BREADTH_FLOOR = 0.3;
 // Tags per game that count, and the scale that puts a close neighbour of ours near 1.
 const TOP_TAGS = 10;

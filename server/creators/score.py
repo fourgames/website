@@ -41,7 +41,11 @@ ACTIVE_FACTOR = {"active": 1.0, "quiet": 0.6, "inactive": 0.15, "unknown": 0.5}
 # want. SMALL_GAME in export.py.
 SMALL_GAME = 5000
 # Covering this many small games counts as full indie breadth; a channel with none keeps BREADTH_FLOOR.
-BREADTH_GAMES = 8
+# 16, not 8: at 8 the term saturated so early it stopped telling the two apart. Camodo Gaming covers
+# exactly 8 and so scored full breadth, level with Idle cub on 31, and came 3rd for Deadstop while
+# mostly playing big games. Weighting by the share of their games that are small doesn't fix it, since
+# that barely separates them either (Camodo 50%, Wanderbots 53%); the count does, 8 against 24.
+BREADTH_GAMES = 16
 BREADTH_FLOOR = 0.3
 # The scale that puts a close neighbour of ours near 1, and how close a game has to be to count as one.
 MATCH_SCALE = 3.0

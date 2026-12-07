@@ -66,8 +66,7 @@ def run(store: Store, youtube: YouTube, daily_units: int, apply: bool = False,
         spent += LIST_COST
         summary["units"] += LIST_COST
         summary["checked"] += len(chunk)
-        if apply:
-            store.spend(day, LIST_COST)
+        store.spend(day, LIST_COST)  # a dry run costs the same units, so the collector knows about them
         gaming = {v["id"] for v in videos if ((v.get("snippet") or {}).get("categoryId")) == GAMING}
         drop = [v for v in chunk if v not in gaming]
         summary["dropped"] += len(drop)

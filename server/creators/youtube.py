@@ -55,15 +55,20 @@ def _int(value: Any) -> int | None:
         return None
 
 
-def mentions(name: str, video: dict) -> bool:
-    """The game's name, as whole words, in the title or tags; or in the description of a Gaming video."""
+def mentions(name: str, video: dict, gaming_only: bool = False) -> bool:
+    """The game's name, as whole words, in the title or tags; or in the description of a Gaming video.
+    gaming_only: nothing outside Gaming counts, for a name short enough to mean something else
+    ("Deadstop", the game, is also a weightlifting term, and the gyms were all we found)."""
     target = f" {normalize(name)} "
     sn = video.get("snippet") or {}
+    gaming = sn.get("categoryId") == GAMING
+    if gaming_only and not gaming:
+        return False
     if target in f" {normalize(sn.get('title'))} ":
         return True
     if any(target in f" {normalize(t)} " for t in sn.get("tags") or []):
         return True
-    return sn.get("categoryId") == GAMING and target in f" {normalize(sn.get('description'))} "
+    return gaming and target in f" {normalize(sn.get('description'))} "
 
 
 def video_row(appid: int, video: dict) -> dict:
@@ -108,10 +113,13 @@ class YouTube:
                 raise QuotaExceeded(str(error)) from None
             raise
 
-    def search(self, name: str, published_after: int) -> list[str]:
-        reply = self._get("search", {
+    def search(self, name: str, published_after: int, gaming_only: bool = False) -> list[str]:
+        params = {
             "part": "snippet", "q": f'"{name}"', "type": "video", "order": "relevance",
-            "maxResults": 50, "publishedAfter": to_iso(published_after)})
+            "maxResults": 50, "publishedAfter": to_iso(published_after)}
+        if gaming_only:  # a name that means something else outside games (mentions)
+            params["videoCategoryId"] = GAMING
+        reply = self._get("search", params)
         return [i["id"]["videoId"] for i in reply.get("items") or [] if (i.get("id") or {}).get("videoId")]
 
     def videos(self, ids: list[str]) -> list[dict]:

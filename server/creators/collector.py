@@ -119,14 +119,16 @@ class Collector:
     def _search(self, game: games_mod.Game, prior, now: int) -> None:
         # A day of overlap: YouTube's search lists some videos hours after they're published.
         since = prior["searched_at"] - DAY if prior and prior["searched_at"] else now - self.config.lookback_days * DAY
-        # A long Steam name with a subtitle is in no video title (games_mod.search_name).
+        # A long Steam name with a subtitle is in no video title (games_mod.search_name). What's left is
+        # shorter, so it may mean something else: then only Gaming videos count.
         name = games_mod.search_name(game.name)
-        ids = self.youtube.search(name, since)
+        short = name != game.name
+        ids = self.youtube.search(name, since, gaming_only=short)
         self._pay(SEARCH_COST)
         videos = self.youtube.videos(ids) if ids else []
         self._pay(LIST_COST * math.ceil(len(ids) / 50))
         rows = [video_row(game.appid, v) for v in videos
-                if mentions(name, v) and (v.get("snippet") or {}).get("channelId")]
+                if mentions(name, v, gaming_only=short) and (v.get("snippet") or {}).get("channelId")]
         new = self.store.save_videos(rows, now)
         every = games_mod.OWN_EVERY_DAYS if game.own else self.config.research_days
         self.store.searched(game.appid, game.name, now, now + every * DAY, len(ids), len(rows))

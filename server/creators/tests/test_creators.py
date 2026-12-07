@@ -46,6 +46,10 @@ def test_mentions_whole_words():
     desc = {"snippet": {"title": "cozy games", "description": "featuring Pomo Valley", "categoryId": "20"}}
     assert mentions("Pomo Valley", desc)
     assert not mentions("Pomo Valley", {"snippet": {**desc["snippet"], "categoryId": "22"}})
+    # A shortened name may mean something else: "Deadstop" is a weightlifting term too.
+    gym = {"snippet": {"title": "Deadstop deadlift demo", "categoryId": "17"}}
+    assert mentions("Deadstop", gym) and not mentions("Deadstop", gym, gaming_only=True)
+    assert mentions("Deadstop", {"snippet": {"title": "Deadstop first look", "categoryId": "20"}}, gaming_only=True)
 
 
 def test_duration():

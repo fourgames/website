@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS youtube_videos (
     comments    INTEGER,
     duration    INTEGER,                -- seconds
     language    TEXT,                   -- the video's audio or default language, when set
+    category    TEXT,                   -- YouTube's category id ("20" is Gaming); NULL: not read yet
     found_at    INTEGER NOT NULL,
     views_read_at INTEGER,              -- when views/likes/comments were last read again (a week after publishing)
     PRIMARY KEY (video_id, appid)
@@ -145,8 +146,11 @@ class Store:
         for name in ("email_button", "button_checked_at", "last_upload", "upload_checked_at", "uploads_90d"):  # added after the first databases were made
             if name not in columns:
                 self.db.execute(f"ALTER TABLE youtube_channels ADD COLUMN {name} INTEGER")
-        if "views_read_at" not in {r[1] for r in self.db.execute("PRAGMA table_info(youtube_videos)")}:
+        video_columns = {r[1] for r in self.db.execute("PRAGMA table_info(youtube_videos)")}
+        if "views_read_at" not in video_columns:
             self.db.execute("ALTER TABLE youtube_videos ADD COLUMN views_read_at INTEGER")
+        if "category" not in video_columns:  # filled in for older rows by creators.prune
+            self.db.execute("ALTER TABLE youtube_videos ADD COLUMN category TEXT")
 
     def close(self) -> None:
         self.db.close()
@@ -190,15 +194,25 @@ class Store:
                                        (r["video_id"], r["appid"])).fetchone() is None
                 self.db.execute(
                     """INSERT INTO youtube_videos (video_id, appid, channel_id, title, published, views, likes,
-                                                   comments, duration, language, found_at)
+                                                   comments, duration, language, category, found_at)
                        VALUES (:video_id, :appid, :channel_id, :title, :published, :views, :likes, :comments,
-                               :duration, :language, :now)
+                               :duration, :language, :category, :now)
                        ON CONFLICT(video_id, appid) DO UPDATE SET views = excluded.views, likes = excluded.likes,
-                           comments = excluded.comments, title = excluded.title""",
+                           comments = excluded.comments, title = excluded.title,
+                           category = COALESCE(excluded.category, youtube_videos.category)""",
                     {**{k: r.get(k) for k in ("video_id", "appid", "channel_id", "title", "published", "views",
-                                              "likes", "comments", "duration", "language")}, "now": now})
+                                              "likes", "comments", "duration", "language", "category")}, "now": now})
                 self.save_video_emails(r["channel_id"], r["video_id"], r.get("emails") or [], now)
         return new
+
+    def gaming_channels(self, ids: Iterable[str]) -> set[str]:
+        """Of these channels, the ones with a Gaming video already: a creator, not a news desk."""
+        ids = list(dict.fromkeys(ids))
+        if not ids:
+            return set()
+        return {r[0] for r in self.db.execute(
+            f"""SELECT DISTINCT channel_id FROM youtube_videos
+                WHERE category = '20' AND channel_id IN ({",".join("?" * len(ids))})""", ids)}
 
     def save_video_emails(self, channel_id: str, video_id: str, emails: list[str], now: int) -> None:
         """Emails in a video's description count as found through the channel's links (site_emails),

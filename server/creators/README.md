@@ -71,6 +71,23 @@ requested from Google (the YouTube API audit form) once the list proves useful.
 
 Logs: `journalctl -u creators`. Numbers: `python -m creators.stats` (as above).
 
+### Who counts as a creator
+
+A video counts for a game when its title, tags or (Gaming videos only) description names the game as
+whole words. Two guards keep the everyday meaning of a name out:
+
+* A game whose name is one ordinary word, or ordinary words only ("RAGE", "EMERGENCY", "Front Line"),
+  and a long name cut down to what people actually say ("Deadstop", from a name with a long subtitle),
+  is searched in YouTube's Gaming category only — nothing else counts for it (`games.weak_name`,
+  `games.search_name`, `youtube.mentions`).
+* A video outside the Gaming category counts only from a channel that already has a Gaming video on
+  the list. A fifth of the real coverage of games here sits under People & Blogs or Entertainment, so
+  the category alone can't decide; the channel can.
+
+`python -m creators.prune` applies the second rule to what was saved before it existed: it reads the
+category of every video that hasn't got one (1 unit per 50, no searches) and drops the channels with
+no Gaming video at all. Add `--apply` to really drop them; without it, it only says what it would do.
+
 ## The dashboard page
 
 After every hourly run `export.py` writes `/srv/fourgames/creators/export/creators.json.gz`, which the

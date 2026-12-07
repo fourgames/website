@@ -536,28 +536,44 @@ def test_email_quality(tmp_path):
                       ["ed@b.com", "video", "gold"]]
 
 
-def test_prune_drops_what_an_everyday_name_picked_up(tmp_path, steam_db):
-    """A game called RAGE matched a news clip under the old rule: prune keeps only Gaming videos."""
+def test_prune_drops_the_channels_that_are_not_creators(tmp_path, steam_db):
+    """A news desk matched a game called RAGE: no Gaming video, so the channel isn't a creator."""
     fake = FakeYouTube()
-    fake.videos = {"g1": ("UCgamer", "RAGE first look", "20"), "n1": ("UCnews", "Senator: 2 years of RAGE", "25"),
-                   "k1": ("UCgamer", "Pomo Valley part 1", "20")}
+    fake.videos = {"g1": ("UCgamer", "RAGE first look", "20"), "g2": ("UCgamer", "a vlog about RAGE", "22"),
+                   "n1": ("UCnews", "Senator: 2 years of RAGE", "25"), "n2": ("UCnews", "RAGE in the streets", "25")}
     collector, store = make(tmp_path, steam_db, fake)
-    store.searched(50, "RAGE", int(NOW), int(NOW) + 86400, 2, 2)
-    store.searched(51, "Pomo Valley", int(NOW), int(NOW) + 86400, 1, 1)
-    store.save_videos([{"video_id": v, "appid": 50 if v != "k1" else 51, "channel_id": c, "channel_title": c,
-                        "title": t, "published": int(NOW), "views": 100, "likes": 1, "comments": 1,
-                        "duration": 600, "language": "en", "description": ""}
-                       for v, (c, t, _) in fake.videos.items()], int(NOW))
+    store.searched(50, "RAGE", int(NOW), int(NOW) + 86400, 4, 4)
+    store.save_videos([{"video_id": v, "appid": 50, "channel_id": c, "channel_title": c, "title": t,
+                        "published": int(NOW), "views": 100, "likes": 1, "comments": 1, "duration": 600,
+                        "language": "en"} for v, (c, t, _) in fake.videos.items()], int(NOW))
     store.save_channels([{"channel_id": c, "title": c, "handle": "@" + c, "description": "", "country": "US",
                           "language": "en", "subscribers": 10, "videos": 1, "views": 1, "created": 0,
                           "emails": [], "links": {}} for c in ("UCgamer", "UCnews")], ["UCgamer", "UCnews"], int(NOW))
+    store.db.execute("UPDATE youtube_videos SET category = NULL")  # saved before the category was read
     store.db.commit()
     youtube = YouTube(Http("t", transport=fake), "k")
     dry = prune.run(store, youtube, 10_000, apply=False, now=NOW)
-    assert dry["games"] == 1 and dry["dropped"] == 1  # only RAGE is an everyday name; the news clip goes
-    assert store.db.execute("SELECT COUNT(*) FROM youtube_videos").fetchone()[0] == 3  # a dry run deletes nothing
+    assert dry["read"] == 4 and dry["channels"] == 1 and dry["videos"] == 2  # the news desk and both its videos
+    assert store.db.execute("SELECT COUNT(*) FROM youtube_videos").fetchone()[0] == 4  # a dry run drops nothing
     done = prune.run(store, youtube, 10_000, apply=True, now=NOW)
-    assert done["dropped"] == 1 and done["channels"] == 1  # the news desk had nothing else
-    left = {r[0] for r in store.db.execute("SELECT video_id FROM youtube_videos")}
-    assert left == {"g1", "k1"} and not store.db.execute(
-        "SELECT 1 FROM youtube_channels WHERE channel_id = 'UCnews'").fetchone()
+    assert done["read"] == 0 and done["channels"] == 1  # the categories were already read
+    assert {r[0] for r in store.db.execute("SELECT video_id FROM youtube_videos")} == {"g1", "g2"}
+    assert not store.db.execute("SELECT 1 FROM youtube_channels WHERE channel_id = 'UCnews'").fetchone()
+    # The vlog of the game stays: a channel with Gaming videos is a creator, whatever one video is filed as.
+    assert store.db.execute("SELECT category FROM youtube_videos WHERE video_id = 'g2'").fetchone()[0] == "22"
+
+
+def test_a_non_gaming_video_needs_a_known_gaming_channel(tmp_path, steam_db):
+    """The collector saves a video outside Gaming only from a channel that has Gaming videos."""
+    fake = FakeYouTube()
+    fake.videos = {"v1": ("UCnews", "Frozen Lake Fishing bill passes", "25"),
+                   "v2": ("UCfan", "Frozen Lake Fishing part 1", "22"),
+                   "v3": ("UCfan", "unrelated vlog", "22")}  # the fake adds v3 to any "frozen" search
+    collector, store = make(tmp_path, steam_db, fake)
+    store.save_videos([{"video_id": "old", "appid": 3, "channel_id": "UCfan", "channel_title": "UCfan",
+                        "title": "something", "published": int(NOW), "views": 1, "likes": 1, "comments": 1,
+                        "duration": 600, "language": "en", "category": "20"}], int(NOW))
+    store.db.commit()
+    collector.run(max_searches=4)
+    kept = {r[0] for r in store.db.execute("SELECT channel_id FROM youtube_videos WHERE appid = 2")}
+    assert kept == {"UCfan"}  # the news desk is new to us and this video isn't Gaming: skipped

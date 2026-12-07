@@ -20,7 +20,7 @@ from . import coverage
 from . import games as games_mod
 from .config import USER_AGENT, Config
 from .db import Store
-from .youtube import LIST_COST, SEARCH_COST, QuotaExceeded, YouTube, channel_row, mentions, video_row
+from .youtube import GAMING, LIST_COST, SEARCH_COST, QuotaExceeded, YouTube, channel_row, mentions, video_row
 
 log = logging.getLogger("creators")
 PACIFIC = ZoneInfo("America/Los_Angeles")
@@ -129,6 +129,11 @@ class Collector:
         self._pay(LIST_COST * math.ceil(len(ids) / 50))
         rows = [video_row(game.appid, v) for v in videos
                 if mentions(name, v, gaming_only=gaming) and (v.get("snippet") or {}).get("channelId")]
+        # A video outside YouTube's Gaming category counts only from a channel we already know makes
+        # Gaming videos: a game called Cucumber or Front Line matches a salad recipe and the news too,
+        # while a fifth of the real coverage of our games does sit outside Gaming (creators.prune).
+        known = self.store.gaming_channels(r["channel_id"] for r in rows if r["category"] != GAMING)
+        rows = [r for r in rows if r["category"] == GAMING or r["channel_id"] in known]
         new = self.store.save_videos(rows, now)
         every = games_mod.OWN_EVERY_DAYS if game.own else self.config.research_days
         self.store.searched(game.appid, game.name, now, now + every * DAY, len(ids), len(rows))

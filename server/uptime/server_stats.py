@@ -51,7 +51,7 @@ ATTACK_IN_MINUTES = 3        # ... for 3 minutes, without a request surge to exp
 ATTACK_SYN_RECV = 200        # half-open connections piling up: a SYN flood (normal is a handful)
 # Busy: the server is working hard, whoever it's for.
 BUSY_CPU_PCT = 90            # as the page's "nearly full"
-BUSY_CPU_MINUTES = 5         # longer than a build or a video conversion spike
+BUSY_CPU_MINUTES = 10        # longer than a build, a video conversion or a collector's heavy pass
 MOSTLY_PCT = 60              # one site with this share of the requests is named in the reason
 ALERT_COOLDOWN = 30 * 60     # at most one Discord message per state per 30 minutes
 

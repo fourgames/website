@@ -22,6 +22,10 @@ Environment=FEEDBACK_STATUS_DIR=/srv/fourgames/status
 ExecStart=/srv/fourgames/%i/feedback/loop.sh
 Restart=always
 RestartSec=10
+# A heavy pass (the research backlog) can want 1.2-1.3 GB, which on this 1.8 GB server starved
+# everything else and sent the whole box into swap - the status page's "working hard" alerts.
+# Past this the kernel reclaims inside this service's own cgroup instead, so the rest keeps running.
+MemoryHigh=1G
 
 [Install]
 WantedBy=multi-user.target

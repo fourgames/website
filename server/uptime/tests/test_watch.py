@@ -178,9 +178,10 @@ def test_half_open_connections_are_an_attack():
     assert judge(recent(syn=[199]), None)[0] == OK
 
 
-def test_cpu_needs_five_minutes_and_is_busy():
-    assert judge(recent(cpuPct=[95] * 4), None)[0] == OK
-    assert judge(recent(cpuPct=[50, 95, 96, 91, 90, 97]), None) == (BUSY, ["Working hard: CPU at 97% for 5 min"])
+def test_cpu_needs_ten_minutes_and_is_busy():
+    assert judge(recent(cpuPct=[95] * 9), None)[0] == OK
+    assert judge(recent(cpuPct=[50, 95, 96, 91, 90, 93, 94, 99, 92, 90, 97]), None) == (
+        BUSY, ["Working hard: CPU at 97% for 10 min"])
 
 
 def test_attack_wins_and_lists_every_reason():

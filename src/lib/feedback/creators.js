@@ -76,11 +76,30 @@ export const bestEmail = (c) => c.e.find((e) => e[2] !== "bounced");
 const egradeBadge = (g) => g && EGRADE_NAME[g]
   ? C.h(`span.cr-tier.is-${g}`, { title: `Email quality ${EGRADE_NAME[g]}: ${EGRADE_HELP[g]}` }, `${EGRADE_EMOJI[g]} ${EGRADE_NAME[g]}`) : null;
 const TYPES = { "indie-variety": "Indie variety", variety: "Variety", "one-game": "One game", "few-games": "A few games" };
+// Official and trailer channels: publishers, platform holders, award shows and trailer reposters
+// (IGN, PlayStation, Nintendo, Ubisoft, GameTrailers, Indie Games Hub). They cover a great many small
+// games, so the ranking rates them highly, but there is nobody there to pitch a game to: they belong
+// with Press & trailers, not in the creator list.
+//
+// What tells them apart is that they post trailers and announcements, not playthroughs: almost none
+// of their videos about a game run past LONG_VIDEO (3 minutes). Real creators are the other extreme
+// (Splattercatgaming 93% of theirs, Wanderbots 98%, Idle cub 100%), so the gap is wide and a cut at
+// FEED_LONG_SHARE sits in empty space. FEED_VIDEOS is the evidence needed before judging at all:
+// below it a creator who happens to have had a few Shorts collected looks like a feed (CaptainSauce,
+// 4 videos of ours, 1 of them long).
+const FEED_LONG_SHARE = 0.3;
+const FEED_VIDEOS = 8;
+// Their videos about games we searched, and how many of those ran past 3 minutes (c.mvn).
+export function isFeed(c) {
+  const videos = c.g.reduce((a, g) => a + g[1], 0);
+  return videos >= FEED_VIDEOS && (c.mvn ?? 0) / videos < FEED_LONG_SHARE;
+}
 const TYPE_HELP = {
   "indie-variety": "Plays lots of different games, mostly small ones",
   variety: "Plays lots of different games, often big ones",
   "one-game": "Mostly one game",
   "few-games": "Only a few of the games we searched so far",
+  feed: "Posts trailers and announcements, not playthroughs: an official or trailer channel",
 };
 const SOURCES = { youtube: "on their YouTube channel (on our list)", description: "in their channel description", links: "on a page they link to (Linktree, website) or typed into their About links", video: "under one of their videos", revealed: "behind YouTube's View email button" };
 const LANGS = { en: "English", ru: "Russian", de: "German", fr: "French", pt: "Portuguese", es: "Spanish", ja: "Japanese", tr: "Turkish", it: "Italian", pl: "Polish", ko: "Korean", zh: "Chinese", nl: "Dutch", sv: "Swedish", uk: "Ukrainian", ar: "Arabic", id: "Indonesian", vi: "Vietnamese", th: "Thai", cs: "Czech", hu: "Hungarian", fi: "Finnish", da: "Danish", no: "Norwegian", ro: "Romanian", el: "Greek", he: "Hebrew", hi: "Hindi" };
@@ -245,7 +264,10 @@ export function filterCreators(list, f, data, today = now()) {
     if (f.active !== "all" && activity(c, today) !== f.active) return false;
     if (f.size !== "all") { const [lo, hi] = SIZE_RANGE[f.size]; if (c.s == null || c.s < lo || c.s >= hi) return false; }
     if (f.views && f.views !== "all" && TIERS.indexOf(tier(c)) < TIERS.indexOf(f.views)) return false;
-    if (f.type !== "all" && c.cat !== f.type) return false;
+    // Official and trailer channels sit outside the breadth types, the way press does: every other
+    // Type leaves them out, and "Trailer feeds" shows only them.
+    if (f.type === "feed" ? !isFeed(c) : isFeed(c)) return false;
+    if (f.type !== "all" && f.type !== "feed" && c.cat !== f.type) return false;
     if (f.lang !== "all" && (c.l || "?") !== f.lang) return false;
     if (genre != null && !c.p.slice(0, 4).some(([t]) => t === genre)) return false;
     return true;
@@ -365,7 +387,8 @@ function draw() {
     h("div.cr-row", ...(gameId ? [C.chips(FITS, st.f.fit, (v) => setF({ fit: v }), "Genre fit")] : []),
       C.chips(SIZES, st.f.size, (v) => setF({ size: v }), "Size"),
       C.chips([["all", tw ? "Any viewers" : "Any views"], ["bronze", "🥉 Bronze+"], ["silver", "🥈 Silver+"], ["gold", "🥇 Gold+"], ["diamond", "💎 Diamond"]], st.f.views, (v) => setF({ views: v }), tw ? "Typical live viewers" : "Typical views per video"),
-      C.chips([["all", "Any type"], ...Object.entries(TYPES)], st.f.type, (v) => setF({ type: v }), "Type")));
+      C.chips([["all", "Any type"], ...Object.entries(TYPES), ["feed", "Trailer feeds"]],
+        st.f.type, (v) => setF({ type: v }), "Type")));
 
   const list = h("div.cr-list");
   function drawList() {
@@ -437,7 +460,9 @@ function draw() {
       h("td", { title: LANGS[c.l] || "" }, (c.l || "–").toUpperCase(), c.c ? h("span.cr-muted", ` ${c.c}`) : null),
       h("td", h("span.cr-act", { class: `is-${act}`, title: tw ? "Newest broadcast of a game we searched. We only see those, so after 30 days it says not known, not inactive: they may stream other games." : c.lu ? `Newest upload of any kind${c.u90 != null ? ` · ${c.u90 >= 50 ? "50+" : c.u90} uploads in 90 days` : ""}` : c.lv ? "Newest video of a game we searched (the newest upload isn't read yet)" : "" }, ago(lastActive(c)))),
       h("td.cr-gamescol", { title: games.join(", ") }, h("b", c.g.length), " ", h("span.cr-muted", games.slice(0, 2).join(", "))),
-      h("td", h("span.cr-type", { title: TYPE_HELP[c.cat] }, TYPES[c.cat] || c.cat)),
+      h("td", isFeed(c)
+        ? h("span.cr-type", { title: TYPE_HELP.feed }, "Trailer feed")
+        : h("span.cr-type", { title: TYPE_HELP[c.cat] }, TYPES[c.cat] || c.cat)),
       h("td.cr-genres", c.p.slice(0, 3).map(([t]) => d.tags[t]).filter(Boolean).join(", ")),
       h("td", email));
     if (!open) return [main];

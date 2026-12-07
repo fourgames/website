@@ -48,6 +48,14 @@ MATCH_SCALE = 3.0
 MATCH_HIT = 0.25
 # Their best match counts in full; the next two only confirm it.
 MATCH_WEIGHTS = (1.0, 0.3, 0.15)
+# Official and trailer channels (publishers, platform holders, award shows, trailer reposters) cover a
+# great many small games, so the ranking rates them highly, but there is nobody there to pitch to.
+# They post trailers and announcements rather than playthroughs, so almost none of their videos about
+# a game run past LONG_VIDEO, where real creators are at 93-100%: the cut sits in empty space between.
+# FEED_VIDEOS is the evidence needed before judging, so a creator who happens to have had a few Shorts
+# collected isn't mistaken for one.
+FEED_LONG_SHARE = 0.3
+FEED_VIDEOS = 8
 # A game with at most this many Steam reviews counts as indie (a big studio's game has far more).
 INDIE_REVIEWS = 20_000
 
@@ -203,7 +211,7 @@ def channel_values(db: sqlite3.Connection, ids: Iterable[str], own: set[int], no
     """Expected value per YouTube channel: reach x activity x its best genre fit to any of our games
     (1 for everyone when our games' tags can't be read). Own-game creators aren't lifted here; the
     callers put them first."""
-    return {cid: reach(d["mv"], d["subscribers"]) * ACTIVE_FACTOR[d["activity"]] * d["fit"]
+    return {cid: 0.0 if d["feed"] else reach(d["mv"], d["subscribers"]) * ACTIVE_FACTOR[d["activity"]] * d["fit"]
             for cid, d in channel_details(db, ids, own, now, steam_db).items()}
 
 
@@ -211,8 +219,8 @@ def channel_details(db: sqlite3.Connection, ids: Iterable[str], own: set[int], n
                     steam_db: str | None = None) -> dict[str, dict]:
     """Per YouTube channel the parts the orders are built from: mv (typical views or None),
     subscribers, activity, fit (best genre fit to any of our games; 1 when tags can't be read),
-    games (the appids we've seen them cover) and indie (the share of those with at most
-    INDIE_REVIEWS Steam reviews; None when not known)."""
+    games (the appids we've seen them cover), indie (the share of those with at most INDIE_REVIEWS
+    Steam reviews; None when not known) and feed (an official or trailer channel, FEED_LONG_SHARE)."""
     ids = list(dict.fromkeys(ids))
     if not ids:
         return {}
@@ -253,6 +261,8 @@ def channel_details(db: sqlite3.Connection, ids: Iterable[str], own: set[int], n
                 fit = max(genre_fit(g, tags, w, reviews) for w in own_weights)
             known = [a for a in g if a in reviews]
             indie = sum(reviews[a] <= INDIE_REVIEWS for a in known) / len(known) if known else None
+            videos = sum(x[0] for x in g.values())
+            feed = videos >= FEED_VIDEOS and len(long_all.get(cid, [])) / videos < FEED_LONG_SHARE
             out[cid] = {"mv": mv, "subscribers": r["subscribers"], "activity": act, "fit": fit,
-                        "games": list(g), "indie": indie}
+                        "games": list(g), "indie": indie, "feed": feed}
     return out

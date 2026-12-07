@@ -80,13 +80,17 @@ def priority(d: dict) -> float:
               2 -> 0.55, 3 -> 0.8, 4+ -> 1.
       indie:  0.6 + 0.4 x the share of those games that are indie (0.8 when not known).
       fit:    0.7 + genre fit to our games, at most 1: a lift, never a 0.
-      activity as in score.py."""
+      activity as in score.py.
+    An official or trailer channel (score.FEED_LONG_SHARE) scores 0: there is nobody to pitch to, so
+    its hidden address is never worth the quota."""
     parts = [x for x in (_scale(d["subscribers"], 3, 7), _scale(d["mv"], math.log10(300), 6)) if x is not None]
     size = 0.05 + 0.95 * (sum(parts) / len(parts) if parts else 0.3)
     n = len(d["games"])
     gaming = min(1.0, 0.3 + 0.25 * (n - 1)) if n else 0.2
     indie = 0.8 if d["indie"] is None else 0.6 + 0.4 * d["indie"]
     fit = min(1.0, 0.7 + d["fit"])
+    if d["feed"]:
+        return 0.0  # an official or trailer channel: its business address is no use to us
     return size * gaming * indie * fit * ACTIVE_FACTOR[d["activity"]]
 
 

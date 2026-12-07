@@ -105,7 +105,28 @@ def test_reveal_puts_big_indie_channels_before_one_video_ones(tmp_path, steam_db
     order = reveal.to_check(store, {1}, NOW, 10, steam_db)
     assert order[-1] == "UCone" and order.index("UCkubz") < order.index("UCone")
     d = score.channel_details(store.db, ["UCkubz"], {1}, NOW, steam_db)["UCkubz"]
-    assert reveal.priority(d) > 0 and len(d["games"]) == 3
+    assert reveal.priority(d) > 0 and len(d["games"]) == 3 and not d["feed"]
+
+
+def test_trailer_channels_are_flagged_not_ranked(tmp_path, steam_db):  # noqa: F811
+    """An official or trailer channel covers plenty of games like ours but posts no playthroughs."""
+    store = Store(str(tmp_path / "c.db"))
+    recent = int(NOW - 3 * DAY)
+    # A publisher's channel: 10 trailers of games like ours, every one under LONG_VIDEO.
+    channel(store, "UCfeed", 2_000_000, [(2, 500_000, 20 + i, 90) for i in range(10)], recent, 10)
+    # A creator who plays them, same games, same reach, full-length videos.
+    channel(store, "UCplays", 2_000_000, [(2, 500_000, 20 + i, 900) for i in range(10)], recent, 10)
+    # Too few videos to judge: three Shorts is not evidence of a trailer feed.
+    channel(store, "UCthin", 2_000_000, [(2, 500_000, 20 + i, 90) for i in range(3)], recent, 10)
+    store.db.commit()
+    d = score.channel_details(store.db, ["UCfeed", "UCplays", "UCthin"], {1}, NOW, steam_db)
+    assert d["UCfeed"]["feed"] and not d["UCplays"]["feed"] and not d["UCthin"]["feed"]
+    # The feed still fits our games on genre, so only the flag keeps it out of the orders.
+    assert d["UCfeed"]["fit"] > 0
+    assert reveal.priority(d["UCfeed"]) == 0 and reveal.priority(d["UCplays"]) > 0
+    values = score.channel_values(store.db, ["UCfeed", "UCplays"], {1}, NOW, steam_db)
+    assert values["UCfeed"] == 0 and values["UCplays"] > 0
+    assert "UCfeed" not in reveal.to_check(store, {1}, NOW, 10, steam_db)[:1]
 
 def test_games_lookalikes_and_meta_tags(steam_db):  # noqa: F811
     add_tags(steam_db, [(1, "Indie"), (2, "Fishing"), (3, "Cozy"), (7, "FPS")])

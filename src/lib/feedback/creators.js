@@ -541,8 +541,8 @@ function draw() {
       h("p", "Best for a game: how much their genres overlap the game's tags (its first tags count most; less sure with few games behind it), how active they are, reach (typical views per video: the median of their game videos of 3+ minutes, a week old or more; not subscribers; 5k–300k is the sweet spot), and how their videos of small games do. Someone who already covered the game gets a boost as big as what that video did. Best overall: our games' creators first, then reach, activity and how many games we know them from. Contact status (emailed, replied, made a video) comes with sending: for 60 days after an email, the server looks at the creator's new uploads every 3 days for videos of the game."))].filter(Boolean));
 }
 
-// Press, aggregators and trailer channels (server/creators/press.py), worldwide.
-const KINDS = { press: "Press", aggregator: "Aggregator", "trailer-channel": "Trailer channel" };
+// Press, aggregators, trailer channels and event organisers (server/creators/press.py), worldwide.
+const KINDS = { press: "Press", aggregator: "Aggregator", "trailer-channel": "Trailer channel", event: "Event organiser" };
 const COUNTRY_NAMES = { INT: "International", US: "USA", GB: "UK", CA: "Canada", AU: "Australia", JP: "Japan", KR: "Korea", CN: "China", TW: "Taiwan", HK: "Hong Kong", DE: "Germany", AT: "Austria", CH: "Switzerland", FR: "France", BE: "Belgium", ES: "Spain", IT: "Italy", PL: "Poland", NL: "Netherlands", SE: "Sweden", NO: "Norway", DK: "Denmark", FI: "Finland", CZ: "Czechia", PT: "Portugal", BR: "Brazil", MX: "Mexico", AR: "Argentina", CL: "Chile", CO: "Colombia", RU: "Russia", UA: "Ukraine", TR: "Turkey", SA: "Saudi Arabia", AE: "UAE", EG: "Egypt", TH: "Thailand", VN: "Vietnam", ID: "Indonesia", PH: "Philippines", MY: "Malaysia", SG: "Singapore", IN: "India" };
 export function filterPress(list, f) {
   const q = f.q.trim().toLowerCase();

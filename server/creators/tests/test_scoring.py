@@ -141,7 +141,11 @@ def test_press_outlets_are_not_creators(tmp_path, steam_db):  # noqa: F811
     store.db.execute("INSERT INTO press (key, name, url, kind, added_at, updated_at) "
                      "VALUES ('gamingbolt.com', '  gamingBolt ', 'https://gamingbolt.com', 'press', 0, 0)")
     store.db.commit()
-    assert score.press_names(store.db) == {"gamingbolt"}  # matched on case and spacing
+    # An event organiser counts too: its channel is no more a creator than an outlet's.
+    store.db.execute("INSERT INTO press (key, name, url, kind, added_at, updated_at) "
+                     "VALUES ('gamesdonequick.com', 'Games Done Quick', 'https://gamesdonequick.com', "
+                     "'event', 0, 0)")
+    assert score.press_names(store.db) == {"gamingbolt", "games done quick"}  # case and spacing
     d = score.channel_details(store.db, ["UCbolt", "UCreal"], {1}, NOW, steam_db)
     # Identical numbers: the outlet is only known from the list, never from how it behaves.
     assert d["UCbolt"]["feed"] and not d["UCreal"]["feed"]

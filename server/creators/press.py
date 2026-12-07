@@ -1,12 +1,12 @@
-"""The press list: games press, aggregators (press-release and trailer reposters, newsletters) and
-trailer channels, worldwide, for launch announcements. Researched from each outlet's own contact
+"""The press list: games press, aggregators (press-release and trailer reposters, newsletters),
+trailer channels and event organisers, worldwide, for launch announcements. Researched from each outlet's own contact
 page (the source is kept per outlet), stored in the creators database, shown on the dashboard's
 Creators page (Press & trailers) and in the export.
 
 The list itself isn't in this public repository (it's contact data); it lives on the server. Import or
 update it from a JSON array (python -m creators.press import < press.json), one object per outlet:
 
-  {"name", "url", "kind": press|aggregator|trailer-channel, "country": ISO alpha-2 or INT,
+  {"name", "url", "kind": press|aggregator|trailer-channel|event, "country": ISO alpha-2 or INT,
    "language": ISO 639-1, "email" or null, "contact_url" or null, "focus", "reach": big|mid|small,
    "notes", "source"}
 
@@ -28,7 +28,12 @@ import urllib.parse
 from .config import Config, ConfigError
 from .db import Store
 
-KINDS = {"press", "aggregator", "trailer-channel"}
+# "event" is for the organisations that run marathons, showcases and award shows (Games Done Quick).
+# They are on this list for two reasons: they have a real press address, and score.press_names uses
+# the names here to keep their YouTube channels out of the creator list, where Games Done Quick came
+# second for Deadstop. An entry's name must be spelt as the channel's title for that to match.
+# Which events the studio has entered is a different list (events.py, src/lib/feedback/events-list.js).
+KINDS = {"press", "aggregator", "trailer-channel", "event"}
 REACH = {"big", "mid", "small"}
 EMAIL = re.compile(r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
 

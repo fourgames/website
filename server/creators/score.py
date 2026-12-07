@@ -56,6 +56,26 @@ MATCH_WEIGHTS = (1.0, 0.3, 0.15)
 # collected isn't mistaken for one.
 FEED_LONG_SHARE = 0.3
 FEED_VIDEOS = 8
+
+
+def press_names(db: sqlite3.Connection) -> set[str]:
+    """The press list's names, for matching channel titles against it.
+
+    Games press with a YouTube channel (GamingBolt, Alpha Beta Gamer, Polygon, Nintendo Life) posts
+    long videos of small indie games, so nothing in the numbers tells it apart from a creator and the
+    ranking puts it high. They are outlets, already on the list with a newsroom address, so a pitch to
+    them is a press pitch. Matching by name costs nothing to keep up, and every match on the list
+    today is a real outlet.
+
+    Events and showcases (Games Done Quick, Day of the Devs) are the gap: they look exactly like a
+    creator and their coverage doesn't cluster in time enough to tell either, so there is nothing to
+    derive. Put one on the press list and this picks it up.
+    """
+    try:
+        rows = db.execute("SELECT name FROM press")
+    except sqlite3.Error:
+        return set()
+    return {" ".join((r[0] or "").lower().split()) for r in rows if r[0]}
 # A game with at most this many Steam reviews counts as indie (a big studio's game has far more).
 INDIE_REVIEWS = 20_000
 
@@ -220,7 +240,8 @@ def channel_details(db: sqlite3.Connection, ids: Iterable[str], own: set[int], n
     """Per YouTube channel the parts the orders are built from: mv (typical views or None),
     subscribers, activity, fit (best genre fit to any of our games; 1 when tags can't be read),
     games (the appids we've seen them cover), indie (the share of those with at most INDIE_REVIEWS
-    Steam reviews; None when not known) and feed (an official or trailer channel, FEED_LONG_SHARE)."""
+    Steam reviews; None when not known) and feed (not a creator to pitch: an official or trailer
+    channel by FEED_LONG_SHARE, or games press by press_names)."""
     ids = list(dict.fromkeys(ids))
     if not ids:
         return {}
@@ -247,10 +268,13 @@ def channel_details(db: sqlite3.Connection, ids: Iterable[str], own: set[int], n
     own_weights = [w for w in (tag_weights(tags.get(a, []), meta) for a in own) if w]
     columns = {r[1] for r in db.execute("PRAGMA table_info(youtube_channels)")}
     u90 = "uploads_90d" if "uploads_90d" in columns else "NULL"
+    outlets = press_names(db)
+    titled = "title" if "title" in columns else "NULL"
     out: dict[str, dict] = {}
     for start in range(0, len(ids), 500):
         chunk = ids[start:start + 500]
-        for r in db.execute(f"""SELECT channel_id, subscribers, last_upload, {u90} AS u90 FROM youtube_channels
+        for r in db.execute(f"""SELECT channel_id, subscribers, last_upload, {u90} AS u90,
+                                       {titled} AS title FROM youtube_channels
                                 WHERE channel_id IN ({','.join('?' * len(chunk))})""", chunk):
             cid = r["channel_id"]
             g = games.get(cid, {})
@@ -262,7 +286,8 @@ def channel_details(db: sqlite3.Connection, ids: Iterable[str], own: set[int], n
             known = [a for a in g if a in reviews]
             indie = sum(reviews[a] <= INDIE_REVIEWS for a in known) / len(known) if known else None
             videos = sum(x[0] for x in g.values())
-            feed = videos >= FEED_VIDEOS and len(long_all.get(cid, [])) / videos < FEED_LONG_SHARE
+            feed = (videos >= FEED_VIDEOS and len(long_all.get(cid, [])) / videos < FEED_LONG_SHARE) \
+                or " ".join((r["title"] or "").lower().split()) in outlets
             out[cid] = {"mv": mv, "subscribers": r["subscribers"], "activity": act, "fit": fit,
                         "games": list(g), "indie": indie, "feed": feed}
     return out

@@ -94,12 +94,38 @@ export function isFeed(c) {
   const videos = c.g.reduce((a, g) => a + g[1], 0);
   return videos >= FEED_VIDEOS && (c.mvn ?? 0) / videos < FEED_LONG_SHARE;
 }
+// Games press with a YouTube channel: GamingBolt, Alpha Beta Gamer, Polygon, PCGamesN, Nintendo Life.
+// Some of them post long videos of small indie games, so nothing in their numbers tells them apart
+// from a creator, and the ranking puts them high (GamingBolt was 10th for Deadstop). But they are
+// outlets, already on the press list with a newsroom address, and a pitch to them is a press pitch:
+// Press & trailers is where they belong. Matched by name against that list, which is curated, so it
+// costs nothing to keep up; all 21 matches on the list today are real outlets, none a creator.
+const pressName = (s) => (s || "").toLowerCase().replace(/\s+/g, " ").trim();
+function pressNames(data) {
+  if (!data._pressNames) {
+    data._pressNames = new Set((data.press || []).map((p) => pressName(p.name)).filter(Boolean));
+  }
+  return data._pressNames;
+}
+// Why this channel isn't a creator to pitch to: "press", "feed", or null when it is one.
+//
+// Events and showcases (Games Done Quick, Day of the Devs, a Summer Game Fest stream) are the gap
+// here. They post long videos about many small games, so they look exactly like a creator, and their
+// coverage doesn't even cluster in time enough to tell: Games Done Quick spreads over 29 days while a
+// real creator, Zhain Gaming, uses 66 for 84 games, and 1% of channels cluster harder than either.
+// There is nothing to derive, so the way to handle one is to put it on the press list, which this
+// then picks up.
+export function outlet(c, data) {
+  if (data && pressNames(data).has(pressName(c.t))) return "press";
+  return isFeed(c) ? "feed" : null;
+}
 const TYPE_HELP = {
   "indie-variety": "Plays lots of different games, mostly small ones",
   variety: "Plays lots of different games, often big ones",
   "one-game": "Mostly one game",
   "few-games": "Only a few of the games we searched so far",
   feed: "Posts trailers and announcements, not playthroughs: an official or trailer channel",
+  press: "Games press with a YouTube channel: it's on the press list, so pitch it under Press & trailers",
 };
 const SOURCES = { youtube: "on their YouTube channel (on our list)", description: "in their channel description", links: "on a page they link to (Linktree, website) or typed into their About links", video: "under one of their videos", revealed: "behind YouTube's View email button" };
 const LANGS = { en: "English", ru: "Russian", de: "German", fr: "French", pt: "Portuguese", es: "Spanish", ja: "Japanese", tr: "Turkish", it: "Italian", pl: "Polish", ko: "Korean", zh: "Chinese", nl: "Dutch", sv: "Swedish", uk: "Ukrainian", ar: "Arabic", id: "Indonesian", vi: "Vietnamese", th: "Thai", cs: "Czech", hu: "Hungarian", fi: "Finnish", da: "Danish", no: "Norwegian", ro: "Romanian", el: "Greek", he: "Hebrew", hi: "Hindi" };
@@ -264,10 +290,12 @@ export function filterCreators(list, f, data, today = now()) {
     if (f.active !== "all" && activity(c, today) !== f.active) return false;
     if (f.size !== "all") { const [lo, hi] = SIZE_RANGE[f.size]; if (c.s == null || c.s < lo || c.s >= hi) return false; }
     if (f.views && f.views !== "all" && TIERS.indexOf(tier(c)) < TIERS.indexOf(f.views)) return false;
-    // Official and trailer channels sit outside the breadth types, the way press does: every other
-    // Type leaves them out, and "Trailer feeds" shows only them.
-    if (f.type === "feed" ? !isFeed(c) : isFeed(c)) return false;
-    if (f.type !== "all" && f.type !== "feed" && c.cat !== f.type) return false;
+    // Outlets sit outside the breadth types: every other Type leaves them out, and their own two
+    // show only them.
+    const kind = outlet(c, data);
+    if (f.type === "feed" || f.type === "press") { if (kind !== f.type) return false; }
+    else if (kind) return false;
+    else if (f.type !== "all" && c.cat !== f.type) return false;
     if (f.lang !== "all" && (c.l || "?") !== f.lang) return false;
     if (genre != null && !c.p.slice(0, 4).some(([t]) => t === genre)) return false;
     return true;
@@ -387,8 +415,8 @@ function draw() {
     h("div.cr-row", ...(gameId ? [C.chips(FITS, st.f.fit, (v) => setF({ fit: v }), "Genre fit")] : []),
       C.chips(SIZES, st.f.size, (v) => setF({ size: v }), "Size"),
       C.chips([["all", tw ? "Any viewers" : "Any views"], ["bronze", "🥉 Bronze+"], ["silver", "🥈 Silver+"], ["gold", "🥇 Gold+"], ["diamond", "💎 Diamond"]], st.f.views, (v) => setF({ views: v }), tw ? "Typical live viewers" : "Typical views per video"),
-      C.chips([["all", "Any type"], ...Object.entries(TYPES), ["feed", "Trailer feeds"]],
-        st.f.type, (v) => setF({ type: v }), "Type")));
+      C.chips([["all", "Any type"], ...Object.entries(TYPES), ["press", "Press & outlets"],
+        ["feed", "Trailer feeds"]], st.f.type, (v) => setF({ type: v }), "Type")));
 
   const list = h("div.cr-list");
   function drawList() {
@@ -460,9 +488,12 @@ function draw() {
       h("td", { title: LANGS[c.l] || "" }, (c.l || "–").toUpperCase(), c.c ? h("span.cr-muted", ` ${c.c}`) : null),
       h("td", h("span.cr-act", { class: `is-${act}`, title: tw ? "Newest broadcast of a game we searched. We only see those, so after 30 days it says not known, not inactive: they may stream other games." : c.lu ? `Newest upload of any kind${c.u90 != null ? ` · ${c.u90 >= 50 ? "50+" : c.u90} uploads in 90 days` : ""}` : c.lv ? "Newest video of a game we searched (the newest upload isn't read yet)" : "" }, ago(lastActive(c)))),
       h("td.cr-gamescol", { title: games.join(", ") }, h("b", c.g.length), " ", h("span.cr-muted", games.slice(0, 2).join(", "))),
-      h("td", isFeed(c)
-        ? h("span.cr-type", { title: TYPE_HELP.feed }, "Trailer feed")
-        : h("span.cr-type", { title: TYPE_HELP[c.cat] }, TYPES[c.cat] || c.cat)),
+      h("td", (() => {
+        const kind = outlet(c, d);
+        return kind
+          ? h("span.cr-type", { title: TYPE_HELP[kind] }, kind === "press" ? "Press outlet" : "Trailer feed")
+          : h("span.cr-type", { title: TYPE_HELP[c.cat] }, TYPES[c.cat] || c.cat);
+      })()),
       h("td.cr-genres", c.p.slice(0, 3).map(([t]) => d.tags[t]).filter(Boolean).join(", ")),
       h("td", email));
     if (!open) return [main];
@@ -728,7 +759,10 @@ function recipientsFor(d, f, contacted) {
   // Streamers: Twitch streamers, and YouTube creators with a Twitch channel; one email each.
   const pool = f.audience === "streamers" ? [...d.streamers, ...d.creators.filter((c) => c.k.twitch)] : d.creators;
   const seen = new Set();
-  return pool.filter((c) => bestEmail(c) && !contacted.has(bestEmail(c)[0]) && (!f.activeOnly || activity(c, today) !== "inactive"))
+  // Outlets and trailer feeds are not creators to pitch: the press audience already covers the ones
+  // with a newsroom address, and a creator pitch to them is the wrong letter twice over.
+  return pool.filter((c) => !outlet(c, d))
+    .filter((c) => bestEmail(c) && !contacted.has(bestEmail(c)[0]) && (!f.activeOnly || activity(c, today) !== "inactive"))
     .map((c) => [fit(c, f.appid, weights, d.games, today).score, c]).sort((a, b) => b[0] - a[0])
     .filter(([, c]) => !seen.has(bestEmail(c)[0]) && seen.add(bestEmail(c)[0])).slice(0, f.n)
     .map(([, c]) => ({ id: c.id, label: c.t, email: bestEmail(c)[0], lang: (c.l || "en").slice(0, 2) }));

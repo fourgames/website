@@ -128,6 +128,26 @@ def test_trailer_channels_are_flagged_not_ranked(tmp_path, steam_db):  # noqa: F
     assert values["UCfeed"] == 0 and values["UCplays"] > 0
     assert "UCfeed" not in reveal.to_check(store, {1}, NOW, 10, steam_db)[:1]
 
+
+def test_press_outlets_are_not_creators(tmp_path, steam_db):  # noqa: F811
+    """Games press posts long videos of small games, so only the press list tells it apart."""
+    store = Store(str(tmp_path / "c.db"))
+    recent = int(NOW - 3 * DAY)
+    videos = [(2, 400_000, 20 + i, 900) for i in range(10)]
+    channel(store, "UCbolt", 1_350_000, videos, recent, 10)
+    channel(store, "UCreal", 1_350_000, videos, recent, 10)
+    store.db.execute("UPDATE youtube_channels SET title = 'GamingBolt' WHERE channel_id = 'UCbolt'")
+    store.db.execute("UPDATE youtube_channels SET title = 'Splattercatgaming' WHERE channel_id = 'UCreal'")
+    store.db.execute("INSERT INTO press (key, name, url, kind, added_at, updated_at) "
+                     "VALUES ('gamingbolt.com', '  gamingBolt ', 'https://gamingbolt.com', 'press', 0, 0)")
+    store.db.commit()
+    assert score.press_names(store.db) == {"gamingbolt"}  # matched on case and spacing
+    d = score.channel_details(store.db, ["UCbolt", "UCreal"], {1}, NOW, steam_db)
+    # Identical numbers: the outlet is only known from the list, never from how it behaves.
+    assert d["UCbolt"]["feed"] and not d["UCreal"]["feed"]
+    assert d["UCbolt"]["fit"] == d["UCreal"]["fit"] > 0
+    assert reveal.priority(d["UCbolt"]) == 0 and reveal.priority(d["UCreal"]) > 0
+
 def test_games_lookalikes_and_meta_tags(steam_db):  # noqa: F811
     add_tags(steam_db, [(1, "Indie"), (2, "Fishing"), (3, "Cozy"), (7, "FPS")])
     db = sqlite3.connect(steam_db)

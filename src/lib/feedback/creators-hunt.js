@@ -14,19 +14,20 @@ export function dayKey(t) {
 }
 const shift = (key, days) => { const [y, m, d] = key.split("-").map(Number); return dayKey(new Date(y, m - 1, d + days, 12).getTime() / 1000); };
 
-// Streaks over days with at least one reveal: { current, best, today, atRisk }. One missed day
-// doesn't end a streak, two in a row do: YouTube's limit is a rolling 24 hours, so the round slides
-// later each day and now and then skips a calendar day. Missed days aren't counted. atRisk: yesterday
-// was missed and today has no round yet, so the streak ends tonight.
+// Streaks over days with at least one reveal: { current, best, today, atRisk }. Up to two missed
+// days in a row don't end a streak, three do: YouTube's limit is a rolling 24 hours, so the round
+// slides later each day and now and then skips a calendar day, and a day can also be lost to
+// something outside the hunt. Missed days aren't counted. atRisk: the last two days were missed
+// and today has no round yet, so the streak ends tonight.
 export function streaks(days, now) {
   const today = dayKey(now);
-  const near = (a, b) => shift(a, 1) === b || shift(a, 2) === b;
+  const near = (a, b) => shift(a, 1) === b || shift(a, 2) === b || shift(a, 3) === b;
   let best = 0, run = 0, prev = null;
   for (const k of [...days.keys()].sort()) { run = prev && near(prev, k) ? run + 1 : 1; best = Math.max(best, run); prev = k; }
-  const last = [today, shift(today, -1), shift(today, -2)].find((k) => days.has(k));
+  const last = [today, shift(today, -1), shift(today, -2), shift(today, -3)].find((k) => days.has(k));
   let current = 0;
-  for (let k = last; k; k = [shift(k, -1), shift(k, -2)].find((p) => days.has(p))) current++;
-  return { current, best, today: days.has(today), atRisk: !!last && last === shift(today, -2) };
+  for (let k = last; k; k = [shift(k, -1), shift(k, -2), shift(k, -3)].find((p) => days.has(p))) current++;
+  return { current, best, today: days.has(today), atRisk: !!last && last === shift(today, -3) };
 }
 
 // "3h 05m" / "12m" until t.

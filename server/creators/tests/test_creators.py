@@ -14,7 +14,7 @@ from creators import contacts
 from creators.collector import Collector, quota_day
 from creators.config import Config, ConfigError, read_own_appids
 from creators.db import Store
-from creators.games import normalize, read, searchable
+from creators.games import normalize, read, search_name, searchable
 from creators.youtube import YouTube, duration, mentions
 
 # 2026-11-06 12:00 UTC = 04:00 Pacific
@@ -99,6 +99,25 @@ def test_game_order(steam_db):
     games = read(steam_db, (1,), 30)
     assert [g.appid for g in games] == [1, 7, 4, 2, 3]  # ours, then activity lifted by shared tags
     assert games[3].gain == 250
+
+
+def test_our_unreleased_game_counts(steam_db):
+    """A "Coming soon" page of ours is searched, and its tags lift games like it; someone else's isn't."""
+    db = sqlite3.connect(steam_db)
+    for appid, name, tags, studio, soon, reviews in [
+            (9, "Our Zombie Driver: A Very Long Subtitle About Buying A Bigger Car", [10, 11], "Four Games", 1, 0),
+            (10, "Zombie Road Rage", [10, 11, 7], "Someone", 0, 300),
+            (11, "Someone Else's Coming Soon", [10, 11], "Someone", 1, 0)]:
+        db.execute("INSERT INTO apps (appid, name, type, first_seen, reviews, tags, coming_soon, developers, publishers, price) "
+                   "VALUES (?, ?, 'game', 0, ?, ?, ?, ?, ?, 999)",
+                   (appid, name, reviews, json.dumps(tags), soon, json.dumps([studio]), json.dumps([studio])))
+    db.commit()
+    db.close()
+    games = {g.appid: g for g in read(steam_db, (1,), 30)}
+    assert 9 in games and games[9].own and 11 not in games
+    assert games[10].similar > 0.5  # the unreleased game's tags make its look-alikes look-alikes
+    assert search_name(games[9].name) == "Our Zombie Driver"
+    assert search_name("Dead Rising 2: Off the Record") == "Dead Rising 2: Off the Record"
 
 
 class FakeYouTube:

@@ -4,6 +4,9 @@ Our own games first (every week), then the rest by how many reviews they gained 
 play now are the ones creators make videos of now), with games like ours ahead: up to 3x by tag
 similarity (score.similarity: shared tags, first tags weigh most, meta tags like Indie left out).
 
+Our own unreleased games count too (a "Coming soon" page already has its tags): they steer which
+games are searched long before release, which is when the creators for a launch have to be found.
+
 Size: games over max_reviews are left out, unless they're look-alikes of ours (similarity at least
 LOOKALIKE_SIM), which are searched up to lookalike_max_reviews: a big game like ours brings creators
 who fit, and the Creators page ranks them by typical views, so channels too big to answer sort
@@ -29,6 +32,8 @@ TOP_TAGS = 10
 GAIN_DAYS = 28
 # A game at least this similar to one of ours (score.similarity, 0 to 1) is a look-alike.
 LOOKALIKE_SIM = 0.5
+# A name longer than this is searched without its subtitle (search_name).
+LONG_NAME = 40
 
 
 @dataclass
@@ -54,6 +59,18 @@ def searchable(name: str) -> bool:
     """Names too short or too plain find mostly videos about something else ("Dig", "Home", "2048")."""
     n = normalize(name)
     return len(n) >= 4 and not n.isdigit()
+
+
+SUBTITLE = re.compile(r"\s*[:\u2013\u2014]\s+")
+
+
+def search_name(name: str) -> str:
+    """What people actually call the game. A long Steam name with a subtitle ("Deadstop: I Drove a Car
+    Through a Zombie Apocalypse, Then Bought a Bigger Car") is in no video title, so searching it finds
+    nothing: search the part before the colon instead. Short names are left whole, so "Dead Rising 2:
+    Off the Record" doesn't collect Dead Rising 2's videos."""
+    head = SUBTITLE.split(name, 1)[0].strip()
+    return head if len(name) > LONG_NAME and head != name and searchable(head) else name
 
 
 def connect(path: str) -> sqlite3.Connection:
@@ -84,8 +101,9 @@ def read(steam_db: str, own_appids: tuple[int, ...], min_reviews: int, max_revie
         cap = max(max_reviews, lookalike_max_reviews)
         rows = db.execute(
             """SELECT appid, name, tags, reviews, developers, publishers, COALESCE(price_original, price) AS full_price FROM apps
-               WHERE name IS NOT NULL AND COALESCE(type, 'game') = 'game' AND COALESCE(coming_soon, 0) = 0
-                 AND (COALESCE(reviews, 0) BETWEEN ? AND ? OR developers LIKE ? OR publishers LIKE ?)""",
+               WHERE name IS NOT NULL AND COALESCE(type, 'game') = 'game'
+                 AND ((COALESCE(coming_soon, 0) = 0 AND COALESCE(reviews, 0) BETWEEN ? AND ?)
+                      OR developers LIKE ? OR publishers LIKE ?)""",
             (min_reviews, cap, f'%"{own_studio}"%', f'%"{own_studio}"%')).fetchall()
         if own:
             seen = {r["appid"] for r in rows}

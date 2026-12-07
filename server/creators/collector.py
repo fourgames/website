@@ -108,7 +108,7 @@ class Collector:
             if getattr(self, "only", None) is not None:
                 if game.appid not in self.only:
                     continue
-            elif prior and prior["due_at"] > now or not games_mod.searchable(game.name):
+            elif prior and prior["due_at"] > now or not games_mod.searchable(games_mod.search_name(game.name)):
                 continue
             # A search, up to one videos call, and the new channels' details.
             if not self._can(SEARCH_COST + 2 * LIST_COST):
@@ -119,12 +119,14 @@ class Collector:
     def _search(self, game: games_mod.Game, prior, now: int) -> None:
         # A day of overlap: YouTube's search lists some videos hours after they're published.
         since = prior["searched_at"] - DAY if prior and prior["searched_at"] else now - self.config.lookback_days * DAY
-        ids = self.youtube.search(game.name, since)
+        # A long Steam name with a subtitle is in no video title (games_mod.search_name).
+        name = games_mod.search_name(game.name)
+        ids = self.youtube.search(name, since)
         self._pay(SEARCH_COST)
         videos = self.youtube.videos(ids) if ids else []
         self._pay(LIST_COST * math.ceil(len(ids) / 50))
         rows = [video_row(game.appid, v) for v in videos
-                if mentions(game.name, v) and (v.get("snippet") or {}).get("channelId")]
+                if mentions(name, v) and (v.get("snippet") or {}).get("channelId")]
         new = self.store.save_videos(rows, now)
         every = games_mod.OWN_EVERY_DAYS if game.own else self.config.research_days
         self.store.searched(game.appid, game.name, now, now + every * DAY, len(ids), len(rows))

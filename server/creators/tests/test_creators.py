@@ -10,7 +10,7 @@ import pytest
 from steamdata.db import Store as SteamStore
 from steamdata.net import Http
 
-from creators import contacts
+from creators import contacts, prune
 from creators.collector import Collector, quota_day
 from creators.config import Config, ConfigError, read_own_appids
 from creators.db import Store
@@ -534,3 +534,30 @@ def test_email_quality(tmp_path):
     graded = quality.channel_emails(store.db, NOW)["UCa"]
     assert graded == [["biz@a.com", "revealed", "diamond"], ["desc@a.com", "description", "platinum"],
                       ["ed@b.com", "video", "gold"]]
+
+
+def test_prune_drops_what_an_everyday_name_picked_up(tmp_path, steam_db):
+    """A game called RAGE matched a news clip under the old rule: prune keeps only Gaming videos."""
+    fake = FakeYouTube()
+    fake.videos = {"g1": ("UCgamer", "RAGE first look", "20"), "n1": ("UCnews", "Senator: 2 years of RAGE", "25"),
+                   "k1": ("UCgamer", "Pomo Valley part 1", "20")}
+    collector, store = make(tmp_path, steam_db, fake)
+    store.searched(50, "RAGE", int(NOW), int(NOW) + 86400, 2, 2)
+    store.searched(51, "Pomo Valley", int(NOW), int(NOW) + 86400, 1, 1)
+    store.save_videos([{"video_id": v, "appid": 50 if v != "k1" else 51, "channel_id": c, "channel_title": c,
+                        "title": t, "published": int(NOW), "views": 100, "likes": 1, "comments": 1,
+                        "duration": 600, "language": "en", "description": ""}
+                       for v, (c, t, _) in fake.videos.items()], int(NOW))
+    store.save_channels([{"channel_id": c, "title": c, "handle": "@" + c, "description": "", "country": "US",
+                          "language": "en", "subscribers": 10, "videos": 1, "views": 1, "created": 0,
+                          "emails": [], "links": {}} for c in ("UCgamer", "UCnews")], ["UCgamer", "UCnews"], int(NOW))
+    store.db.commit()
+    youtube = YouTube(Http("t", transport=fake), "k")
+    dry = prune.run(store, youtube, 10_000, apply=False, now=NOW)
+    assert dry["games"] == 1 and dry["dropped"] == 1  # only RAGE is an everyday name; the news clip goes
+    assert store.db.execute("SELECT COUNT(*) FROM youtube_videos").fetchone()[0] == 3  # a dry run deletes nothing
+    done = prune.run(store, youtube, 10_000, apply=True, now=NOW)
+    assert done["dropped"] == 1 and done["channels"] == 1  # the news desk had nothing else
+    left = {r[0] for r in store.db.execute("SELECT video_id FROM youtube_videos")}
+    assert left == {"g1", "k1"} and not store.db.execute(
+        "SELECT 1 FROM youtube_channels WHERE channel_id = 'UCnews'").fetchone()

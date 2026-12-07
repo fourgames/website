@@ -274,6 +274,53 @@ export function gameMatch(game, weights) {
   });
   return all ? Math.min(1, hit / all * MATCH_SCALE) : 0;
 }
+// What a game looks like, from its own tags: flat (2D and the like) or solid (3D and the like). The
+// genres never carry this. Deadstop is 2.5D side-scrolling, and the channels that ranked highest for
+// it on genre alone - GameEdged, SullivanCooper, Kanzalone, Camodo Gaming - cover no flat games at
+// all, while every channel the owner recognised as a fit covers them about half the time
+// (Wanderbots 64%, Idle cub 75%, Angory Tom 67%, Splattercatgaming 53%). Someone who has never once
+// picked up a 2D game is a poor bet for ours whatever the tags say.
+const LOOK_TAGS = {
+  flat: ["2D", "2.5D", "Side Scroller", "Pixel Graphics", "2D Platformer", "Hand-drawn"],
+  solid: ["3D", "First-Person", "Third Person", "3D Platformer"],
+};
+// Top-Down and Isometric are deliberately out of both: plenty of them are 3D, so they would say the
+// wrong thing rather than nothing.
+export function lookSets(data) {
+  if (!data._look) {
+    const byName = new Map(Object.entries(data?.tags || {}).map(([id, n]) => [n, Number(id)]));
+    const pick = (names) => new Set(names.map((n) => byName.get(n)).filter((t) => t != null));
+    data._look = { flat: pick(LOOK_TAGS.flat), solid: pick(LOOK_TAGS.solid) };
+  }
+  return data._look;
+}
+// A game's look, or null when its tags say both or neither: no opinion beats a wrong one.
+export function lookOf(game, look) {
+  if (!look) return null;
+  const t = game?.t || [];
+  const flat = t.some((x) => look.flat.has(x)), solid = t.some((x) => look.solid.has(x));
+  return flat === solid ? null : flat ? "flat" : "solid";
+}
+// Covering this share of games that look like ours counts in full; below it the fit fades to
+// LOOK_FLOOR, never to zero, because a creator can always try something new.
+const LOOK_SHARE = 0.5;
+const LOOK_FLOOR = 0.25;
+// How much of a creator's coverage looks like the game, 0 to 1. Only their games whose tags take a
+// side count, and the verdict is shrunk by how many those are, so a channel we know from three
+// games is nudged, not judged.
+export function lookFactor(c, want, games, look) {
+  if (!want) return 1;
+  let n = 0, hit = 0;
+  for (const g of c.g) {
+    const l = lookOf(games?.[g[0]], look);
+    if (!l) continue;
+    n += 1;
+    if (l === want) hit += 1;
+  }
+  if (!n) return 1;
+  const raw = LOOK_FLOOR + (1 - LOOK_FLOOR) * Math.min(1, hit / n / LOOK_SHARE);
+  return 1 - confidence(n) * (1 - raw);
+}
 // How well a creator fits a game: { score, base, bonus, genre, match, small, played }.
 //
 // It asks "would they cover our game?", not "is our genre what their channel is about?". Those come
@@ -284,7 +331,7 @@ export function gameMatch(game, weights) {
 // (31) both scored exactly 0 for Deadstop that way, while a channel with two driving games sat in
 // the top twenty. So relevance is the best few games they actually covered, each judged on its own,
 // and breadth of small-game coverage lifts rather than dilutes.
-export function fit(c, appid, weights, games, today = now()) {
+export function fit(c, appid, weights, games, today = now(), look = null) {
   const played = c.g.some((g) => g[0] === appid);
   const sims = c.g.map((g) => gameMatch(games?.[g[0]], weights)).sort((a, b) => b - a);
   // Their best match, plus fading credit for the next two confirming it. Not a mean of the top
@@ -293,10 +340,11 @@ export function fit(c, appid, weights, games, today = now()) {
   const match = Math.min(1, MATCH_WEIGHTS.reduce((a, f, i) => a + f * (sims[i] || 0), 0));
   const small = c.g.filter((g) => ((games?.[g[0]] || {}).r ?? Infinity) < SMALL_GAME).length;
   const breadth = BREADTH_FLOOR + (1 - BREADTH_FLOOR) * Math.min(1, small / BREADTH_GAMES);
-  const genre = Math.pow(match, 0.8) * breadth;
+  const looks = lookFactor(c, lookOf(games?.[appid], look), games, look);
+  const genre = Math.pow(match, 0.8) * breadth * looks;
   const base = genre * ACTIVE_FACTOR[activity(c, today)] * reach(c) * smallGameFactor(c);
   const bonus = played ? playedBoost(c, appid, today) : 0;
-  return { score: base + bonus, base, bonus, genre, match, small,
+  return { score: base + bonus, base, bonus, genre, match, small, look: looks,
            hits: sims.filter((s) => s >= MATCH_HIT).length, played };
 }
 
@@ -457,7 +505,7 @@ function draw() {
     // counts reach too, so a tiny channel with a perfect genre match shows a low Fit but a high gshare,
     // and the row's tooltip says both.
     if (gameId) {
-      for (const c of rows) scored.set(c.id, fit(c, gameId, weights, d.games, today));
+      for (const c of rows) scored.set(c.id, fit(c, gameId, weights, d.games, today, lookSets(d)));
       const best = Math.max(...rows.map((c) => scored.get(c.id).genre), 1e-9);
       for (const s of scored.values()) s.gshare = s.genre / best * 100;
       if (st.f.fit !== "all") rows = rows.filter((c) => scored.get(c.id).gshare >= FIT_MIN[st.f.fit]);
@@ -530,7 +578,7 @@ function draw() {
       : c.b === 1 ? h("span.cr-muted", { title: "Has a business email behind YouTube's View email address button (needs a captcha)" }, "hidden")
       : h("span.cr-muted", "–");
     const main = h("tr.cr-main", { class: open ? "is-open" : null, onclick: toggle },
-      ...(f ? [h("td.cr-num", h("span.cr-fit", { title: `Genre overlap ${Math.round(f.overlap * 100)}%, ${Math.round(f.genre * 100)}% after how sure it is (${C.plural(c.pn ?? c.g.length, "game")} behind it) — ${Math.round(f.gshare ?? 0)}% of the best genre fit here, what the Genre fit filter goes by${f.played ? `. Already ${tw ? "streamed" : "made a video of"} this game: +${Math.round(f.bonus / top * 100)} for how that did` : ""}` }, Math.round(f.score / top * 100)),
+      ...(f ? [h("td.cr-num", h("span.cr-fit", { title: `Closest game they covered ${Math.round(f.match * 100)}%, ${C.plural(f.small, "small game")} covered, ${Math.round(f.look * 100)}% for how often they pick up games that look like ours — ${Math.round(f.genre * 100)}% together, ${Math.round(f.gshare ?? 0)}% of the best fit here, what the Genre fit filter goes by${f.played ? `. Already ${tw ? "streamed" : "made a video of"} this game: +${Math.round(f.bonus / top * 100)} for how that did` : ""}` }, Math.round(f.score / top * 100)),
         f.played ? h("div.cr-muted", tw ? "streamed" : "played") : null)] : []),
       h("td.cr-chan", h("a", { href: url, target: "_blank", rel: "noopener", onclick: (e) => e.stopPropagation() }, c.t || c.id),
         tierBadge(c),
@@ -597,7 +645,7 @@ function draw() {
       h("p", "The server searches YouTube every hour for videos of Steam games (ours every week, then games with 30 to 50,000 reviews, those like ours first; games like ours also when bigger, up to 1M reviews) and keeps the channels that made them. Emails come from the channel description, from pages they link to (Linktree, their website; the server follows those), or from YouTube's hidden View email button, which needs a captcha (the creator-emails skill)."),
       h("p", "Last upload: the channel's newest upload, read every 14 days with its newest 50. Active means an upload in 30 days and 3+ in 90 days (one lone Short isn't enough). Twitch: we only see streams of games we searched, so after 30 days it says not known, not inactive. Type comes from the games they covered: indie variety plays 4+ different, mostly small games; one game is mostly one title. Genres are the Steam tags of those games; a game whose videos did well for them counts more."),
       h("p", "Views badge: typical views per video. Bronze 1k+, Silver 5k+, Gold 25k+, Diamond 100k+. Twitch: typical live viewers. Bronze 10+, Silver 50+, Gold 200+, Diamond 1,000+. ⚠ next to views: very few likes and comments for the views (maybe a bought audience). Only a flag."),
-      h("p", "Best for a game: how much their genres overlap the game's tags (its first tags count most; less sure with few games behind it), how active they are, reach (typical views per video: the median of their game videos of 3+ minutes, a week old or more; not subscribers; 5k–300k is the sweet spot), and how their videos of small games do. Someone who already covered the game gets a boost as big as what that video did. Best overall: our games' creators first, then reach, activity and how many games we know them from. Contact status (emailed, replied, made a video) comes with sending: for 60 days after an email, the server looks at the creator's new uploads every 3 days for videos of the game."))].filter(Boolean));
+      h("p", "Best for a game: the closest game they have actually covered (each judged on its own tags, so covering fifty games can't dilute a real match), how many small games they cover, whether they pick up games that look like ours at all (2D and the like against 3D and the like: someone who has never once played a 2D game is a poor bet for a 2D game of ours, whatever the genres say), how active they are, reach (typical views per video: the median of their game videos of 3+ minutes, a week old or more; not subscribers; 5k–300k is the sweet spot), and how their videos of small games do. Someone who already covered the game gets a boost as big as what that video did. Best overall: our games' creators first, then reach, activity and how many games we know them from. Contact status (emailed, replied, made a video) comes with sending: for 60 days after an email, the server looks at the creator's new uploads every 3 days for videos of the game."))].filter(Boolean));
 }
 
 // Press, aggregators, trailer channels and event organisers (server/creators/press.py), worldwide.
@@ -822,7 +870,7 @@ function recipientsFor(d, f, contacted) {
   // with a newsroom address, and a creator pitch to them is the wrong letter twice over.
   return pool.filter((c) => !outlet(c, d) && !skipped(c, d, f.appid))
     .filter((c) => bestEmail(c) && !contacted.has(bestEmail(c)[0]) && (!f.activeOnly || activity(c, today) !== "inactive"))
-    .map((c) => [fit(c, f.appid, weights, d.games, today).score, c]).sort((a, b) => b[0] - a[0])
+    .map((c) => [fit(c, f.appid, weights, d.games, today, lookSets(d)).score, c]).sort((a, b) => b[0] - a[0])
     .filter(([, c]) => !seen.has(bestEmail(c)[0]) && seen.add(bestEmail(c)[0])).slice(0, f.n)
     .map(([, c]) => ({ id: c.id, label: c.t, email: bestEmail(c)[0], lang: (c.l || "en").slice(0, 2) }));
 }

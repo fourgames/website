@@ -263,3 +263,30 @@ def test_twitch_coverage_counts(tmp_path):
     assert found[1][0]["url"] == "https://www.twitch.tv/videos/123" and not found[1][0]["repeat"]
     assert found[2][0]["url"] == "https://www.twitch.tv/u2" and found[2][0]["repeat"]  # streamed it before the email
     assert coverage.totals(store, 1) == {"creators": 2, "new": 1, "repeat": 1, "videos": 2, "views": 340}
+
+
+def test_a_channel_that_only_covers_3d_games_is_held_back_from_a_2d_one():
+    """The owner's read, and the data agrees: for Deadstop (2.5D, side-scrolling) every channel he
+    recognised covers flat games about half the time, and every one he ruled out - GameEdged,
+    SullivanCooper, Kanzalone, Camodo Gaming - covers none. The genres never said so."""
+    look = {"flat": {100, 101}, "solid": {200, 201}}
+    assert score.look_of([5, 100], look) == "flat"
+    assert score.look_of([5, 200], look) == "solid"
+    # Tags that say both, or neither, say nothing: no opinion beats a wrong one.
+    assert score.look_of([100, 200], look) is None and score.look_of([5, 6], look) is None
+    tags = {a: [1, 2, 100] for a in range(1, 11)} | {a: [1, 2, 200] for a in range(11, 21)}
+    flat_only, solid_only = range(1, 11), range(11, 21)
+    assert score.look_factor(flat_only, "flat", tags, look) == pytest.approx(1.0)
+    assert score.look_factor(solid_only, "flat", tags, look) < 0.4
+    # Half and half still counts in full: a creator who covers both is no worse a bet.
+    assert score.look_factor(range(1, 21), "flat", tags, look) == pytest.approx(1.0)
+    # Known from few games, it nudges rather than judges.
+    assert score.look_factor([11], "flat", tags, look) > score.look_factor(solid_only, "flat", tags, look)
+    # No side to any of their games, or no game of ours to compare with: it holds its tongue.
+    assert score.look_factor([1, 2], None, tags, look) == 1.0
+    assert score.look_factor([1, 2], "flat", {1: [1], 2: [2]}, look) == 1.0
+    # And it reaches the fit: same genres, same breadth, only the look differs.
+    w = score.tag_weights([1, 2], set())
+    sizes = {a: 100 for a in range(1, 21)}
+    assert score.genre_fit(solid_only, tags, w, sizes, look, "flat") \
+        < score.genre_fit(flat_only, tags, w, sizes, look, "flat")

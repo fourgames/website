@@ -52,6 +52,21 @@ MATCH_SCALE = 3.0
 MATCH_HIT = 0.25
 # Their best match counts in full; the next two only confirm it.
 MATCH_WEIGHTS = (1.0, 0.3, 0.15)
+# What a game looks like, from its own tags: flat (2D and the like) or solid (3D and the like). The
+# genres never carry this. Deadstop is 2.5D side-scrolling, and the channels that ranked highest for
+# it on genre alone - GameEdged, SullivanCooper, Kanzalone, Camodo Gaming - cover no flat games at
+# all, while every channel the owner recognised as a fit covers them about half the time
+# (Wanderbots 64%, Idle cub 75%, Angory Tom 67%, Splattercatgaming 53%). Top-Down and Isometric are
+# in neither list on purpose: plenty of them are 3D, so they would say the wrong thing rather than
+# nothing. Mirrored in src/lib/feedback/creators.js.
+LOOK_TAGS = {
+    "flat": ("2D", "2.5D", "Side Scroller", "Pixel Graphics", "2D Platformer", "Hand-drawn"),
+    "solid": ("3D", "First-Person", "Third Person", "3D Platformer"),
+}
+# Covering this share of games that look like ours counts in full; below it the fit fades to
+# LOOK_FLOOR, never to zero, because a creator can always try something new.
+LOOK_SHARE = 0.5
+LOOK_FLOOR = 0.25
 # Official and trailer channels (publishers, platform holders, award shows, trailer reposters) cover a
 # great many small games, so the ranking rates them highly, but there is nobody there to pitch to.
 # They post trailers and announcements rather than playthroughs, so almost none of their videos about
@@ -163,6 +178,40 @@ def genre_profile(games: Iterable[tuple[int, int, float | None]], tags: dict[int
     return [[t, round(w / total, 3)] for t, w in profile.most_common(PROFILE_TAGS)], n
 
 
+def confidence(n: int) -> float:
+    """How sure a measure with n games behind it is: 1 -> 0.33, 2 -> 0.5, 4 -> 0.67, 10 -> 0.83."""
+    return n / (n + 2) if n > 0 else 0.0
+
+
+def look_of(game_tags: Iterable[int], look: dict[str, set[int]] | None) -> str | None:
+    """A game's look, or None when its tags say both or neither: no opinion beats a wrong one."""
+    if not look:
+        return None
+    t = set(game_tags or ())
+    flat, solid = bool(t & look["flat"]), bool(t & look["solid"])
+    return None if flat == solid else ("flat" if flat else "solid")
+
+
+def look_factor(appids: Iterable[int], want: str | None, tags: dict[int, list[int]],
+                look: dict[str, set[int]] | None) -> float:
+    """How much of a channel's coverage looks like the game, 0 to 1. Only their games whose tags
+    take a side count, and the verdict is shrunk by how many those are, so a channel we know from
+    three games is nudged, not judged."""
+    if not want:
+        return 1.0
+    n = hit = 0
+    for a in appids:
+        side = look_of(tags.get(a) or [], look)
+        if side is None:
+            continue
+        n += 1
+        hit += side == want
+    if not n:
+        return 1.0
+    raw = LOOK_FLOOR + (1 - LOOK_FLOOR) * min(1.0, hit / n / LOOK_SHARE)
+    return 1 - confidence(n) * (1 - raw)
+
+
 def game_match(game_tags: list[int], weights: dict[int, float]) -> float:
     """How close one game they covered is to ours, 0 to 1. Judged on its own and divided by its own
     tag weight, never by the whole channel's, so covering fifty games cannot dilute a real match."""
@@ -175,7 +224,8 @@ def game_match(game_tags: list[int], weights: dict[int, float]) -> float:
 
 
 def genre_fit(games: Iterable[int], tags: dict[int, list[int]], weights: dict[int, float],
-              reviews: dict[int, int]) -> float:
+              reviews: dict[int, int], look: dict[str, set[int]] | None = None,
+              want: str | None = None) -> float:
     """How well the games a channel covers fit ours, 0 to 1.
 
     It asks "would they cover our game?", not "is our genre what their channel is about?". Those come
@@ -195,28 +245,35 @@ def genre_fit(games: Iterable[int], tags: dict[int, list[int]], weights: dict[in
     match = min(1.0, sum(s * f for s, f in zip(sims, MATCH_WEIGHTS)))
     small = sum(1 for a in appids if reviews.get(a, 10 ** 9) < SMALL_GAME)
     breadth = BREADTH_FLOOR + (1 - BREADTH_FLOOR) * min(1.0, small / BREADTH_GAMES)
-    return match ** 0.8 * breadth
+    return match ** 0.8 * breadth * look_factor(appids, want, tags, look)
 
 
 def typical(views: list[int]) -> int | None:
     return int(statistics.median(views)) if views else None
 
 
-def load_steam(steam_db: str | None, appids: Iterable[int]) -> tuple[dict[int, list[int]], set[int], dict[int, int]]:
-    """({appid: first 10 tags}, meta tag ids, {appid: reviews}) from the Steam data collector's
-    database, read only. Empty when it can't be read: callers then rank without genres."""
+def load_steam(steam_db: str | None, appids: Iterable[int]) -> tuple[dict[int, list[int]], set[int], dict[int, int], dict[str, set[int]]]:
+    """({appid: first 10 tags}, meta tag ids, {appid: reviews}, look tag ids by side) from the Steam
+    data collector's database, read only. Empty when it can't be read: callers then rank without
+    genres, and an empty look makes look_factor hold its tongue."""
     tags: dict[int, list[int]] = {}
     reviews: dict[int, int] = {}
     meta: set[int] = set()
+    look: dict[str, set[int]] = {k: set() for k in LOOK_TAGS}
     if not steam_db:
-        return tags, meta, reviews
+        return tags, meta, reviews, look
     from .games import _json, connect
     try:
         db = connect(steam_db)
     except sqlite3.Error:
-        return tags, meta, reviews
+        return tags, meta, reviews, look
     try:
-        meta = {t for t, name in db.execute("SELECT tagid, name FROM tags") if name in META_TAGS}
+        for t, name in db.execute("SELECT tagid, name FROM tags"):
+            if name in META_TAGS:
+                meta.add(t)
+            for side, names in LOOK_TAGS.items():
+                if name in names:
+                    look[side].add(t)
         ids = sorted(set(appids))
         for start in range(0, len(ids), 500):
             chunk = ids[start:start + 500]
@@ -227,7 +284,7 @@ def load_steam(steam_db: str | None, appids: Iterable[int]) -> tuple[dict[int, l
         pass
     finally:
         db.close()
-    return tags, meta, reviews
+    return tags, meta, reviews, look
 
 
 def channel_values(db: sqlite3.Connection, ids: Iterable[str], own: set[int], now: float,
@@ -268,8 +325,10 @@ def channel_details(db: sqlite3.Connection, ids: Iterable[str], own: set[int], n
         if cid in wanted:
             long_all.setdefault(cid, []).append(views)
     appids = {a for g in games.values() for a in g} | set(own)
-    tags, meta, reviews = load_steam(steam_db, appids)
-    own_weights = [w for w in (tag_weights(tags.get(a, []), meta) for a in own) if w]
+    tags, meta, reviews, look = load_steam(steam_db, appids)
+    # Each of our games brings its own tag weights and its own look; a channel is judged on the
+    # one of ours it fits best, as before.
+    own_weights = [(w, look_of(tags.get(a, []), look)) for a in own if (w := tag_weights(tags.get(a, []), meta))]
     columns = {r[1] for r in db.execute("PRAGMA table_info(youtube_channels)")}
     u90 = "uploads_90d" if "uploads_90d" in columns else "NULL"
     outlets = press_names(db)
@@ -286,7 +345,7 @@ def channel_details(db: sqlite3.Connection, ids: Iterable[str], own: set[int], n
             act = activity(r["last_upload"], r["u90"], max((x[2] for x in g.values()), default=0) or None, now)
             fit = 1.0
             if own_weights:
-                fit = max(genre_fit(g, tags, w, reviews) for w in own_weights)
+                fit = max(genre_fit(g, tags, w, reviews, look, want) for w, want in own_weights)
             known = [a for a in g if a in reviews]
             indie = sum(reviews[a] <= INDIE_REVIEWS for a in known) / len(known) if known else None
             videos = sum(x[0] for x in g.values())

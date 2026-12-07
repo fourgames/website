@@ -26,7 +26,7 @@ from steamdata.net import Http, HttpError
 from .collector import quota_day
 from .config import Config, ConfigError, USER_AGENT
 from .db import Store
-from .games import weak_name
+from .games import search_name, weak_name
 from .youtube import GAMING, LIST_COST, QuotaExceeded, YouTube
 
 log = logging.getLogger("creators.prune")
@@ -34,7 +34,9 @@ BATCH = 50
 
 
 def weak_appids(store: Store) -> list[int]:
-    return sorted(appid for appid, r in store.searches().items() if weak_name(r["name"]))
+    """The games the collector would now search in the Gaming category only: the same two steps it
+    takes, so a long name is cut to what was actually searched first (Deadstop)."""
+    return sorted(appid for appid, r in store.searches().items() if weak_name(search_name(r["name"])))
 
 
 def run(store: Store, youtube: YouTube, daily_units: int, apply: bool = False,

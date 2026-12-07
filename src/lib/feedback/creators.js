@@ -119,6 +119,18 @@ export function outlet(c, data) {
   if (data && pressNames(data).has(pressName(c.t))) return "press";
   return isFeed(c) ? "feed" : null;
 }
+// Creators the owner has ruled out for this game: "he won't play it" (server/creators/skips.py).
+//
+// Not another scoring rule, because the tags say the opposite and every way of asking them was
+// tried. Camodo Gaming came 3rd for Deadstop; his best game (Nightmare Drive: Zombies, Driving,
+// Survival) scores a perfect 1.0 here and 0.70 on the two-sided similarity used for look-alikes,
+// above Splattercatgaming's best (0.475) and Idle cub's (0.527), and the share of a game's own tags
+// that ours lacks is the same for him and Splattercatgaming (0.57). On the numbers they are the same
+// channel, so any cut that moved him moved the ones we want. What rules him out - 3D realistic co-op
+// automobile sims against our solo 2.5D side-scrolling incremental - simply isn't in the tags.
+export function skipped(c, data, appid) {
+  return !!(appid && data?.skips?.[appid]?.[c.id]);
+}
 const TYPE_HELP = {
   "indie-variety": "Plays lots of different games, mostly small ones",
   variety: "Plays lots of different games, often big ones",
@@ -126,6 +138,7 @@ const TYPE_HELP = {
   "few-games": "Only a few of the games we searched so far",
   feed: "Posts trailers and announcements, not playthroughs: an official or trailer channel",
   press: "Games press with a YouTube channel: it's on the press list, so pitch it under Press & trailers",
+  skipped: "You ruled them out for this game",
 };
 const SOURCES = { youtube: "on their YouTube channel (on our list)", description: "in their channel description", links: "on a page they link to (Linktree, website) or typed into their About links", video: "under one of their videos", revealed: "behind YouTube's View email button" };
 const LANGS = { en: "English", ru: "Russian", de: "German", fr: "French", pt: "Portuguese", es: "Spanish", ja: "Japanese", tr: "Turkish", it: "Italian", pl: "Polish", ko: "Korean", zh: "Chinese", nl: "Dutch", sv: "Swedish", uk: "Ukrainian", ar: "Arabic", id: "Indonesian", vi: "Vietnamese", th: "Thai", cs: "Czech", hu: "Hungarian", fi: "Finnish", da: "Danish", no: "Norwegian", ro: "Romanian", el: "Greek", he: "Hebrew", hi: "Hindi" };
@@ -301,10 +314,16 @@ export function filterCreators(list, f, data, today = now()) {
     if (f.views && f.views !== "all" && TIERS.indexOf(tier(c)) < TIERS.indexOf(f.views)) return false;
     // Outlets sit outside the breadth types: every other Type leaves them out, and their own two
     // show only them.
-    const kind = outlet(c, data);
-    if (f.type === "feed" || f.type === "press") { if (kind !== f.type) return false; }
-    else if (kind) return false;
-    else if (f.type !== "all" && c.cat !== f.type) return false;
+    const appid = f.game === "all" ? null : Number(f.game);
+    const out = skipped(c, data, appid);
+    if (f.type === "skipped") { if (!out) return false; }
+    else if (out) return false;
+    else {
+      const kind = outlet(c, data);
+      if (f.type === "feed" || f.type === "press") { if (kind !== f.type) return false; }
+      else if (kind) return false;
+      else if (f.type !== "all" && c.cat !== f.type) return false;
+    }
     if (f.lang !== "all" && (c.l || "?") !== f.lang) return false;
     if (genre != null && !c.p.slice(0, 4).some(([t]) => t === genre)) return false;
     return true;
@@ -425,7 +444,8 @@ function draw() {
       C.chips(SIZES, st.f.size, (v) => setF({ size: v }), "Size"),
       C.chips([["all", tw ? "Any viewers" : "Any views"], ["bronze", "🥉 Bronze+"], ["silver", "🥈 Silver+"], ["gold", "🥇 Gold+"], ["diamond", "💎 Diamond"]], st.f.views, (v) => setF({ views: v }), tw ? "Typical live viewers" : "Typical views per video"),
       C.chips([["all", "Any type"], ...Object.entries(TYPES), ["press", "Press & outlets"],
-        ["feed", "Trailer feeds"]], st.f.type, (v) => setF({ type: v }), "Type")));
+        ["feed", "Trailer feeds"], ...(gameId ? [["skipped", "Ruled out"]] : [])],
+        st.f.type, (v) => setF({ type: v }), "Type")));
 
   const list = h("div.cr-list");
   function drawList() {
@@ -465,6 +485,35 @@ function draw() {
       h("tbody", ...shown.flatMap((c) => row(c, gameId ? scored.get(c.id) : null, top, today))));
     const more = rows.length > st.shown ? h("button.btn.cr-more", { type: "button", onclick: () => { st.shown += PAGE; drawList(); } }, `Show ${Math.min(PAGE, rows.length - st.shown)} more`) : null;
     list.replaceChildren(...[head, rows.length ? h("div.cr-scroll", table) : h("p.empty", `No ${who}s match these filters.`), more].filter(Boolean));
+  }
+
+  // Ruling a creator out for this game, and putting them back. Per game: wrong for a 2.5D
+  // side-scrolling incremental is not wrong for a 3D vehicle game later.
+  function skipRow(c) {
+    const out = skipped(c, d, gameId);
+    const name = d.games[gameId]?.n || "this game";
+    return h("div",
+      h("p.cr-muted", out
+        ? `Ruled out for ${name}${d.skips[gameId][c.id].note ? `: ${d.skips[gameId][c.id].note}` : ""}. Left out of the list and of outreach.`
+        : "If they'd never cover it, rule them out: the tags can't always tell."),
+      h("button.btn", {
+        type: "button", disabled: st.skipBusy === c.id || undefined,
+        onclick: async (e) => {
+          e.stopPropagation();
+          st.skipBusy = c.id;
+          try {
+            const note = out ? "" : (prompt(`Why isn't ${c.t} a fit for ${name}? (optional)`) ?? "").slice(0, 300);
+            const res = await C.adminSend("creator-skips", "POST",
+              { appid: gameId, creator: c.id, skip: !out, note }, 30000);
+            d.skips = (await res.json()).skips || {};
+          } catch (error) {
+            alert(`Couldn't save that: ${error.message || error}`);
+          } finally {
+            st.skipBusy = null;
+            drawList();
+          }
+        },
+      }, out ? "Put back on the list" : "Not a fit — rule out"));
   }
 
   function row(c, f, top, today) {
@@ -526,7 +575,8 @@ function draw() {
         h("div", h("div.cr-dh", `Games (${c.g.length})`), h("ul.cr-games", ...c.g.slice(0, 12).map(([id, n, last, views, typ]) =>
           h("li", h("a", { href: `https://store.steampowered.com/app/${id}/`, target: "_blank", rel: "noopener" }, d.games[id]?.n || `App ${id}`), d.games[id]?.own ? h("span.cr-badge", "ours") : null,
             h("span.cr-muted", ` ${C.plural(n, tw ? "broadcast" : "video")}, ${num(views)} views${typ != null ? ` (typical ${num(typ)})` : ""}, ${ago(last)}`))), c.g.length > 12 ? h("li.cr-muted", `and ${c.g.length - 12} more`) : null)),
-        h("div", h("div.cr-dh", `Genres (from ${C.plural(c.pn ?? c.g.length, "game")})`), h("p", c.p.map(([t, w]) => `${d.tags[t] || t} ${Math.round(w * 100)}%`).join(" · ") || "–")))));
+        h("div", h("div.cr-dh", `Genres (from ${C.plural(c.pn ?? c.g.length, "game")})`), h("p", c.p.map(([t, w]) => `${d.tags[t] || t} ${Math.round(w * 100)}%`).join(" · ") || "–")),
+        gameId ? h("div", h("div.cr-dh", "Fit for this game"), skipRow(c)) : null)));
     return [main, detail];
   }
 
@@ -770,7 +820,7 @@ function recipientsFor(d, f, contacted) {
   const seen = new Set();
   // Outlets and trailer feeds are not creators to pitch: the press audience already covers the ones
   // with a newsroom address, and a creator pitch to them is the wrong letter twice over.
-  return pool.filter((c) => !outlet(c, d))
+  return pool.filter((c) => !outlet(c, d) && !skipped(c, d, f.appid))
     .filter((c) => bestEmail(c) && !contacted.has(bestEmail(c)[0]) && (!f.activeOnly || activity(c, today) !== "inactive"))
     .map((c) => [fit(c, f.appid, weights, d.games, today).score, c]).sort((a, b) => b[0] - a[0])
     .filter(([, c]) => !seen.has(bestEmail(c)[0]) && seen.add(bestEmail(c)[0])).slice(0, f.n)

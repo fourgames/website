@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from creators import coverage, export, outreach, reveal, score
+from creators import coverage, export, outreach, reveal, score, skips
 from creators.db import Store
 from creators.games import Game, rank, read
 from creators.send import Sender, Settings
@@ -127,6 +127,30 @@ def test_trailer_channels_are_flagged_not_ranked(tmp_path, steam_db):  # noqa: F
     values = score.channel_values(store.db, ["UCfeed", "UCplays"], {1}, NOW, steam_db)
     assert values["UCfeed"] == 0 and values["UCplays"] > 0
     assert "UCfeed" not in reveal.to_check(store, {1}, NOW, 10, steam_db)[:1]
+
+
+def test_creator_skips_are_per_game_and_reversible(tmp_path):
+    """The owner's "he won't play it", which the tags can't tell us: kept, not re-argued."""
+    store = skips.prepare(Store(str(tmp_path / "c.db")))
+    assert skips.state(store) == {"skips": {}}
+    out = skips.update(store, {"appid": 5629700, "creator": "UCcamodo", "skip": True,
+                               "note": "3D co-op sims only"}, now=100)
+    assert out["skips"]["5629700"]["UCcamodo"] == {"note": "3D co-op sims only", "at": 100}
+    # Per game: ruling him out for one game says nothing about another.
+    skips.update(store, {"appid": 3958210, "creator": "UCother", "skip": True}, now=100)
+    assert set(skips.state(store)["skips"]) == {"5629700", "3958210"}
+    # Marking twice replaces the note instead of failing.
+    skips.update(store, {"appid": 5629700, "creator": "UCcamodo", "skip": True, "note": "changed"}, now=200)
+    assert skips.state(store)["skips"]["5629700"]["UCcamodo"] == {"note": "changed", "at": 200}
+    # Reversible.
+    assert "5629700" not in skips.update(
+        store, {"appid": 5629700, "creator": "UCcamodo", "skip": False})["skips"]
+    for bad in ({"appid": 0, "creator": "x", "skip": True}, {"appid": 1, "creator": "x", "skip": "yes"},
+                {"appid": 1, "creator": "", "skip": True}, {"appid": 1, "creator": "x", "skip": True,
+                                                            "note": "n" * 301}):
+        with pytest.raises(skips.SkipsError):
+            skips.update(store, bad)
+    store.close()
 
 
 def test_press_outlets_are_not_creators(tmp_path, steam_db):  # noqa: F811

@@ -16,6 +16,8 @@ checks the owner's sign-in and the request. Sending is creators/send.py's (creat
 - POST /v1/admin/launch                      {appid, date: "YYYY-MM-DD" | null} or {appid, item, done: bool}
 - GET  /v1/admin/events                      events & awards: each game's status per event, and the owner's own events
 - POST /v1/admin/events                      {event, appid, status, note?}, {add: {...}} or {remove: key}
+- GET  /v1/admin/creator-skips               the creators ruled out per game ("he won't play it")
+- POST /v1/admin/creator-skips               {appid, creator, skip: bool, note?}
 """
 
 from __future__ import annotations
@@ -344,6 +346,34 @@ async def events_update(request: web.Request) -> web.Response:
     return W.ok(await asyncio.to_thread(_with_events, lambda e, s: e.update(s, body)))
 
 
+def _with_skips(fn):
+    from creators import skips
+    from creators.db import Store
+    db_path, _ = _paths()
+    store = skips.prepare(Store(db_path))
+    try:
+        return fn(skips, store)
+    except skips.SkipsError as error:
+        raise Refused(400, "bad_request", str(error)) from None
+    finally:
+        store.close()
+
+
+async def skips_state(request: web.Request) -> web.Response:
+    from .admin import require_admin
+    require_admin(request)
+    return W.ok(await asyncio.to_thread(_with_skips, lambda m, s: m.state(s)))
+
+
+async def skips_update(request: web.Request) -> web.Response:
+    from .admin import require_admin
+    require_admin(request)
+    body = await read_json(request, 8192, 8192, require_json_type=True)
+    if not isinstance(body, dict) or not set(body) <= {"appid", "creator", "skip", "note"}:
+        raise Refused(400, "bad_request", "send {appid, creator, skip: true|false, note?}")
+    return W.ok(await asyncio.to_thread(_with_skips, lambda m, s: m.update(s, body)))
+
+
 def _int(value: str) -> int:
     if not value.isdigit() or len(value) > 12:
         raise Refused(404, "not_found", "no such campaign or message")
@@ -356,6 +386,8 @@ def add_routes(app: web.Application, v1: str) -> None:
     add("POST", f"{v1}/launch", launch_update)
     add("GET", f"{v1}/events", events_state)
     add("POST", f"{v1}/events", events_update)
+    add("GET", f"{v1}/creator-skips", skips_state)
+    add("POST", f"{v1}/creator-skips", skips_update)
     add("GET", f"{v1}/outreach", overview)
     add("POST", f"{v1}/outreach", create)
     add("POST", f"{v1}/outreach/suppress", suppress)

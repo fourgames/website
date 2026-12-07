@@ -27,6 +27,7 @@ request, GET included, must come from the site (Origin: SITE_ORIGIN); a PUT or P
 - GET /v1/admin/market/<name>: the Steam market files (overview, growth, games, godot, trends)
   that server/steamdata/market.py builds daily into MARKET_DIR, gzipped as they are on disk.
 - GET /v1/admin/creators: the creator list (server/creators/export.py, hourly), gzipped.
+- GET/POST /v1/admin/creator-skips: the creators ruled out per game (server/creators/skips.py).
 - GET /v1/admin/news: the fan mailing list's numbers (server/news writes stats.json), no addresses.
 - /v1/admin/ideas*: the owner's game ideas, scored by Claude against the market files (ideas.py).
 - /v1/admin/outreach*: the creator and press emails: drafts, approvals, status (outreach.py).
@@ -143,7 +144,7 @@ def area_of(path: str) -> str | None:
         return "gamedata"
     if first in ("market", "ideas", "tagcheck"):
         return "market"
-    if first in ("creators", "outreach", "news", "launch", "events"):
+    if first in ("creators", "creator-skips", "outreach", "news", "launch", "events"):
         return "creators"
     if first == "github-check" or path == "github/feedback-data/contents/credit.json":
         return "status"

@@ -117,6 +117,9 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 		<div class="bg-bg">
 			<div class="container-page padded grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_324px]">
 				<div class="min-w-0">
+					<!-- The viewer is capped on wide screens: at full width it stood 479px tall and was the
+					     single thing pushing the art bands down the page. The full-size image is one click
+					     away, and art a creator can build a thumbnail from is what they came for. -->
 					<a v-if="shown" :href="shown.href" target="_blank" rel="noopener noreferrer" class="relative block overflow-hidden rounded-lg bg-card shadow-card">
 						<img
 							:src="shown.big"
@@ -124,7 +127,7 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 							height="1080"
 							:alt="shown.kind === 'movie' ? shown.label : t('press.game.screenshotAlt', { n: shown.label, name: kit.game.name })"
 							decoding="async"
-							class="aspect-video w-full object-cover"
+							class="aspect-video w-full object-cover lg:max-h-[400px]"
 						/>
 						<span v-if="shown.kind === 'movie'" class="no-filter absolute inset-0 grid place-items-center">
 							<span class="grid size-16 place-items-center rounded-full bg-black/60 text-white">

@@ -539,7 +539,9 @@ function draw() {
     }
     track.append(...ends);
     show();
-    return h("div.cr-rangebox", h("span.cr-label", title), track, label);
+    // Full width, so the three of them stack under one another and the handles can be read against
+    // each other rather than sitting two to a row.
+    return [h("span.cr-flabel", title), h("div.cr-rangebox.cr-span", track, label)];
   }
   const cards = h("div.cr-cards",
     card(tw ? "Streamers" : "Creators", num(all.length), `${num(all.filter((c) => c.own).length)} ${tw ? "streamed" : "made a video of"} our games`),
@@ -556,24 +558,32 @@ function draw() {
   const langs = Object.entries(all.reduce((m, c) => { const l = c.l || "?"; m[l] = (m[l] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]);
   const genres = Object.entries(all.reduce((m, c) => { for (const [t] of c.p.slice(0, 3)) m[t] = (m[t] || 0) + 1; return m; }, {}))
     .filter(([t]) => d.tags[t]).sort((a, b) => b[1] - a[1]).slice(0, 60);
-  const select = (label, value, options, key) => h("label.cr-select", h("span", label),
-    h("select", { onchange: (e) => setF({ [key]: e.currentTarget.value }) }, ...options.map(([v, text]) => h("option", { value: v, selected: v === value }, text))));
-  const search = h("input.cr-input", { type: "search", placeholder: "Search name, email or game", value: st.f.q, "aria-label": "Search creators" });
+  let fieldId = 0;
+  const select = (label, value, options, key) => {
+    const id = `cr-f${++fieldId}`;
+    return [h("label.cr-flabel", { for: id }, label),
+      h("select.cr-pick", { id, onchange: (e) => setF({ [key]: e.currentTarget.value }) },
+        ...options.map(([v, text]) => h("option", { value: v, selected: v === value }, text)))];
+  };
+  const searchId = "cr-search";
+  const search = h("input.cr-pick.cr-wide", { id: searchId, type: "search", placeholder: "Name, email or game", value: st.f.q });
   search.addEventListener("input", () => { st.f.q = search.value; st.shown = PAGE; drawList(); });
+  // One grid: every label in the same column, every control starting at the same place, and the
+  // three sliders under one another so their handles can be read against each other. Before this
+  // the same eight filters came in four shapes spread over four ragged rows.
   const filters = h("div.cr-filters",
-    h("div.cr-row", search,
-      select("Email", st.f.email, [["any", "Any"], ["yes", "Has an email"], ["no", "No email yet"], ["hidden", "Hidden email only"], ["gold", "🥇 Gold+ email"], ["platinum", "🏆 Platinum+ email"], ["diamond", "💎 Diamond email"]], "email"),
-      select("Active", st.f.active, [["all", "Any"], ["active", "Active (30 days)"], ["quiet", "Quiet (30–90 days)"], ["inactive", "Inactive (90+ days)"], ["unknown", "Not known yet"]], "active"),
-      select("Language", st.f.lang, [["all", "Any"], ...langs.map(([l, n]) => [l, `${LANGS[l] || (l === "?" ? "Not set" : l.toUpperCase())} (${n})`])], "lang"),
-      select("Genre", st.f.genre, [["all", "Any"], ...genres.map(([t, n]) => [t, `${d.tags[t]} (${n})`])], "genre"),
-      select("Sort", st.f.sort, [...(gameId ? [["fit", "Best fit for the game"]] : []), ["best", "Best overall"], ["views", tw ? "Most viewers" : "Most views per video"], ["subs", tw ? "Most followers" : "Most subscribers"], ["active", "Newest upload"], ["games", "Most games"], ["new", "Newest found"]], "sort")),
-    h("div.cr-row", ...(gameId ? [rangeFilter("fit", FIT_STOPS, "Genre fit", "fit", "Any fit", (n) => `${n}%`)] : []),
-      rangeFilter("subs", SUBS_STOPS, "Size", tw ? "followers" : "subscribers", "Any size"),
-      rangeFilter("views", viewStops(tw), tw ? "Live viewers" : "Views per video",
-        tw ? "viewers" : "views", tw ? "Any viewers" : "Any views"),
-      C.chips([["all", "Any type"], ...Object.entries(TYPES), ["press", "Press & outlets"],
-        ["feed", "Trailer feeds"], ...(gameId ? [["skipped", "Ruled out"]] : [])],
-        st.f.type, (v) => setF({ type: v }), "Type")));
+    h("label.cr-flabel", { for: searchId }, "Search"), h("div.cr-span", search),
+    ...select("Email", st.f.email, [["any", "Any"], ["yes", "Has an email"], ["no", "No email yet"], ["hidden", "Hidden email only"], ["gold", "\u{1F947} Gold+ email"], ["platinum", "\u{1F3C6} Platinum+ email"], ["diamond", "\u{1F48E} Diamond email"]], "email"),
+    ...select("Active", st.f.active, [["all", "Any"], ["active", "Active (30 days)"], ["quiet", "Quiet (30\u201390 days)"], ["inactive", "Inactive (90+ days)"], ["unknown", "Not known yet"]], "active"),
+    ...select("Language", st.f.lang, [["all", "Any"], ...langs.map(([l, n]) => [l, `${LANGS[l] || (l === "?" ? "Not set" : l.toUpperCase())} (${n})`])], "lang"),
+    ...select("Genre", st.f.genre, [["all", "Any"], ...genres.map(([t, n]) => [t, `${d.tags[t]} (${n})`])], "genre"),
+    ...(gameId ? rangeFilter("fit", FIT_STOPS, "Fit", "fit", "Any fit", (n) => `${n}%`) : []),
+    ...rangeFilter("subs", SUBS_STOPS, tw ? "Followers" : "Size", tw ? "followers" : "subscribers", "Any size"),
+    ...rangeFilter("views", viewStops(tw), tw ? "Viewers" : "Views", tw ? "viewers" : "views", tw ? "Any viewers" : "Any views"),
+    h("span.cr-flabel", "Type"),
+    h("div.cr-span", C.chips([["all", "Any"], ...Object.entries(TYPES), ["press", "Press & outlets"],
+      ["feed", "Trailer feeds"], ...(gameId ? [["skipped", "Ruled out"]] : [])],
+      st.f.type, (v) => setF({ type: v }), "Type")));
 
   const list = h("div.cr-list");
   function drawList() {
@@ -609,6 +619,13 @@ function draw() {
     const emails = rows.filter((c) => bestEmail(c));
     const head = h("div.cr-listhead",
       h("span", `${C.plural(rows.length, who)}${rows.length !== all.length ? ` of ${num(all.length)}` : ""}, ${num(emails.length)} with an email`),
+      // Sort orders the list; it never filters it, so it sits with the list and not in the filter box.
+      h("label.cr-sort", h("span", "Sort"),
+        h("select.cr-pick", { onchange: (e) => { st.f.sort = e.currentTarget.value; st.shown = PAGE; drawList(); } },
+          ...[...(gameId ? [["fit", "Best fit for the game"]] : []), ["best", "Best overall"],
+            ["views", tw ? "Most viewers" : "Most views per video"], ["subs", tw ? "Most followers" : "Most subscribers"],
+            ["active", "Newest upload"], ["games", "Most games"], ["new", "Newest found"]]
+            .map(([v, text]) => h("option", { value: v, selected: v === st.f.sort }, text)))),
       h("button.btn", { type: "button", disabled: !emails.length, title: "One email per creator, their best (bounced ones left out), one per line", onclick: (e) => C.copy(emails.map((c) => bestEmail(c)[0]).join("\n"), e.currentTarget) }, `Copy ${C.plural(emails.length, "email")}`));
     const table = h("table.cr-table",
       h("thead", h("tr", ...(gameId ? [h("th.cr-num", "Fit")] : []), h("th", "Channel"), h("th.cr-num", tw ? "Followers" : "Subs"), h("th.cr-num", { title: tw ? "Typical viewers: the median viewer count seen while they were live in a searched game, or, if never seen live, their past broadcasts' views (marked vod)" : "Typical views per video: the median of their game videos of 3+ minutes, a week old or more" }, tw ? "Viewers" : "Views"), h("th", "Lang"), h("th", tw ? "Last stream" : "Last upload"),
@@ -1098,9 +1115,9 @@ const CSS = `
 .crv .cr-card-s { color: var(--fb-muted); font-size: 0.78rem; margin-top: 2px; }
 .crv .cr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; }
 .crv .cr-label { font-weight: 650; font-size: 0.88rem; }
-.crv .cr-rangebox { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 2px 12px 2px 0; }
+.crv .cr-rangebox { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-width: 0; }
 /* One track, drawn here, with the two inputs laid over it. */
-.crv .cr-rangepair { position: relative; width: 160px; height: 18px; flex: none; }
+.crv .cr-rangepair { position: relative; flex: 1 1 130px; max-width: 230px; height: 18px; }
 .crv .cr-rangepair::before, .crv .cr-rangepair::after { content: ""; position: absolute; top: 7px; height: 4px; border-radius: 999px; }
 .crv .cr-rangepair::before { left: 0; right: 0; background: var(--fb-line); }
 .crv .cr-rangepair::after { left: var(--cr-a, 0%); right: calc(100% - var(--cr-b, 100%)); background: var(--fb-link); }
@@ -1112,11 +1129,28 @@ const CSS = `
 .crv .cr-range:focus-visible { outline: none; }
 .crv .cr-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--fb-link); }
 .crv .cr-range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(--fb-link); }
-.crv .cr-rangeval { font-size: 0.85rem; font-weight: 650; color: var(--fb-ink); font-variant-numeric: tabular-nums; min-width: 9em; }
-.crv .cr-filters { background: var(--fb-card); border: 1px solid var(--fb-line); border-radius: 12px; padding: 12px 12px 2px; margin: 0 0 12px; }
+.crv .cr-rangeval { font-size: 0.85rem; font-weight: 650; color: var(--fb-ink); font-variant-numeric: tabular-nums; flex: 0 0 auto; min-width: 8.5em; }
+/* Two label/control pairs across, dropping to one when there isn't room. Labels share a column, so
+   every control starts at the same place whatever shape it is. */
+.crv .cr-filters { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr);
+  align-items: center; gap: 10px 14px; background: var(--fb-card); border: 1px solid var(--fb-line);
+  border-radius: 12px; padding: 14px; margin: 0 0 12px; }
+/* A floor on the label width so both label columns come out the same, and every control in the
+   box starts at one of two x positions rather than six. */
+.crv .cr-flabel { min-width: 5.5rem; font-size: 0.85rem; font-weight: 650; color: var(--fb-ink-2); white-space: nowrap; }
+.crv .cr-span { grid-column: 2 / -1; min-width: 0; }
+.crv .cr-span .cr-chips, .crv .cr-span > div { margin: 0; }
+@media (max-width: 860px) { .crv .cr-filters { grid-template-columns: max-content minmax(0, 1fr); }
+  .crv .cr-span { grid-column: 2; } }
 .crv .cr-input { font: inherit; font-size: 0.9rem; color: var(--fb-ink); background: var(--fb-card-2); border: 1px solid var(--fb-line); border-radius: 8px; padding: 6px 10px; flex: 1 1 220px; max-width: 320px; min-width: 0; }
+/* Still worn by the press view's own filters and the campaign form's checkboxes. */
 .crv .cr-select { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--fb-ink-2); }
 .crv .cr-select select { font: inherit; font-size: 0.85rem; color: var(--fb-ink); background: var(--fb-card-2); border: 1px solid var(--fb-line); border-radius: 8px; padding: 5px 8px; max-width: 14em; }
+.crv .cr-pick { font: inherit; font-size: 0.85rem; color: var(--fb-ink); background: var(--fb-card-2);
+  border: 1px solid var(--fb-line); border-radius: 8px; padding: 6px 9px; width: 100%; max-width: 20em; min-width: 0; }
+.crv .cr-wide { max-width: 100%; }
+.crv .cr-sort { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--fb-ink-2); margin-left: auto; }
+.crv .cr-sort .cr-pick { width: auto; }
 .crv .cr-listhead { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 0.9rem; color: var(--fb-ink-2); }
 .crv .cr-scroll { overflow-x: auto; background: var(--fb-card); border: 1px solid var(--fb-line); border-radius: 12px; }
 .crv .cr-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }

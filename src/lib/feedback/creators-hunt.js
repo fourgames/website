@@ -85,15 +85,23 @@ export function huntStrip(d, C) {
   return h("div.hn",
     h("div.hn-top",
       h("div.hn-prog",
-        // The whole list first, then this hunt inside it: the hunt bar alone says nothing about how
-        // far there is to go overall, and the overall number is the one a campaign is drawn from.
-        h("div", h("b.hn-big", num(s.reach)), h("span.cr-muted", ` of ${num(s.all)} creators have an email (${Math.round(s.reach / s.all * 100)}%)`,
-          s.reachable ? ` · ${num(s.reachable)} more reachable` : "")),
-        h("div.hn-bar", { title: `${num(s.reach)} with an email, ${num(s.reachable)} with a hidden email or a site left to try, ${num(s.all - s.reach - s.reachable)} with no route found` },
+        // Two bars, and the second one is a piece of the first: of everyone we know of, some can be
+        // written to today, some are behind YouTube's button, the rest we have no way to reach - and
+        // the hunt bar is how far into that middle piece we have got. The first version of this
+        // stacked both bars with nothing saying which was which, and both said "10k" meaning two
+        // different things, so each now carries its own heading and a legend naming every part.
+        h("div.hn-head", "Who we can reach", h("span.cr-muted", ` · ${num(s.all)} creators`)),
+        h("div.hn-bar",
           h("div.hn-fill", { style: `width:${(s.reach / s.all) * 100}%` }),
           h("div.hn-fill.is-maybe", { style: `width:${(s.reachable / s.all) * 100}%` })),
-        h("div.hn-sub", h("b", num(s.looked)), h("span.cr-muted", ` of ${num(total)} hidden emails cleared · ${num(s.found)} found · ${num(s.left)} left`)),
-        h("div.hn-bar.hn-bar-2", h("div.hn-fill", { style: `width:${(s.looked / total) * 100}%` }))),
+        h("div.hn-key",
+          h("span.hn-k", h("i.is-have"), h("b", num(s.reach)), " have an email"),
+          h("span.hn-k", h("i.is-maybe"), h("b", num(s.reachable)), " behind YouTube's button"),
+          h("span.hn-k", h("i.is-none"), h("b", num(s.all - s.reach - s.reachable)), " no way in yet")),
+        s.reachable || s.looked ? h("div.hn-sub",
+          h("div.hn-head", `Unlocking those ${num(s.reachable)}`,
+            h("span.cr-muted", ` · ${num(s.found)} done, about five a day`)),
+          h("div.hn-bar.hn-bar-2", h("div.hn-fill", { style: `width:${(s.looked / total) * 100}%` }))) : null),
       h("div.hn-streak", h("b.hn-big", { class: current ? "is-hot" : null }, current ? `🔥 ${current}` : "0"),
         h("div", h("div.cr-muted", `${current === 1 ? "day" : "days"} in a row · best ${best}`),
           atRisk && !limit ? h("div.hn-keep", "Do a round today to keep it") : null)),
@@ -112,8 +120,17 @@ export const HUNT_CSS = `
 .crv .hn-bar { display: flex; height: 10px; border-radius: 999px; background: var(--fb-card-2); border: 1px solid var(--fb-line); overflow: hidden; margin-top: 6px; }
 .crv .hn-fill { height: 100%; background: var(--fb-good-text); border-radius: 999px; }
 .crv .hn-fill.is-maybe { background: var(--fb-good-text); opacity: 0.35; }
-.crv .hn-sub { margin-top: 8px; font-size: 0.9rem; }
+.crv .hn-head { font-weight: 650; color: var(--fb-title); margin-bottom: 4px; }
+.crv .hn-sub { margin-top: 12px; }
+.crv .hn-sub .hn-head { font-size: 0.9rem; font-weight: 600; }
 .crv .hn-bar-2 { height: 6px; }
+/* 135 of 10,552 is about 1%, which rounds to an empty bar and reads as broken rather than early. */
+.crv .hn-bar .hn-fill { min-width: 3px; }
+.crv .hn-key { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 5px; font-size: 0.82rem; color: var(--fb-ink-2); }
+.crv .hn-k { display: inline-flex; align-items: center; gap: 5px; }
+.crv .hn-k i { width: 9px; height: 9px; border-radius: 3px; background: var(--fb-good-text); }
+.crv .hn-k i.is-maybe { opacity: 0.35; }
+.crv .hn-k i.is-none { background: var(--fb-line); }
 .crv .hn-keep { font-size: 0.78rem; font-weight: 600; color: var(--fb-warning); }
 .crv .hn-limit { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--fb-line); }
 .crv .hn-icon { font-size: 1.3rem; }

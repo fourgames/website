@@ -332,7 +332,61 @@ async function fetchSteam(previous) {
 
 	await fetchSteamArt(kept, apps, previous);
 	await mirrorHeroShots(apps);
-	return { appIds: kept, apps };
+	const fileSizes = await fetchFileSizes(kept, apps, previous);
+	return { appIds: kept, apps, fileSizes };
+}
+
+// How big each art file and screenshot is, so a press kit page can say "JPG · 456 KB" next to a
+// download instead of leaving a creator to find out by clicking. Steam's CDN answers HEAD with a
+// content-length, and every one of these URLs carries a content hash, so a size only has to be
+// asked for once: the daily rebuild re-uses the rest from the previous run.
+async function fetchFileSizes(appIds, apps, previous) {
+	const known = previous?.fileSizes ?? {};
+	const urls = new Set();
+	for (const id of appIds) {
+		const app = apps[id];
+		if (!app || (app.status !== "released" && app.status !== "upcoming")) continue;
+		for (const shot of app.screenshots ?? []) if (shot.full) urls.add(shot.full);
+		for (const local of Object.values(app.i18n ?? {})) {
+			for (const shot of local.screenshots ?? []) if (shot.full) urls.add(shot.full);
+		}
+		for (const language of Object.values(app.art ?? {})) {
+			for (const url of Object.values(language)) if (url) urls.add(url);
+		}
+	}
+
+	const sizes = {};
+	const missing = [];
+	for (const url of urls) {
+		if (known[url]) sizes[url] = known[url];
+		else missing.push(url);
+	}
+
+	// Twelve at a time: enough to keep a few hundred HEADs to a couple of seconds, gentle enough
+	// that Akamai doesn't start refusing them.
+	let failed = 0;
+	const queue = [...missing];
+	await Promise.all(
+		Array.from({ length: Math.min(12, queue.length) }, async () => {
+			while (queue.length) {
+				const url = queue.shift();
+				try {
+					const res = await fetch(url, { method: "HEAD" });
+					const length = Number(res.headers.get("content-length"));
+					if (res.ok && length > 0) sizes[url] = length;
+					else failed++;
+				} catch {
+					// A size is a label on a link; the link works without it.
+					failed++;
+				}
+			}
+		}),
+	);
+
+	if (missing.length) {
+		console.log(`fetch-data: steam    sized ${missing.length - failed} new file(s)${failed ? `, ${failed} unknown` : ""}`);
+	}
+	return sizes;
 }
 
 // The press kit's logos and key art in every language, like SteamDB's assets tab. appdetails only

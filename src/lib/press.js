@@ -104,7 +104,7 @@ function pressFiles(files, slug) {
 				.replace(/^\d+[-_]/, "")
 				.replace(/[-_]+/g, " ")
 				.replace(/^./, (c) => c.toUpperCase());
-			return { file, url, label, kind: file.split(".").pop().toUpperCase() };
+			return { file, url, label, kind: file.split(".").pop().toUpperCase(), bytes: media.assets?.[`${slug}/${file}`] ?? null };
 		});
 }
 
@@ -177,6 +177,7 @@ export function getPressGame(slug, i18n = defaultI18n) {
 		cutouts: pressFiles(CUTOUT_FILES, slug),
 		gifs: [...pressLoops(appId), ...pressFiles(GIF_FILES, slug)],
 		movies: pressMovies(live, appId),
+		screenshots: (game.screenshots ?? []).map((shot) => ({ ...shot, bytes: steam.fileSizes?.[shot.full] ?? null })),
 		artLanguages,
 		artByLanguage,
 		artDefault: artLanguages.find((l) => l.steam === STEAM_LANGUAGE[code])?.steam ?? "english",
@@ -233,7 +234,7 @@ function pressArt(live, game) {
 		const own = language === "english" ? {} : live.art[language];
 		artByLanguage[language] = ART.map(([key, size]) => {
 			const url = own[key] ?? english[key];
-			return url && { key, url, size, own: Boolean(own[key]) };
+			return url && { key, url, size, own: Boolean(own[key]), bytes: steam.fileSizes?.[url] ?? null };
 		}).filter(Boolean);
 	}
 	// English first, then the rest in Steam's order.

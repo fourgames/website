@@ -23,6 +23,9 @@
  * is a generation further from the original than what was uploaded; it is still our own authored clip,
  * which is worth more to a creator than anything cut automatically out of a trailer.
  *
+ * It also records the size of every file in src/assets/press/, so a kit page can print "PNG · 240 KB"
+ * beside a cut-out. That part is a disk read, so it happens on --ensure too.
+ *
  * Output goes to public/press/, which Vite copies into dist verbatim — same-origin, so the download
  * attribute on a link actually saves instead of opening a tab.
  *
@@ -42,6 +45,7 @@ const STEAM = path.join(root, "src/data/generated/steam.json");
 const MANIFEST = path.join(root, "src/data/generated/media.json");
 const TRAILER_DIR = path.join(root, "public/press/trailers");
 const LOOP_DIR = path.join(root, "public/press/loops");
+const ASSET_DIR = path.join(root, "src/assets/press");
 const ENSURE = process.argv.slice(2).includes("--ensure");
 
 // The widest variant we are willing to ship. Steam's top rung is 1080p today; if it ever offers 4K,
@@ -68,6 +72,20 @@ async function readJson(file, fallback) {
 async function writeManifest(manifest) {
 	await fs.mkdir(path.dirname(MANIFEST), { recursive: true });
 	await fs.writeFile(MANIFEST, `${JSON.stringify(manifest, null, "\t")}\n`);
+}
+
+// src/assets/press/<slug>/<file> → bytes, for the files a person drops in by hand.
+async function pressAssetSizes() {
+	const sizes = {};
+	for (const slug of await fs.readdir(ASSET_DIR).catch(() => [])) {
+		const dir = path.join(ASSET_DIR, slug);
+		if (!(await fs.stat(dir).catch(() => null))?.isDirectory()) continue;
+		for (const file of await fs.readdir(dir).catch(() => [])) {
+			const stat = await fs.stat(path.join(dir, file)).catch(() => null);
+			if (stat?.isFile()) sizes[`${slug}/${file}`] = stat.size;
+		}
+	}
+	return sizes;
 }
 
 async function hasFfmpeg() {
@@ -209,7 +227,8 @@ async function sizeOf(file) {
 
 const steam = await readJson(STEAM, null);
 const previous = await readJson(MANIFEST, {});
-const manifest = { trailers: previous.trailers ?? {}, loops: previous.loops ?? {} };
+const assets = await pressAssetSizes();
+const manifest = { trailers: previous.trailers ?? {}, loops: previous.loops ?? {}, assets };
 
 if (ENSURE) {
 	await writeManifest(manifest);
@@ -365,5 +384,5 @@ for (const [dir, kept] of [
 	}
 }
 
-await writeManifest(next);
+await writeManifest({ ...next, assets });
 console.log(`fetch-trailers: ${made} made, ${reused} already current`);

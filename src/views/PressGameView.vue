@@ -227,7 +227,15 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 							<span class="flex flex-col gap-0.5 p-4 text-sm">
 								<span class="font-semibold">{{ item.label }}</span>
 								<span class="text-date">
-									{{ [item.size, item.own && artLanguage !== "english" ? t("press.game.art.localized") : null].filter(Boolean).join(" · ") || t("press.game.fullSize") }}
+									{{
+										[
+											item.size || t("press.game.fullSize"),
+											item.own && artLanguage !== "english" ? t("press.game.art.localized") : null,
+											item.bytes ? fileSize(item.bytes) : null,
+										]
+											.filter(Boolean)
+											.join(" · ")
+									}}
 								</span>
 							</span>
 						</article>
@@ -257,7 +265,7 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 							</span>
 							<span class="flex flex-col gap-0.5 p-4 text-sm">
 								<span class="font-semibold">{{ item.label }}</span>
-								<span class="text-date">{{ item.kind }}</span>
+								<span class="text-date">{{ item.kind }}<template v-if="item.bytes"> · {{ fileSize(item.bytes) }}</template></span>
 							</span>
 						</article>
 					</a>
@@ -370,6 +378,9 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 							decoding="async"
 							class="aspect-video w-full object-cover"
 						/>
+						<span v-if="shot.bytes" class="block px-4 py-3 text-sm text-date"
+							>{{ extensionOf(shot.full).toUpperCase() }} · {{ fileSize(shot.bytes) }}</span
+						>
 						<span class="sr-only">{{ t("press.game.download") }}</span>
 					</a>
 				</li>

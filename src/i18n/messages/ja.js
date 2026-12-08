@@ -416,6 +416,10 @@ export default {
 				languageCount: "{n}言語",
 				localized: "ローカライズ版",
 			},
+			cutouts: {
+				title: "切り抜き素材",
+				description: "{name}のキャラクターやオブジェクトを背景透過で。サムネイル、動画、記事に自由にお使いください。",
+			},
 			monetization: {
 				title: "収益化",
 				text: "このゲームの配信や動画の収益化は自由に行っていただけます。",

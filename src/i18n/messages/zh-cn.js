@@ -408,6 +408,10 @@ export default {
 				languageCount: "{n} 种语言",
 				localized: "本地化版本",
 			},
+			cutouts: {
+				title: "透明背景素材",
+				description: "{name} 的角色和物件，背景透明。缩略图、视频和报道都可自由使用。",
+			},
 			monetization: {
 				title: "视频收益",
 				text: "欢迎直播本游戏，并通过相关视频获得收益。",

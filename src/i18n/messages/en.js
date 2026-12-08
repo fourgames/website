@@ -413,6 +413,10 @@ export default {
 				languageCount: "{n} languages",
 				localized: "Localized",
 			},
+			cutouts: {
+				title: "Cut-outs",
+				description: "Characters and objects from {name} on a transparent background. Free to use in thumbnails, videos and articles.",
+			},
 			monetization: {
 				title: "Monetization",
 				text: "You're welcome to stream and monetize videos of this game.",

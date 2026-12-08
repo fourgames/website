@@ -409,6 +409,10 @@ export default {
 				languageCount: "{n} 種語言",
 				localized: "在地化版本",
 			},
+			cutouts: {
+				title: "去背素材",
+				description: "{name} 的角色與物件，背景透明。縮圖、影片與報導都可自由使用。",
+			},
 			monetization: {
 				title: "影片營利",
 				text: "歡迎直播本遊戲，並透過相關影片營利。",

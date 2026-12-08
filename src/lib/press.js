@@ -74,6 +74,29 @@ function withoutShortDescription(sections, short) {
 		.filter((section) => section.paragraphs.length);
 }
 
+// Cut-outs: characters, vehicles and props on a transparent background, so a creator can scale and
+// crop them into a thumbnail of their own instead of being handed one. Steam has no slot for these,
+// so they live in the repo: drop a file in src/assets/press/<slug>/ and it appears on that game's
+// kit page, no manifest to keep in step. A leading number orders them and is dropped from the
+// label; the rest of the file name is the label.
+const CUTOUT_FILES = import.meta.glob("../assets/press/*/*.{png,webp,avif}", { eager: true, query: "?url", import: "default" });
+
+function pressCutouts(slug) {
+	const prefix = `../assets/press/${slug}/`;
+	return Object.entries(CUTOUT_FILES)
+		.filter(([path]) => path.startsWith(prefix))
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([path, url]) => {
+			const file = path.slice(prefix.length);
+			const label = file
+				.replace(/\.[^.]+$/, "")
+				.replace(/^\d+[-_]/, "")
+				.replace(/[-_]+/g, " ")
+				.replace(/^./, (c) => c.toUpperCase());
+			return { file, url, label, kind: file.split(".").pop().toUpperCase() };
+		});
+}
+
 // One game's press kit, in the page's language. null for a slug without one.
 export function getPressGame(slug, i18n = defaultI18n) {
 	const appId = BY_SLUG.get(slug);
@@ -115,6 +138,7 @@ export function getPressGame(slug, i18n = defaultI18n) {
 		releaseText,
 		priceText: price,
 		features,
+		cutouts: pressCutouts(slug),
 		// The rest of "About this game", after the short description (game.description).
 		about,
 		movies: (live.movies ?? []).filter((m) => m.thumbnail || m.mp4 || m.webm || m.hls),

@@ -550,9 +550,16 @@ function draw() {
       : card("Hidden email only", num(all.filter((c) => !c.e.length && c.b === 1).length), "behind YouTube's captcha button", () => setF({ email: "hidden" })),
     card("Active", num(all.filter((c) => activity(c, today) === "active").length), tw ? "streamed a searched game in 30 days" : "uploaded in the last 30 days", () => setF({ active: "active" })));
 
-  // Best for one of our games.
+  // Best for one of our games. Store titles run long - Deadstop's is 76 characters - so the chip is
+  // the game's capsule and the name up to its colon, with the whole title as the tooltip and as what
+  // a screen reader reads. The capsule is Steam's own by app id; if it doesn't load it simply goes,
+  // leaving the short name.
+  const shortName = (n) => { const head = n.split(": ")[0]; const t = head.length >= 3 ? head : n; return t.length > 24 ? `${t.slice(0, 23).trimEnd()}\u2026` : t; };
+  const capsule = (id) => { const src = C.capsule?.(id); return src
+    ? h("img.chip-thumb", { src, alt: "", loading: "lazy", onerror: (e) => { e.currentTarget.remove(); } }) : null; };
   const gamePick = h("div.cr-row", h("span.cr-label", "Best for"),
-    C.chips([["all", "No game (everyone)"], ...ownGames.map(([id, g]) => [String(id), g.n])], st.f.game, (v) => setF({ game: v, fit: v === "all" ? null : st.f.fit, sort: v === "all" ? (st.f.sort === "fit" ? "best" : st.f.sort) : "fit" }), "Best creators for a game"));
+    C.chips([["all", "No game (everyone)"], ...ownGames.map(([id, g]) => [String(id), [capsule(id), shortName(g.n)], g.n])],
+      st.f.game, (v) => setF({ game: v, fit: v === "all" ? null : st.f.fit, sort: v === "all" ? (st.f.sort === "fit" ? "best" : st.f.sort) : "fit" }), "Best creators for a game"));
 
   // Filters.
   const langs = Object.entries(all.reduce((m, c) => { const l = c.l || "?"; m[l] = (m[l] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]);

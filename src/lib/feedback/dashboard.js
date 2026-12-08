@@ -652,10 +652,13 @@ function icon(name) {
 }
 
 // One-click filter buttons (replaces every dropdown).
+// options are [value, text] or [value, text, full], where full is the long name behind a shortened
+// or picture-only chip: it becomes the tooltip and what a screen reader reads out.
 function chips(options, value, onChange, label) {
   const group = h("div.chips", { role: "group", "aria-label": label });
-  for (const [v, text] of options) {
-    group.append(h("button", { type: "button", "aria-pressed": String(v === value), onclick: (e) => {
+  for (const [v, text, full] of options) {
+    group.append(h("button", { type: "button", "aria-pressed": String(v === value), title: full || null,
+      "aria-label": full || null, onclick: (e) => {
       group.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", "false"));
       e.currentTarget.setAttribute("aria-pressed", "true");
       onChange(v);
@@ -1379,7 +1382,9 @@ function ownSalesDetail() {
     }
   return Object.keys(out).length ? out : null;
 }
-const marketHelpers = () => ({ h, svgEl, chips, about, adminGet, adminSend, fmtNum, fmtDate, fmtDateTime, plural, copy, store, dataOverride: DATA_OVERRIDE, ownSales: ownSales(), ownSalesDetail: ownSalesDetail() });
+// capsule: the store art the sidebar already shows, by app id, for views that only hold app ids.
+const marketHelpers = () => ({ h, svgEl, chips, about, adminGet, adminSend, fmtNum, fmtDate, fmtDateTime, plural, copy, store, dataOverride: DATA_OVERRIDE, ownSales: ownSales(), ownSalesDetail: ownSalesDetail(),
+  capsule: (appId) => [...(state.index?.games || []), ...researchGames()].find((g) => g.appId === Number(appId))?.capsule || null });
 function renderUptimeTop() {
   document.getElementById("fb-capsule").hidden = true;
   document.getElementById("fb-title").replaceChildren("Status");

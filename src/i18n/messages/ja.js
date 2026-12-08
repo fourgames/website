@@ -387,7 +387,6 @@ export default {
 			description: "{name}を紹介していただくためのファクトシート、トレーラー、スクリーンショット、アート。すべて自由にお使いいただけます。",
 			steamPage: "Steamページ",
 			allKits: "すべてのプレスキット",
-			descriptionTitle: "紹介文",
 			features: "特徴",
 			trailers: "トレーラー",
 			watchOnSteam: "Steamで見る",

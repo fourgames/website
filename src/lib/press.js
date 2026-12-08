@@ -46,33 +46,25 @@ export function getPressGames(i18n = defaultI18n) {
 		.map((g) => ({ ...g, slug: SLUGS.get(g.appId) }));
 }
 
-// Steam's "About this game", split for the press kit: list items become Features (a heading over a
-// single item is that feature's title, as store pages often lay them out), the paragraphs stay in
-// the Description. See steamAbout() in scripts/fetch-data.mjs for the shape.
+// Steam's "About this game", reduced to Features. A heading over a single item is that feature's
+// title, as store pages often lay them out, and a heading over prose is the same thing written long,
+// so it becomes a feature too. Loose paragraphs are the store pitch; the factsheet panel already
+// carries the short description and the Steam page is linked, so they are dropped rather than
+// restated in a band of their own. See steamAbout() in scripts/fetch-data.mjs for the shape.
 function splitAbout(sections = []) {
 	const features = [];
-	const description = [];
 	for (const section of sections) {
 		if (section.items.length === 1 && section.heading) features.push({ title: section.heading, text: section.items[0] });
 		else features.push(...section.items.map((text) => ({ title: null, text })));
-		if (section.paragraphs.length) {
-			description.push({ heading: section.items.length ? null : section.heading, paragraphs: section.paragraphs });
+		// A headed block of prose with no list under it is a feature written out, e.g. "Focus, then
+		// farm" over a sentence. Untitled prose is the pitch, and goes nowhere.
+		if (!section.items.length && section.heading && section.paragraphs.length) {
+			features.push({ title: section.heading, text: section.paragraphs.join(" ") });
 		}
 	}
-	return { features, description };
+	return features;
 }
 
-// Steam's "About this game" nearly always opens by repeating the short description, and some games
-// repeat it twice over. The factsheet panel beside the viewer already shows that line, so a kit page
-// began by saying the same thing two or three times. Drop it wherever the body repeats it.
-function withoutShortDescription(sections, short) {
-	const norm = (text) => text.replace(/\s+/g, " ").trim();
-	const target = norm(short ?? "");
-	if (!target) return sections;
-	return sections
-		.map((section) => ({ ...section, paragraphs: section.paragraphs.filter((p) => norm(p) !== target) }))
-		.filter((section) => section.paragraphs.length);
-}
 
 // Press assets that Steam has no slot for, kept in the repo rather than in a manifest: drop a file
 // in src/assets/press/<slug>/ and it appears on that game's kit page. Sorted by file name, so a
@@ -108,8 +100,7 @@ export function getPressGame(slug, i18n = defaultI18n) {
 	const game = getGames(i18n).find((g) => g.appId === appId);
 	const live = steam.apps[appId];
 	const local = live.i18n?.[code] ?? {};
-	const { features, description } = splitAbout(local.about ?? live.about ?? []);
-	const about = withoutShortDescription(description, game.description);
+	const features = splitAbout(local.about ?? live.about ?? []);
 
 	// A specific day (or quarter) when Steam has one, "Coming soon" otherwise.
 	const releaseText =
@@ -143,8 +134,6 @@ export function getPressGame(slug, i18n = defaultI18n) {
 		features,
 		cutouts: pressFiles(CUTOUT_FILES, slug),
 		gifs: pressFiles(GIF_FILES, slug),
-		// The rest of "About this game", after the short description (game.description).
-		about,
 		movies: (live.movies ?? []).filter((m) => m.thumbnail || m.mp4 || m.webm || m.hls),
 		artLanguages,
 		artByLanguage,

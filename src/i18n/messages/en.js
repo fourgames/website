@@ -384,7 +384,6 @@ export default {
 			description: "Factsheet, trailer, screenshots and art for coverage of {name}. Everything here is free to use.",
 			steamPage: "Steam page",
 			allKits: "All press kits",
-			descriptionTitle: "Description",
 			features: "Features",
 			trailers: "Trailers",
 			watchOnSteam: "Watch on Steam",

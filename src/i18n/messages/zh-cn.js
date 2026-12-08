@@ -379,7 +379,6 @@ export default {
 			description: "报道 {name} 所需的概况、预告片、截图和美术素材，均可免费使用。",
 			steamPage: "Steam 页面",
 			allKits: "所有媒体资料包",
-			descriptionTitle: "简介",
 			features: "特色",
 			trailers: "预告片",
 			watchOnSteam: "在 Steam 上观看",

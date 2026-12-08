@@ -380,7 +380,6 @@ export default {
 			description: "報導 {name} 所需的概況、預告片、截圖和美術素材，皆可免費使用。",
 			steamPage: "Steam 頁面",
 			allKits: "所有媒體資料包",
-			descriptionTitle: "簡介",
 			features: "特色",
 			trailers: "預告片",
 			watchOnSteam: "在 Steam 上觀看",

@@ -55,14 +55,14 @@ const kit = computed(() => {
 
 	// Alternate the bands below the viewer, whichever sections have something to show.
 	const sections = [
-		game.about.length && "description",
-		game.movies.length && "trailers",
-		// Thumbnail material before screenshots: a YouTuber builds from logos, key art and cut-outs and
-		// mostly skips screenshots, while a journalist wants the screenshots. Both are served, in the
-		// order the one we chase reads them.
+		// Thumbnail material first. The trailer already plays in the viewer at the top of the page,
+		// which is what a creator judges fit from, so the Trailers band below is only the download
+		// links. What they need after deciding is art they can build a thumbnail out of, and
+		// screenshots come last because a YouTuber mostly doesn't use them and a journalist does.
 		game.artLanguages.length && "art",
 		game.cutouts.length && "cutouts",
 		game.gifs.length && "gifs",
+		game.movies.length && "trailers",
 		game.screenshots.length && "screenshots",
 		game.features.length && "features",
 		"monetization",
@@ -105,8 +105,8 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 
 		<div class="bg-bg">
 			<div class="container-page padded grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_324px]">
-				<div v-if="kit.media.length" class="min-w-0">
-					<a :href="shown.href" target="_blank" rel="noopener noreferrer" class="relative block overflow-hidden rounded-lg bg-card shadow-card">
+				<div class="min-w-0">
+					<a v-if="shown" :href="shown.href" target="_blank" rel="noopener noreferrer" class="relative block overflow-hidden rounded-lg bg-card shadow-card">
 						<img
 							:src="shown.big"
 							width="1920"
@@ -139,9 +139,13 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 							</button>
 						</li>
 					</ul>
+					<!-- The one piece of prose left on the page. It sits under the viewer rather than in the
+					     factsheet panel so the two columns come out roughly level: the panel used to run far
+					     past the screenshot strip and leave a drop of dead air beside it. -->
+					<p class="mt-5 max-w-2xl">{{ kit.game.description }}</p>
 				</div>
 
-				<PressFacts :title="t('press.factsheet')" :rows="kit.facts" :class="kit.media.length ? '' : 'lg:col-start-2'">
+				<PressFacts :title="t('press.factsheet')" :rows="kit.facts">
 					<template #media>
 						<img
 							v-if="kit.game.image"
@@ -152,59 +156,10 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 							decoding="async"
 							class="aspect-capsule w-full object-cover"
 						/>
-						<p class="px-5 pt-5 text-sm">{{ kit.game.description }}</p>
 					</template>
 				</PressFacts>
 			</div>
 		</div>
-
-		<Section v-if="kit.game.about.length" id="description" :tone="tone('description')" :title="t('press.game.descriptionTitle')">
-			<!-- No lead paragraph repeating the short description: the factsheet panel above already
-			     shows that line, and Steam's body often repeats it a third time (withoutShortDescription
-			     in lib/press.js drops that one). It belongs on the page once. -->
-			<div class="max-w-3xl">
-				<template v-for="(block, i) in kit.game.about" :key="i">
-					<h3 v-if="block.heading" class="mt-8 text-xl">{{ block.heading }}</h3>
-					<p v-for="(paragraph, j) in block.paragraphs" :key="j" :class="i || j || block.heading ? 'mt-4' : ''">{{ paragraph }}</p>
-				</template>
-			</div>
-		</Section>
-
-		<Section v-if="kit.game.movies.length" id="trailers" :tone="tone('trailers')" :title="t('press.game.trailers')">
-			<ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-				<li v-for="movie in kit.game.movies" :key="movie.thumbnail ?? movie.hls" class="card flex flex-col overflow-hidden">
-					<a :href="kit.game.storeUrl" target="_blank" rel="noopener noreferrer" class="relative block">
-						<img
-							v-if="movie.thumbnail"
-							:src="movie.thumbnail"
-							width="600"
-							height="337"
-							:alt="movie.name ?? ''"
-							loading="lazy"
-							decoding="async"
-							class="aspect-video w-full object-cover"
-						/>
-						<span class="no-filter absolute inset-0 grid place-items-center">
-							<span class="grid size-12 place-items-center rounded-full bg-black/60 text-white">
-								<Icon name="play" class="size-6" />
-							</span>
-						</span>
-						<span class="sr-only">{{ t("press.game.watchOnSteam") }} {{ t("a11y.newTab") }}</span>
-					</a>
-					<div class="flex flex-1 flex-col gap-2 p-4">
-						<h3 v-if="movie.name" class="text-lg">{{ movie.name }}</h3>
-						<p class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-							<a :href="kit.game.storeUrl" target="_blank" rel="noopener noreferrer" class="link"
-								>{{ t("press.game.watchOnSteam") }}<span class="sr-only"> {{ t("a11y.newTab") }}</span></a
-							>
-							<a v-if="movie.mp4" :href="movie.mp4" class="link">{{ t("press.game.mp4") }}</a>
-							<a v-if="movie.webm" :href="movie.webm" class="link">{{ t("press.game.webm") }}</a>
-							<a v-if="movie.hls" :href="movie.hls" class="link">{{ t("press.game.hls") }}</a>
-						</p>
-					</div>
-				</li>
-			</ul>
-		</Section>
 
 		<Section
 			v-if="art.length"
@@ -292,6 +247,42 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 							</span>
 						</article>
 					</a>
+				</li>
+			</ul>
+		</Section>
+
+		<Section v-if="kit.game.movies.length" id="trailers" :tone="tone('trailers')" :title="t('press.game.trailers')">
+			<ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+				<li v-for="movie in kit.game.movies" :key="movie.thumbnail ?? movie.hls" class="card flex flex-col overflow-hidden">
+					<a :href="kit.game.storeUrl" target="_blank" rel="noopener noreferrer" class="relative block">
+						<img
+							v-if="movie.thumbnail"
+							:src="movie.thumbnail"
+							width="600"
+							height="337"
+							:alt="movie.name ?? ''"
+							loading="lazy"
+							decoding="async"
+							class="aspect-video w-full object-cover"
+						/>
+						<span class="no-filter absolute inset-0 grid place-items-center">
+							<span class="grid size-12 place-items-center rounded-full bg-black/60 text-white">
+								<Icon name="play" class="size-6" />
+							</span>
+						</span>
+						<span class="sr-only">{{ t("press.game.watchOnSteam") }} {{ t("a11y.newTab") }}</span>
+					</a>
+					<div class="flex flex-1 flex-col gap-2 p-4">
+						<h3 v-if="movie.name" class="text-lg">{{ movie.name }}</h3>
+						<p class="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+							<a :href="kit.game.storeUrl" target="_blank" rel="noopener noreferrer" class="link"
+								>{{ t("press.game.watchOnSteam") }}<span class="sr-only"> {{ t("a11y.newTab") }}</span></a
+							>
+							<a v-if="movie.mp4" :href="movie.mp4" class="link">{{ t("press.game.mp4") }}</a>
+							<a v-if="movie.webm" :href="movie.webm" class="link">{{ t("press.game.webm") }}</a>
+							<a v-if="movie.hls" :href="movie.hls" class="link">{{ t("press.game.hls") }}</a>
+						</p>
+					</div>
 				</li>
 			</ul>
 		</Section>

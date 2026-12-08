@@ -384,7 +384,6 @@ export default {
 			description: "{name}을(를) 소개할 때 쓸 팩트 시트, 트레일러, 스크린샷, 아트예요. 모두 자유롭게 사용하세요.",
 			steamPage: "Steam 페이지",
 			allKits: "모든 프레스 키트",
-			descriptionTitle: "소개",
 			features: "특징",
 			trailers: "트레일러",
 			watchOnSteam: "Steam에서 보기",

@@ -675,7 +675,12 @@ function draw() {
     const open = st.open.has(c.id);
     const toggle = () => { open ? st.open.delete(c.id) : st.open.add(c.id); drawList(); };
     const act = activity(c, today);
-    const games = c.g.map((g) => d.games[g[0]]?.n || `App ${g[0]}`);
+    // With a game picked, show the creator's closest games to it first. The column and the detail
+    // list then show the same evidence the Fit number is built from: two arbitrary games read as
+    // "no fit" next to a high Fit, or as "good fit" next to a low one, and both readings are wrong.
+    const gmatch = (g) => gameMatch(d.games[g[0]], weights);
+    const glist = gameId ? [...c.g].sort((x, y) => gmatch(y) - gmatch(x)) : c.g;
+    const games = glist.map((g) => d.games[g[0]]?.n || `App ${g[0]}`);
     const url = c.pl === "tw" ? `https://www.twitch.tv/${c.h}` : c.h ? `https://www.youtube.com/${c.h}` : `https://www.youtube.com/channel/${c.id}`;
     const best = bestEmail(c) || c.e[0];
     const email = c.e.length
@@ -727,8 +732,9 @@ function draw() {
           `Newest upload: ${c.lu ? ago(c.lu) : "not read yet"}${c.u90 != null ? ` · ${c.u90 >= 50 ? "50+" : c.u90} uploads in 90 days` : ""} · ${C.plural(c.v30 || 0, "video")} of searched games in 30 days`,
           c.sm != null ? h("br") : null, c.sm != null ? `Small games: ${num(c.sm)} typical views (${C.plural(c.smn, "video")})` : null),
           links.length ? h("p", "Also on ", ...links.flatMap((a, i) => [i ? " · " : null, a])) : null),
-        h("div", h("div.cr-dh", `Games (${c.g.length})`), h("ul.cr-games", ...c.g.slice(0, 12).map(([id, n, last, views, typ]) =>
+        h("div", h("div.cr-dh", gameId ? `Games (${c.g.length}), closest to this one first` : `Games (${c.g.length})`), h("ul.cr-games", ...glist.slice(0, 12).map(([id, n, last, views, typ]) =>
           h("li", h("a", { href: `https://store.steampowered.com/app/${id}/`, target: "_blank", rel: "noopener" }, d.games[id]?.n || `App ${id}`), d.games[id]?.own ? h("span.cr-badge", "ours") : null,
+            gameId ? h("span.cr-gm", { title: "How close this game's tags are to the picked game's. The Fit number is built from the best few of these." }, ` ${Math.round(gameMatch(d.games[id], weights) * 100)}%`) : null,
             h("span.cr-muted", ` ${C.plural(n, tw ? "broadcast" : "video")}, ${num(views)} views${typ != null ? ` (typical ${num(typ)})` : ""}, ${ago(last)}`))), c.g.length > 12 ? h("li.cr-muted", `and ${c.g.length - 12} more`) : null)),
         h("div", h("div.cr-dh", `Genres (from ${C.plural(c.pn ?? c.g.length, "game")})`), h("p", c.p.map(([t, w]) => `${d.tags[t] || t} ${Math.round(w * 100)}%`).join(" · ") || "–")),
         gameId ? h("div", h("div.cr-dh", "Fit for this game"), skipRow(c)) : null)));
@@ -1172,6 +1178,7 @@ const CSS = `
 .crv .cr-muted { color: var(--fb-muted); font-size: 0.8rem; }
 .crv .cr-low { color: var(--fb-muted); }
 .crv .cr-gamescol { max-width: 16em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.crv .cr-gm { font-weight: 650; color: var(--fb-link); }
 .crv .cr-genres { color: var(--fb-ink-2); min-width: 10em; }
 .crv .cr-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; color: var(--fb-good-text); border: 1px solid var(--fb-positive); vertical-align: 1px; }
 .crv .cr-type { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; background: var(--fb-card-2); border: 1px solid var(--fb-line); color: var(--fb-ink-2); }

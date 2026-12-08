@@ -46,7 +46,7 @@ MAX_BODY = 5000
 STATUSES = ("draft", "approved", "paused", "done")
 EMAIL = re.compile(r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
 FIELD = re.compile(r"\{(name|game|steam|press|their_game|key)\}")
-OPT_OUT_LINE = "If you don't want emails like this, just tell me and I won't email again."
+OPT_OUT_LINE = "Not for you? Say so and I won't write again."
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS outreach_campaigns (
@@ -262,7 +262,8 @@ def with_opt_out(body: str, line: str = OPT_OUT_LINE) -> str:
     unless the body already says how to opt out. Required (an easy way to say no) without reading like a mass mailing."""
     body = body.rstrip()
     low = body.lower()
-    if line.lower() in low or "email again" in low or "email you again" in low or "reply \"no\"" in low or "unsubscribe" in low:
+    if (line.lower() in low or "email again" in low or "email you again" in low or "write again" in low
+            or "reply \"no\"" in low or "unsubscribe" in low):
         return body
     paragraphs = body.split("\n\n")
     last = paragraphs[-1]

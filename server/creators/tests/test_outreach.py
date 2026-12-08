@@ -1,5 +1,6 @@
 """Outreach: drafts, the sending rules and reading replies, with a fake mail server."""
 
+from html import escape
 import smtplib
 from datetime import datetime
 from email.message import EmailMessage
@@ -185,7 +186,9 @@ def test_designed_email(store):
     assert mail.is_multipart() and mail.get_body(("plain",)) and mail.get_body(("html",))
     html = mail.get_body(("html",)).get_content()
     assert "https://store.steampowered.com/app/1/" in html and "header.jpg" in html
-    assert "email again" in html and "<script" not in html
+    # The opt-out line itself, whatever it says: a message must always carry a way to say no.
+    # Escaped, because the HTML version escapes it (the apostrophe becomes &#x27;).
+    assert escape(outreach.OPT_OUT_LINE) in html and "<script" not in html
     designed = outreach.html_body("Hi A,\n\nSteam: https://store.steampowered.com/app/9/\n\nKey: https://discord.gg/x\n\nBest,\nDanny\nFour Games\n\n--\nreply no",
                                   image="https://x/y.gif", steam="https://store.steampowered.com/app/9/", from_name="D")
     assert designed.index("https://x/y.gif") < designed.index("Key:")  # the GIF after the second paragraph

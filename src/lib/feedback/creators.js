@@ -954,23 +954,29 @@ function pressView(d) {
 const TEMPLATES = {
   // Short, one thing to do (play it: the key is right there), plain text by default. {key} is a Steam
   // key from the key bot's pool, put in when the email is sent.
+  //
+  // Two things the first draft got wrong. "with no marketing budget" was asking for sympathy, and a
+  // 23-year-old solo developer has already said it. And "You played {their_game}" named whatever
+  // game of theirs matched ours best, which for a variety channel is one video from months ago they
+  // may barely remember - it read as a stranger reciting your history rather than as a reason. The
+  // field is still there to be typed in where it is genuinely true; it is not in the default.
   creators: {
     subject: "Steam key for {game}",
-    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden with no marketing budget. I made {game}: [what you do in it, in one simple sentence]. You played {their_game}, so I think you might like it.\n\nSteam: {steam}\nPress kit: {press}\n\nFree key: {key}\n\nThanks,\nDanny\nFour Games",
+    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: [what you do in it, in one simple sentence].\n\nSteam: {steam}\nPress kit: {press}\n\nFree key: {key}\n\nThanks,\nDanny\nFour Games",
   },
   streamers: {
     subject: "Steam key for {game}",
-    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden with no marketing budget. I made {game}: [what you do in it, in one simple sentence]. You've played {their_game}, so I think it could be fun on stream.\n\nSteam: {steam}\nPress kit: {press}\n\nFree key: {key}\n\nThanks,\nDanny\nFour Games",
+    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: [what you do in it, in one simple sentence]. It could be fun on stream.\n\nSteam: {steam}\nPress kit: {press}\n\nFree key: {key}\n\nThanks,\nDanny\nFour Games",
   },
   press: {
     subject: "{game}: [the news, in a few words]",
-    body: "Hi {name} team,\n\n[The news in one simple sentence, with the date.]\n\nI'm Danny, a 23-year-old solo developer from Sweden with no marketing budget. I made {game}: [what you do in it, in one simple sentence].\n\nSteam: {steam}\nPress kit (screenshots, trailer, logo): {press}\n\nFor a key, join https://discord.fourgames.se and type /request type:press.\n\nThanks,\nDanny\nFour Games",
+    body: "Hi {name} team,\n\n[The news in one simple sentence, with the date.]\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: [what you do in it, in one simple sentence].\n\nSteam: {steam}\nPress kit (screenshots, trailer, logo): {press}\n\nFor a key, join https://discord.fourgames.se and type /request type:press.\n\nThanks,\nDanny\nFour Games",
   },
 };
 // What one of these emails actually looks like, built the same way the server builds it
 // (outreach.py: greeting_name, render, with_opt_out), so the page can show it without a draft
 // existing. Kept beside TEMPLATES so the two are changed together.
-const OPT_OUT_LINE = "If you don't want emails like this, just tell me and I won't email again.";
+const OPT_OUT_LINE = "Not for you? Say so and I won't write again.";
 const NAME_SPLIT = /\s[|\u2013\u2014-]\s/;
 const NAME_TAIL = /\s*(official|tv|yt|channel|gaming)$/i;
 // The channel name as it reads after "Hi": without a tagline after " | " or " - ", and without a

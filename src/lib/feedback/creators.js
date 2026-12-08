@@ -587,7 +587,35 @@ function draw() {
   // One grid: every label in the same column, every control starting at the same place, and the
   // three sliders under one another so their handles can be read against each other. Before this
   // the same eight filters came in four shapes spread over four ragged rows.
+  // Four ready-made cuts, so the sliders can be played with and put back. The numbers are the ones
+  // the owner's review of the Deadstop list settled on: look 75 is where his verdicts split (everyone
+  // he kept scored 80-100, everyone he ruled out 32-68), and the genre fit moves with how long a list
+  // he wants. Each chip says what it is for rather than how strict it sounds.
+  const SUBS_1K = SUBS_STOPS.indexOf(1000), SUBS_5K = SUBS_STOPS.indexOf(5000);
+  const vstops = viewStops(tw), VIEW_1K = vstops.indexOf(1000) >= 0 ? vstops.indexOf(1000) : 0;
+  const FIT_TOP = FIT_STOPS.length - 1, SUBS_TOP = SUBS_STOPS.length - 1, VIEW_TOP = vstops.length - 1;
+  const PRESETS = [
+    ["tight", "Tight", "The surest few: genre fit 30%+, look 80%+, 5k+ subscribers, 1k+ views",
+      { fit: [30, FIT_TOP], look: [80, FIT_TOP], subs: [SUBS_5K, SUBS_TOP], views: [VIEW_1K, VIEW_TOP] }],
+    ["good", "Recommended", "Genre fit 20%+, look 75%+, 5k+ subscribers, 1k+ views",
+      { fit: [20, FIT_TOP], look: [75, FIT_TOP], subs: [SUBS_5K, SUBS_TOP], views: [VIEW_1K, VIEW_TOP] }],
+    ["generous", "Generous", "Half again as long, same look line: genre fit 15%+, look 75%+",
+      { fit: [15, FIT_TOP], look: [75, FIT_TOP], subs: [SUBS_5K, SUBS_TOP], views: [VIEW_1K, VIEW_TOP] }],
+    ["wide", "Wide", "Everything worth a glance: genre fit 12%+, look 65%+, 1k+ subscribers",
+      { fit: [12, FIT_TOP], look: [65, FIT_TOP], subs: [SUBS_1K, SUBS_TOP], views: [VIEW_1K, VIEW_TOP] }],
+    ["none", "No filter", "Clear the genre fit, look, size and views sliders",
+      { fit: null, look: null, subs: null, views: null }],
+  ];
+  const samePair = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const atPreset = PRESETS.find(([, , , f]) => samePair(st.f.fit, f.fit) && samePair(st.f.look, f.look)
+    && samePair(st.f.subs, f.subs) && samePair(st.f.views, f.views));
+
   const filters = h("div.cr-filters",
+    ...(gameId ? [h("span.cr-flabel", "Preset"),
+      h("div.cr-span.cr-presets",
+        C.chips(PRESETS.map(([v, t, help]) => [v, t, help]), atPreset ? atPreset[0] : null,
+          (v) => setF(PRESETS.find((pp) => pp[0] === v)[3]), "Filter preset"),
+        h("span.cr-presethint", atPreset ? atPreset[2] : "Your own settings"))] : []),
     h("label.cr-flabel", { for: searchId }, "Search"), h("div.cr-span", search),
     ...select("Email", st.f.email, [["any", "Any"], ["yes", "Has an email"], ["no", "No email yet"], ["hidden", "Hidden email only"], ["gold", "\u{1F947} Gold+ email"], ["platinum", "\u{1F3C6} Platinum+ email"], ["diamond", "\u{1F48E} Diamond email"]], "email"),
     ...select("Active", st.f.active, [["all", "Any"], ["active", "Active (30 days)"], ["quiet", "Quiet (30\u201390 days)"], ["inactive", "Inactive (90+ days)"], ["unknown", "Not known yet"]], "active"),
@@ -1196,6 +1224,8 @@ const CSS = `
 .crv .cr-low { color: var(--fb-muted); }
 .crv .cr-gamescol { max-width: 16em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .crv .cr-gm { font-weight: 650; color: var(--fb-link); }
+.crv .cr-presets { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.crv .cr-presethint { font-size: 0.8rem; color: var(--fb-ink-2); }
 .crv .cr-genres { color: var(--fb-ink-2); min-width: 10em; }
 .crv .cr-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; color: var(--fb-good-text); border: 1px solid var(--fb-positive); vertical-align: 1px; }
 .crv .cr-type { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; background: var(--fb-card-2); border: 1px solid var(--fb-line); color: var(--fb-ink-2); }

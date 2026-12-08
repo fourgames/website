@@ -53,7 +53,8 @@ from .games import _json, connect, own_appids
 from .press import key as press_key, rows as press_rows
 from .reveal import limit_status
 from .skips import prepare as prepare_skips, state as skips_state
-from .score import LONG_VIDEO, META_TAGS, SETTLED_DAYS, TOP_TAGS, genre_profile, typical as median_of
+from .score import (LONG_VIDEO, LOOK_TAGS, META_TAGS, SETTLED_DAYS, TOP_TAGS, genre_profile,
+                    look_of, typical as median_of)
 from . import quality, twitch as twitch_mod
 
 DEFAULT_DIR = "/srv/fourgames/creators/export"
@@ -152,13 +153,20 @@ def build(store: Store, steam_db: str, own: set[int], now: float, daily_units: i
         steam = connect(steam_db)
         try:
             tag_names = dict(steam.execute("SELECT tagid, name FROM tags").fetchall())
+            # The look tags sit wherever Steam's players put them, often past the ten tags the rest
+            # of the scoring uses, so each game carries its look read from its whole list ("lk").
+            look = {side: {t for t, name in tag_names.items() if name in names}
+                    for side, names in LOOK_TAGS.items()}
             ids = sorted(appids)
             for start in range(0, len(ids), 500):
                 chunk = ids[start:start + 500]
                 for r in steam.execute(f"SELECT appid, name, tags, reviews FROM apps WHERE appid IN ({','.join('?' * len(chunk))})",
                                        chunk):
-                    tags = [int(t) for t in _json(r["tags"]) if str(t).isdigit()][:TOP_TAGS]
-                    games[r["appid"]] = {"n": r["name"], "t": tags, "r": r["reviews"] or 0, "own": r["appid"] in own}
+                    full = [int(t) for t in _json(r["tags"]) if str(t).isdigit()]
+                    g = {"n": r["name"], "t": full[:TOP_TAGS], "r": r["reviews"] or 0, "own": r["appid"] in own}
+                    if (side := look_of(full, look)) is not None:
+                        g["lk"] = side
+                    games[r["appid"]] = g
         finally:
             steam.close()
     except Exception:  # noqa: BLE001 - the page still works without Steam names

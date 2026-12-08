@@ -306,11 +306,18 @@ export function lookSets(data) {
   return data._look;
 }
 // A game's look, or null when its tags say both or neither: no opinion beats a wrong one.
+// A game's look. The export reads it from the game's whole tag list and puts it in "lk", because
+// Steam's players often rank 2D or 3D past the ten tags we carry (How Many Dudes? has 2D at 19).
+// The tag scan is the fallback for an export made before that, and sees only those ten.
 export function lookOf(game, look) {
+  if (game?.lk) return game.lk;
   if (!look) return null;
   const t = game?.t || [];
-  const flat = t.some((x) => look.flat.has(x)), solid = t.some((x) => look.solid.has(x));
-  return flat === solid ? null : flat ? "flat" : "solid";
+  for (const x of t) {
+    if (look.flat.has(x)) return "flat";
+    if (look.solid.has(x)) return "solid";
+  }
+  return null;
 }
 // Covering this share of games that look like ours counts in full; below it the fit fades to
 // LOOK_FLOOR, never to zero, because a creator can always try something new.

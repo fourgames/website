@@ -272,8 +272,14 @@ def test_a_channel_that_only_covers_3d_games_is_held_back_from_a_2d_one():
     look = {"flat": {100, 101}, "solid": {200, 201}}
     assert score.look_of([5, 100], look) == "flat"
     assert score.look_of([5, 200], look) == "solid"
-    # Tags that say both, or neither, say nothing: no opinion beats a wrong one.
-    assert score.look_of([100, 200], look) is None and score.look_of([5, 6], look) is None
+    # Tags that say neither say nothing: no opinion beats a wrong one.
+    assert score.look_of([5, 6], look) is None
+    # When both sides appear the earlier one wins: Steam orders tags by how many players chose them,
+    # so Project P.I.T.T. (First-Person at 5, Pixel Graphics at 11) is a 3D game with pixel textures.
+    assert score.look_of([200, 100], look) == "solid" and score.look_of([100, 200], look) == "flat"
+    # The look tag can sit far down the list - How Many Dudes? is tagged 2D at 19 - so the whole
+    # list is read, not the ten tags the rest of the scoring uses.
+    assert score.look_of([*range(1, 20), 100], look) == "flat"
     tags = {a: [1, 2, 100] for a in range(1, 11)} | {a: [1, 2, 200] for a in range(11, 21)}
     flat_only, solid_only = range(1, 11), range(11, 21)
     assert score.look_factor(flat_only, "flat", tags, look) == pytest.approx(1.0)

@@ -539,7 +539,7 @@ def create_campaign(store: Store, spec: dict[str, Any], game_names: dict[int, st
         if audience != "press":
             import os
             from .config import DEFAULT_STEAM_DB
-            tags, meta, _, _ = load_steam(steam_db or os.environ.get("STEAM_DB", "").strip() or DEFAULT_STEAM_DB,
+            tags, meta, _, _, _ = load_steam(steam_db or os.environ.get("STEAM_DB", "").strip() or DEFAULT_STEAM_DB,
                                        set(game_names) | ({appid} if appid else set()))
         seen: set[str] = set()
         for target in dict.fromkeys(ids):

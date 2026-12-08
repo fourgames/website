@@ -5,8 +5,12 @@ viewer and a captcha. The skill runs in the user's own Chrome: it checks which c
 button (a plain page fetch, no captcha), then opens the best ones for the user to tick the captcha
 and saves what's revealed. This module is its side on the server (from the server/ folder):
 
-  python -m creators.reveal check [N]      channel ids to check for the button, best first (one per line)
-  python -m creators.reveal reveal [N]     channels with the button and no email yet, best first (JSON lines)
+  python -m creators.reveal check [N] [--game APPID]
+                                           channel ids to check for the button, best first (one per line)
+  python -m creators.reveal reveal [N] [--game APPID]
+                                           channels with the button and no email yet, best first (JSON lines)
+        --game aims the order at one of our games; without it, our newest (the highest app id),
+        which is the one a list is normally being built for. --game 0 turns the aiming off.
   python -m creators.reveal limit [TIME]   YouTube showed "today's access limit" (now, or at unix TIME);
                                            the dashboard counts down LIMIT_HOURS from the latest one
   python -m creators.reveal save           reads JSON lines on stdin and saves them:
@@ -18,8 +22,13 @@ and saves what's revealed. This module is its side on the server (from the serve
 Best first: channels with a video of one of our games, then by priority (see priority()): size
 (subscribers and typical views, the bigger the better) x proof it's a gaming channel (how many
 different games we've seen them cover; one video is weak proof) x how indie those games are x how
-active they are, with genre fit to our games only as a lift (it never sinks a channel to 0: big indie
-horror or party channels still come first). Only channels without an email in their description.
+active they are x how well they fit the game we are aiming at. Only channels without an email in
+their description.
+
+The aiming matters more than anything else here, because a reveal costs one of about five captchas
+a day. Unaimed, fit was only a small lift and size decided the order, so the queue led with the
+biggest gaming channels whatever they cover. Aimed, fit can sink a channel, and the look of the
+games they pick up (2D or 3D, read from that game's own tags) comes with it.
 The dashboard's Email hunt keeps its own expected-value order (score.channel_values).
 """
 
@@ -50,18 +59,27 @@ CANDIDATES = """
         WHERE c.gone = 0 AND (c.emails IS NULL OR c.emails = '[]') AND c.revealed_email IS NULL"""
 
 
-def rank(store: Store, ids: list[str], own: set[int], now: float, steam_db: str | None = None) -> list[str]:
-    """Best first: a video of one of our games, then priority() (size x gaming x indie x fit lift x
-    activity)."""
+def rank(store: Store, ids: list[str], own: set[int], now: float, steam_db: str | None = None,
+         target: int | None = None) -> list[str]:
+    """Best first: a video of one of our games, then priority() (size x gaming x indie x fit x
+    activity).
+
+    target: the game the list is being built for. The few reveals a day are worth spending on the
+    creators who would cover THAT game, not on whoever is biggest. Without it the queue offered
+    SQUEEZIE GAMING (5.1M subscribers, nothing like Deadstop in what he covers) ahead of the
+    creators actually on the Deadstop list, and only 9 of its next 60 were on that list at all.
+    Narrowing the fit to one game also narrows the look to that game's (score.py reads the look from
+    each of our games' own tags), which is the signal that separated the good fits from the bad.
+    """
     ids = list(dict.fromkeys(ids))
     if not ids:
         return []
     ours: set[str] = set()
-    if own:
+    if own:  # a video of any of our games, whichever game this list is for
         ours = {r[0] for r in store.db.execute(
             f"SELECT DISTINCT channel_id FROM youtube_videos WHERE appid IN ({','.join('?' * len(own))})", [*own])}
-    details = channel_details(store.db, ids, own, now, steam_db)
-    values = {c: priority(d) for c, d in details.items()}
+    details = channel_details(store.db, ids, {target} if target else own, now, steam_db)
+    values = {c: priority(d, bool(target)) for c, d in details.items()}
     return sorted(ids, key=lambda c: (c not in ours, -values.get(c, 0.0)))
 
 
@@ -72,14 +90,17 @@ def _scale(v: float | None, lo: float, hi: float) -> float | None:
     return min(1.0, max(0.0, (math.log10(v) - lo) / (hi - lo)))
 
 
-def priority(d: dict) -> float:
+def priority(d: dict, targeted: bool = False) -> float:
     """How much a channel's hidden email is worth one of the few reveals a day.
       size:   subscribers (1k -> 0, 10M -> 1) and typical views (300 -> 0, 1M -> 1), averaged; never
               capped, so 1M+ channels come before 10k ones.
       gaming: games we've seen them cover: 1 -> 0.3 (one video can be a reaction or a news piece),
               2 -> 0.55, 3 -> 0.8, 4+ -> 1.
       indie:  0.6 + 0.4 x the share of those games that are indie (0.8 when not known).
-      fit:    0.7 + genre fit to our games, at most 1: a lift, never a 0.
+      fit:    without a target game, 0.7 + genre fit to any of our games, at most 1: a lift, never a
+              0, because "fits none of our games" is weak evidence when our games differ. Aimed at
+              one game it is 0.15 + 0.85 x the fit to that game, so a channel that would not cover
+              it drops behind a smaller one that would - which is the whole point of aiming.
       activity as in score.py.
     An official or trailer channel (score.FEED_LONG_SHARE) scores 0: there is nobody to pitch to, so
     its hidden address is never worth the quota."""
@@ -88,25 +109,27 @@ def priority(d: dict) -> float:
     n = len(d["games"])
     gaming = min(1.0, 0.3 + 0.25 * (n - 1)) if n else 0.2
     indie = 0.8 if d["indie"] is None else 0.6 + 0.4 * d["indie"]
-    fit = min(1.0, 0.7 + d["fit"])
+    fit = (0.15 + 0.85 * min(1.0, d["fit"])) if targeted else min(1.0, 0.7 + d["fit"])
     if d["feed"]:
         return 0.0  # an official or trailer channel: its business address is no use to us
     return size * gaming * indie * fit * ACTIVE_FACTOR[d["activity"]]
 
 
-def to_check(store: Store, own: set[int], now: float, limit: int, steam_db: str | None = None) -> list[str]:
+def to_check(store: Store, own: set[int], now: float, limit: int, steam_db: str | None = None,
+             target: int | None = None) -> list[str]:
     ids = [r[0] for r in store.db.execute(
         f"SELECT c.channel_id {CANDIDATES} AND (c.email_button IS NULL OR c.button_checked_at < ?)",
         (now - RECHECK_DAYS * 86400,))]
-    return rank(store, ids, own, now, steam_db)[:limit]
+    return rank(store, ids, own, now, steam_db, target)[:limit]
 
 
-def to_reveal(store: Store, own: set[int], now: float, limit: int, steam_db: str | None = None) -> list[dict]:
+def to_reveal(store: Store, own: set[int], now: float, limit: int, steam_db: str | None = None,
+              target: int | None = None) -> list[dict]:
     rows = {r["channel_id"]: r for r in store.db.execute(
         f"""SELECT c.channel_id, c.handle, c.title, c.subscribers {CANDIDATES}
                 AND c.email_button = 1 AND c.revealed_at IS NULL
                 AND c.channel_id NOT IN (SELECT channel_id FROM site_emails)""")}
-    order = rank(store, list(rows), own, now, steam_db)[:limit]
+    order = rank(store, list(rows), own, now, steam_db, target)[:limit]
     ours = set()
     if own and order:
         ours = {r[0] for r in store.db.execute(
@@ -185,6 +208,15 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as error:
         print(f"creators: {error}", file=sys.stderr)
         return 2
+    game: int | None = None
+    if "--game" in argv:
+        i = argv.index("--game")
+        try:
+            game = int(argv[i + 1])
+        except (IndexError, ValueError):
+            print("creators: --game needs an app id (0 to turn the aiming off)", file=sys.stderr)
+            return 2
+        argv = argv[:i] + argv[i + 2:]
     limit = int(argv[1]) if len(argv) > 1 and argv[0] != "limit" else (200 if argv[0] == "check" else 20)
     store = Store(config.db_path)
     now = time.time()
@@ -201,14 +233,17 @@ def main(argv: list[str] | None = None) -> int:
             print(", ".join(f"{k}: {v}" for k, v in counts.items() if v) or "nothing to save")
             return 0
         own = own_appids(config.steam_db, config.own_appids, config.own_studio)
+        # Our newest game by default: Steam hands out app ids in order, so the highest of ours is the
+        # one being readied, and that is the list anyone is building when they spend a captcha.
+        target = (max(own) if own else None) if game is None else (game or None)
         if argv[0] == "check":
-            print("\n".join(to_check(store, own, now, limit, config.steam_db)))
+            print("\n".join(to_check(store, own, now, limit, config.steam_db, target)))
         else:
             status = limit_status(store)
             if status and status["ready"] > now:
                 print("YouTube's limit is on until " + time.strftime("%Y-%m-%d %H:%M", time.localtime(status["ready"])),
                       file=sys.stderr)
-            for row in to_reveal(store, own, now, limit, config.steam_db):
+            for row in to_reveal(store, own, now, limit, config.steam_db, target):
                 print(json.dumps(row, ensure_ascii=False))
     finally:
         store.close()

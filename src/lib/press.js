@@ -85,6 +85,8 @@ function splitAbout(sections = []) {
 // Press assets that Steam has no slot for, kept in the repo rather than in a manifest: drop a file
 // in src/assets/press/<slug>/ and it appears on that game's kit page. Sorted by file name, so a
 // leading number orders them; that number is dropped from the label and the rest of the name is it.
+// A letter after that number (01a) keeps another angle of a character next to the character,
+// without renumbering every file after it.
 //
 // Cut-outs are characters, vehicles and props on a transparent background, so a creator can scale
 // and crop them into a thumbnail of their own instead of being handed one. GIFs are short loops for
@@ -101,7 +103,7 @@ function pressFiles(files, slug) {
 			const file = path.slice(prefix.length);
 			const label = file
 				.replace(/\.[^.]+$/, "")
-				.replace(/^\d+[-_]/, "")
+				.replace(/^\d+[a-z]?[-_]/, "")
 				.replace(/[-_]+/g, " ")
 				.replace(/^./, (c) => c.toUpperCase());
 			return { file, url, label, kind: file.split(".").pop().toUpperCase(), bytes: media.assets?.[`${slug}/${file}`] ?? null };

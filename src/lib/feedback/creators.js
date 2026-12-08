@@ -160,7 +160,7 @@ import { eventsView } from "./events.js";
 import { newsBadge } from "./news.js";
 
 let C = null;
-const st = { view: "creators", pf: { q: "", kind: "all", lang: "all", country: "all", reach: "all", email: "any" }, pshown: PAGE, data: null, error: null, loading: false, root: null, f: { q: "", email: "any", active: "all", subs: null, views: null, type: "all", lang: "all", genre: "all", game: "all", fit: null, sort: "best" }, shown: PAGE, open: new Set() };
+const st = { view: "creators", pf: { q: "", kind: "all", lang: "all", country: "all", reach: "all", email: "any" }, pshown: PAGE, data: null, error: null, loading: false, root: null, f: { q: "", email: "any", active: "all", subs: null, views: null, type: "all", lang: "all", genre: "all", game: "all", fit: null, look: null, sort: "best" }, shown: PAGE, open: new Set() };
 
 const now = () => Math.floor(Date.now() / 1000);
 const num = (n) => (n == null ? "–" : C.fmtNum(n));
@@ -566,7 +566,7 @@ function draw() {
     ? h("img.chip-thumb", { src, alt: "", loading: "lazy", onerror: (e) => { e.currentTarget.remove(); } }) : null; };
   const gamePick = h("div.cr-row", h("span.cr-label", "Best for"),
     C.chips([["all", "No game (everyone)"], ...ownGames.map(([id, g]) => [String(id), [capsule(id), shortName(g.n)], g.n])],
-      st.f.game, (v) => setF({ game: v, fit: v === "all" ? null : st.f.fit, sort: v === "all" ? (st.f.sort === "fit" ? "best" : st.f.sort) : "fit" }), "Best creators for a game"));
+      st.f.game, (v) => setF({ game: v, fit: v === "all" ? null : st.f.fit, look: v === "all" ? null : st.f.look, sort: v === "all" ? (st.f.sort === "fit" ? "best" : st.f.sort) : "fit" }), "Best creators for a game"));
 
   // Filters.
   const langs = Object.entries(all.reduce((m, c) => { const l = c.l || "?"; m[l] = (m[l] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]);
@@ -592,6 +592,7 @@ function draw() {
     ...select("Language", st.f.lang, [["all", "Any"], ...langs.map(([l, n]) => [l, `${LANGS[l] || (l === "?" ? "Not set" : l.toUpperCase())} (${n})`])], "lang"),
     ...select("Genre", st.f.genre, [["all", "Any"], ...genres.map(([t, n]) => [t, `${d.tags[t]} (${n})`])], "genre"),
     ...(gameId ? rangeFilter("fit", FIT_STOPS, "Fit", "fit", "Any fit", (n) => `${n}%`) : []),
+    ...(gameId ? rangeFilter("look", FIT_STOPS, "Look", "like this game", "Any look", (n) => `${n}%`) : []),
     ...rangeFilter("subs", SUBS_STOPS, tw ? "Followers" : "Size", tw ? "followers" : "subscribers", "Any size"),
     ...rangeFilter("views", viewStops(tw), tw ? "Viewers" : "Views", tw ? "viewers" : "views", tw ? "Any viewers" : "Any views"),
     h("span.cr-flabel", "Type"),
@@ -615,6 +616,13 @@ function draw() {
       const [fitMin, fitMax] = stopRange(st.f.fit, FIT_STOPS);
       if (fitMin > 0 || fitMax < Infinity) {
         rows = rows.filter((c) => { const g = scored.get(c.id).gshare; return g >= fitMin && g <= fitMax; });
+      }
+      // How much of what they cover looks like this game (2D here, 3D for a 3D one). It is the one
+      // number that reproduced the owner's own read of the list: everyone he called a good fit
+      // scored 80-100, everyone he ruled out 32-68.
+      const [lookMin, lookMax] = stopRange(st.f.look, FIT_STOPS);
+      if (lookMin > 0 || lookMax < Infinity) {
+        rows = rows.filter((c) => { const l = scored.get(c.id).look * 100; return l >= lookMin && l <= lookMax; });
       }
     }
     const overall = (c) => (c.own ? 10 : 0) + overallScore(c, today);  // our games' creators first

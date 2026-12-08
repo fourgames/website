@@ -45,8 +45,16 @@
 
 const DAY = 86400;
 const PAGE = 100;
-const SIZES = [["all", "Any size"], ["s0", "Under 1k"], ["s1", "1k–10k"], ["s2", "10k–100k"], ["s3", "100k–1M"], ["s4", "1M+"]];
-const SIZE_RANGE = { s0: [0, 1e3], s1: [1e3, 1e4], s2: [1e4, 1e5], s3: [1e5, 1e6], s4: [1e6, Infinity] };
+// Subscriber stops for the size sliders. Fixed buckets ("1k–10k") couldn't say "everyone over
+// 20k", and a plain linear slider would land the handle on 23,714. Every stop here is a round number
+// you can say out loud, two to a decade, and the last one is no limit at all.
+// The stops a size or views slider can land on: a floor, two to a decade, every one of them a round
+// number you can say out loud. Nothing above the top stop, since the slider sets a minimum.
+const SUBS_STOPS = [0, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5, 2e5, 5e5, 1e6, 2e6, 5e6];
+// Views per video runs on the same ladder; Twitch's live viewers are two decades smaller, so they
+// get their own.
+const VIEW_STOPS = { yt: SUBS_STOPS, tw: [0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4] };
+const viewStops = (tw) => VIEW_STOPS[tw ? "tw" : "yt"];
 // Genre-fit bands, only with a game picked: the genre half of the fit (fit().genre, their best few
 // games against ours times their indie breadth), as a share of the best fit on the list. Relative,
 // not absolute, because the ceiling is a different height for each game, so one fixed cut would mean
@@ -149,7 +157,7 @@ import { eventsView } from "./events.js";
 import { newsBadge } from "./news.js";
 
 let C = null;
-const st = { view: "creators", pf: { q: "", kind: "all", lang: "all", country: "all", reach: "all", email: "any" }, pshown: PAGE, data: null, error: null, loading: false, root: null, f: { q: "", email: "any", active: "all", size: "all", views: "all", type: "all", lang: "all", genre: "all", game: "all", fit: "all", sort: "best" }, shown: PAGE, open: new Set() };
+const st = { view: "creators", pf: { q: "", kind: "all", lang: "all", country: "all", reach: "all", email: "any" }, pshown: PAGE, data: null, error: null, loading: false, root: null, f: { q: "", email: "any", active: "all", subs: null, views: null, type: "all", lang: "all", genre: "all", game: "all", fit: "all", sort: "best" }, shown: PAGE, open: new Set() };
 
 const now = () => Math.floor(Date.now() / 1000);
 const num = (n) => (n == null ? "–" : C.fmtNum(n));
@@ -348,6 +356,15 @@ export function fit(c, appid, weights, games, today = now(), look = null) {
            hits: sims.filter((s) => s >= MATCH_HIT).length, played };
 }
 
+// Where a slider sits, as a real number. null, or the bottom stop, means no floor at all.
+export function stopMin(at, stops) {
+  return at == null ? 0 : stops[at] ?? 0;
+}
+// What it reads as in words, so the slider always says what it is doing.
+export function stopLabel(at, stops, unit, any) {
+  const lo = stopMin(at, stops);
+  return lo > 0 ? `${subs(lo)}+ ${unit}` : any;
+}
 export function filterCreators(list, f, data, today = now()) {
   const q = f.q.trim().toLowerCase();
   const genre = f.genre === "all" ? null : Number(f.genre);
@@ -358,8 +375,15 @@ export function filterCreators(list, f, data, today = now()) {
     if (f.email === "hidden" && (c.e.length || c.b !== 1)) return false;
     if (EGRADES.includes(f.email) && EGRADES.indexOf(bestEmail(c)?.[2]) < EGRADES.indexOf(f.email)) return false;
     if (f.active !== "all" && activity(c, today) !== f.active) return false;
-    if (f.size !== "all") { const [lo, hi] = SIZE_RANGE[f.size]; if (c.s == null || c.s < lo || c.s >= hi) return false; }
-    if (f.views && f.views !== "all" && TIERS.indexOf(tier(c)) < TIERS.indexOf(f.views)) return false;
+    // A floor, not a band: "20k or more". A channel whose number we don't have drops out only once
+    // the slider is actually off the bottom.
+    const sLo = stopMin(f.subs, SUBS_STOPS);
+    if (sLo > 0 && (c.s == null || c.s < sLo)) return false;
+    const vLo = stopMin(f.views, viewStops(c.pl === "tw"));
+    if (vLo > 0) {
+      const v = c.pl === "tw" && c.mvk !== "live" ? null : c.mv;  // a Twitch VOD count isn't live viewers
+      if (v == null || v < vLo) return false;
+    }
     // Outlets sit outside the breadth types: every other Type leaves them out, and their own two
     // show only them.
     const appid = f.game === "all" ? null : Number(f.game);
@@ -462,6 +486,32 @@ function draw() {
   const card = (label, value, sub, onclick) => h(onclick ? "button.cr-card.is-link" : "div.cr-card", onclick ? { type: "button", onclick } : null,
     h("div.cr-card-v", value), h("div.cr-card-l", label), sub ? h("div.cr-card-s", sub) : null);
   const setF = (patch) => { Object.assign(st.f, patch); st.shown = PAGE; draw(); };
+  // Size and views: one slider each, a floor. Fixed buckets ("1k-10k") couldn't say "everyone over
+  // 20k", and the view tiers had no stop between Silver's 5k and Gold's 25k, so "10k views or more"
+  // was not a thing you could ask for. Dragging it all the way down is "any", so it needs no reset.
+  //
+  // Dragging must not rebuild the filter row the handle lives in - that would take the handle out
+  // from under the pointer - so it writes the filter, relabels itself, and redraws only the list.
+  function rangeFilter(key, stops, title, unit, any) {
+    let timer = null;
+    const label = h("span.cr-rangeval", stopLabel(st.f[key], stops, unit, any));
+    const el = h("input.cr-range", { type: "range", min: "0", max: String(stops.length - 1), step: "1",
+      value: String(st.f[key] ?? 0), "aria-label": `${title}: fewest ${unit}` });
+    const show = () => {
+      label.textContent = stopLabel(st.f[key], stops, unit, any);
+      el.style.setProperty("--cr-at", `${Number(el.value) / (stops.length - 1) * 100}%`);
+    };
+    el.addEventListener("input", () => {
+      const at = Number(el.value);
+      st.f[key] = at > 0 ? at : null;
+      show();
+      st.shown = PAGE;
+      clearTimeout(timer);
+      timer = setTimeout(drawList, 120);
+    });
+    show();
+    return h("div.cr-rangebox", h("span.cr-label", title), el, label);
+  }
   const cards = h("div.cr-cards",
     card(tw ? "Streamers" : "Creators", num(all.length), `${num(all.filter((c) => c.own).length)} ${tw ? "streamed" : "made a video of"} our games`),
     card("With an email", num(withEmail.length), tw ? `${num(bySource("description"))} description · ${num(bySource("youtube"))} from their YouTube` : `${num(bySource("description"))} description · ${num(bySource("links"))} links · ${num(bySource("video"))} videos · ${num(bySource("revealed"))} revealed`, () => setF({ email: "yes" })),
@@ -489,8 +539,9 @@ function draw() {
       select("Genre", st.f.genre, [["all", "Any"], ...genres.map(([t, n]) => [t, `${d.tags[t]} (${n})`])], "genre"),
       select("Sort", st.f.sort, [...(gameId ? [["fit", "Best fit for the game"]] : []), ["best", "Best overall"], ["views", tw ? "Most viewers" : "Most views per video"], ["subs", tw ? "Most followers" : "Most subscribers"], ["active", "Newest upload"], ["games", "Most games"], ["new", "Newest found"]], "sort")),
     h("div.cr-row", ...(gameId ? [C.chips(FITS, st.f.fit, (v) => setF({ fit: v }), "Genre fit")] : []),
-      C.chips(SIZES, st.f.size, (v) => setF({ size: v }), "Size"),
-      C.chips([["all", tw ? "Any viewers" : "Any views"], ["bronze", "🥉 Bronze+"], ["silver", "🥈 Silver+"], ["gold", "🥇 Gold+"], ["diamond", "💎 Diamond"]], st.f.views, (v) => setF({ views: v }), tw ? "Typical live viewers" : "Typical views per video"),
+      rangeFilter("subs", SUBS_STOPS, "Size", tw ? "followers" : "subscribers", "Any size"),
+      rangeFilter("views", viewStops(tw), tw ? "Live viewers" : "Views per video",
+        tw ? "viewers" : "views", tw ? "Any viewers" : "Any views"),
       C.chips([["all", "Any type"], ...Object.entries(TYPES), ["press", "Press & outlets"],
         ["feed", "Trailer feeds"], ...(gameId ? [["skipped", "Ruled out"]] : [])],
         st.f.type, (v) => setF({ type: v }), "Type")));
@@ -1015,6 +1066,17 @@ const CSS = `
 .crv .cr-card-s { color: var(--fb-muted); font-size: 0.78rem; margin-top: 2px; }
 .crv .cr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; }
 .crv .cr-label { font-weight: 650; font-size: 0.88rem; }
+.crv .cr-rangebox { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 2px 12px 2px 0; }
+.crv .cr-range { -webkit-appearance: none; appearance: none; width: 150px; height: 16px; background: transparent; cursor: pointer; }
+.crv .cr-range:focus-visible { outline: 2px solid var(--fb-link); outline-offset: 2px; border-radius: 4px; }
+/* Everything from the handle rightwards is what you are keeping. */
+.crv .cr-range::-webkit-slider-runnable-track { height: 4px; border-radius: 999px;
+  background: linear-gradient(to right, var(--fb-line) var(--cr-at, 0%), var(--fb-link) var(--cr-at, 0%)); }
+.crv .cr-range::-moz-range-track { height: 4px; border-radius: 999px;
+  background: linear-gradient(to right, var(--fb-line) var(--cr-at, 0%), var(--fb-link) var(--cr-at, 0%)); }
+.crv .cr-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--fb-link); border: none; }
+.crv .cr-range::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--fb-link); border: none; }
+.crv .cr-rangeval { font-size: 0.85rem; font-weight: 650; color: var(--fb-ink); font-variant-numeric: tabular-nums; min-width: 9em; }
 .crv .cr-filters { background: var(--fb-card); border: 1px solid var(--fb-line); border-radius: 12px; padding: 12px 12px 2px; margin: 0 0 12px; }
 .crv .cr-input { font: inherit; font-size: 0.9rem; color: var(--fb-ink); background: var(--fb-card-2); border: 1px solid var(--fb-line); border-radius: 8px; padding: 6px 10px; flex: 1 1 220px; max-width: 320px; min-width: 0; }
 .crv .cr-select { display: inline-flex; align-items: center; gap: 6px; font-size: 0.85rem; color: var(--fb-ink-2); }

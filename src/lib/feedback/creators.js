@@ -48,20 +48,22 @@ const PAGE = 100;
 // Subscriber stops for the size sliders. Fixed buckets ("1k–10k") couldn't say "everyone over
 // 20k", and a plain linear slider would land the handle on 23,714. Every stop here is a round number
 // you can say out loud, two to a decade, and the last one is no limit at all.
-// The stops a size or views slider can land on: a floor, two to a decade, every one of them a round
-// number you can say out loud. Nothing above the top stop, since the slider sets a minimum.
-const SUBS_STOPS = [0, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5, 2e5, 5e5, 1e6, 2e6, 5e6];
+// The stops the handles can land on: two to a decade, every one a round number you can say out
+// loud, so a handle never comes to rest on 23,714. The last is no limit at all.
+const SUBS_STOPS = [0, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5, 2e5, 5e5, 1e6, 2e6, 5e6, Infinity];
 // Views per video runs on the same ladder; Twitch's live viewers are two decades smaller, so they
 // get their own.
-const VIEW_STOPS = { yt: SUBS_STOPS, tw: [0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4] };
+const VIEW_STOPS = { yt: SUBS_STOPS, tw: [0, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1e3, 2e3, 5e3, 1e4, Infinity] };
+const anyRange = (stops) => [0, stops.length - 1];
 const viewStops = (tw) => VIEW_STOPS[tw ? "tw" : "yt"];
 // Genre-fit bands, only with a game picked: the genre half of the fit (fit().genre, their best few
 // games against ours times their indie breadth), as a share of the best fit on the list. Relative,
 // not absolute, because the ceiling is a different height for each game, so one fixed cut would mean
 // "a near twin" for one game and "nobody at all" for the next. Size and views already filter reach,
 // so this filters only how close the games they cover are to ours.
-const FITS = [["all", "Any fit"], ["fair", "Fair+ (30%)"], ["good", "Good+ (50%)"], ["great", "Great (70%)"]];
-const FIT_MIN = { fair: 30, good: 50, great: 70 };
+// Genre fit runs 0-100, as a share of the best fit on the list, so its slider is simply per cent in
+// fives. One handle, not two: nobody wants to leave the best fits out.
+const FIT_STOPS = [...Array.from({ length: 20 }, (_, i) => i * 5), Infinity];
 // Views tiers: typical views per video (YouTube) or typical live viewers (Twitch), lowest first.
 export const TIERS = ["bronze", "silver", "gold", "diamond"];
 const TIER_NAME = { bronze: "Bronze", silver: "Silver", gold: "Gold", diamond: "Diamond" };
@@ -157,7 +159,7 @@ import { eventsView } from "./events.js";
 import { newsBadge } from "./news.js";
 
 let C = null;
-const st = { view: "creators", pf: { q: "", kind: "all", lang: "all", country: "all", reach: "all", email: "any" }, pshown: PAGE, data: null, error: null, loading: false, root: null, f: { q: "", email: "any", active: "all", subs: null, views: null, type: "all", lang: "all", genre: "all", game: "all", fit: "all", sort: "best" }, shown: PAGE, open: new Set() };
+const st = { view: "creators", pf: { q: "", kind: "all", lang: "all", country: "all", reach: "all", email: "any" }, pshown: PAGE, data: null, error: null, loading: false, root: null, f: { q: "", email: "any", active: "all", subs: null, views: null, type: "all", lang: "all", genre: "all", game: "all", fit: null, sort: "best" }, shown: PAGE, open: new Set() };
 
 const now = () => Math.floor(Date.now() / 1000);
 const num = (n) => (n == null ? "–" : C.fmtNum(n));
@@ -356,14 +358,18 @@ export function fit(c, appid, weights, games, today = now(), look = null) {
            hits: sims.filter((s) => s >= MATCH_HIT).length, played };
 }
 
-// Where a slider sits, as a real number. null, or the bottom stop, means no floor at all.
-export function stopMin(at, stops) {
-  return at == null ? 0 : stops[at] ?? 0;
+// Where the two handles sit, as real numbers. No pair, or both at the ends, means no limit either way.
+export function stopRange(pair, stops) {
+  const [a, b] = pair || anyRange(stops);
+  return [stops[a] ?? 0, stops[b] ?? Infinity];
 }
-// What it reads as in words, so the slider always says what it is doing.
-export function stopLabel(at, stops, unit, any) {
-  const lo = stopMin(at, stops);
-  return lo > 0 ? `${subs(lo)}+ ${unit}` : any;
+// What the pair reads as in words, so the slider always says what it is doing.
+export function stopLabel(pair, stops, unit, any, fmt = subs) {
+  const [lo, hi] = stopRange(pair, stops);
+  if ((lo <= 0 || lo === Infinity) && hi === Infinity) return any;  // the handles can't both sit on "no limit"
+  if (hi === Infinity) return `${fmt(lo)}+ ${unit}`;
+  if (lo <= 0) return `up to ${fmt(hi)} ${unit}`;
+  return `${fmt(lo)}\u2013${fmt(hi)} ${unit}`;
 }
 export function filterCreators(list, f, data, today = now()) {
   const q = f.q.trim().toLowerCase();
@@ -375,14 +381,14 @@ export function filterCreators(list, f, data, today = now()) {
     if (f.email === "hidden" && (c.e.length || c.b !== 1)) return false;
     if (EGRADES.includes(f.email) && EGRADES.indexOf(bestEmail(c)?.[2]) < EGRADES.indexOf(f.email)) return false;
     if (f.active !== "all" && activity(c, today) !== f.active) return false;
-    // A floor, not a band: "20k or more". A channel whose number we don't have drops out only once
-    // the slider is actually off the bottom.
-    const sLo = stopMin(f.subs, SUBS_STOPS);
-    if (sLo > 0 && (c.s == null || c.s < sLo)) return false;
-    const vLo = stopMin(f.views, viewStops(c.pl === "tw"));
-    if (vLo > 0) {
+    // Both ends inclusive, so "up to 10k" keeps a channel on exactly 10,000. A channel whose number
+    // we don't have drops out only once a handle is actually off its end.
+    const [sLo, sHi] = stopRange(f.subs, SUBS_STOPS);
+    if ((sLo > 0 || sHi < Infinity) && (c.s == null || c.s < sLo || c.s > sHi)) return false;
+    const [vLo, vHi] = stopRange(f.views, viewStops(c.pl === "tw"));
+    if (vLo > 0 || vHi < Infinity) {
       const v = c.pl === "tw" && c.mvk !== "live" ? null : c.mv;  // a Twitch VOD count isn't live viewers
-      if (v == null || v < vLo) return false;
+      if (v == null || v < vLo || v > vHi) return false;
     }
     // Outlets sit outside the breadth types: every other Type leaves them out, and their own two
     // show only them.
@@ -486,31 +492,52 @@ function draw() {
   const card = (label, value, sub, onclick) => h(onclick ? "button.cr-card.is-link" : "div.cr-card", onclick ? { type: "button", onclick } : null,
     h("div.cr-card-v", value), h("div.cr-card-l", label), sub ? h("div.cr-card-s", sub) : null);
   const setF = (patch) => { Object.assign(st.f, patch); st.shown = PAGE; draw(); };
-  // Size and views: one slider each, a floor. Fixed buckets ("1k-10k") couldn't say "everyone over
-  // 20k", and the view tiers had no stop between Silver's 5k and Gold's 25k, so "10k views or more"
-  // was not a thing you could ask for. Dragging it all the way down is "any", so it needs no reset.
+  // Size and views: one track with two handles each. Fixed buckets ("1k-10k") couldn't say
+  // "everyone over 20k", and the view filter went by the badge tiers, which have no stop between
+  // Silver's 5k and Gold's 25k, so "10k views or more" could not be asked for at all.
+  //
+  // Two range inputs laid over one another on the same track, not stacked one above the other: a
+  // pair of tracks reads as two separate sliders. The inputs themselves let the pointer through, so
+  // only the two thumbs are grabbable and the track underneath is drawn by the wrapper.
   //
   // Dragging must not rebuild the filter row the handle lives in - that would take the handle out
-  // from under the pointer - so it writes the filter, relabels itself, and redraws only the list.
-  function rangeFilter(key, stops, title, unit, any) {
+  // from under the pointer - so it writes the filter, redraws its own track and label, and leaves
+  // the list until the dragging settles.
+  function rangeFilter(key, stops, title, unit, any, floor = false, fmt = undefined) {
     let timer = null;
-    const label = h("span.cr-rangeval", stopLabel(st.f[key], stops, unit, any));
-    const el = h("input.cr-range", { type: "range", min: "0", max: String(stops.length - 1), step: "1",
-      value: String(st.f[key] ?? 0), "aria-label": `${title}: fewest ${unit}` });
+    const last = stops.length - 1;
+    const label = h("span.cr-rangeval", stopLabel(st.f[key], stops, unit, any, fmt));
+    const track = h("div.cr-rangepair");
+    const ends = [];
     const show = () => {
-      label.textContent = stopLabel(st.f[key], stops, unit, any);
-      el.style.setProperty("--cr-at", `${Number(el.value) / (stops.length - 1) * 100}%`);
+      label.textContent = stopLabel(st.f[key], stops, unit, any, fmt);
+      const [a, b] = st.f[key] || anyRange(stops);
+      track.style.setProperty("--cr-a", `${a / last * 100}%`);
+      track.style.setProperty("--cr-b", `${b / last * 100}%`);
+      // Whichever handle sits at an end would otherwise be buried when both meet there.
+      if (ends[1]) { ends[0].style.zIndex = a > last - a ? 3 : 2; ends[1].style.zIndex = a > last - a ? 2 : 3; }
     };
-    el.addEventListener("input", () => {
-      const at = Number(el.value);
-      st.f[key] = at > 0 ? at : null;
+    const apply = (moved) => {
+      let [a, b] = floor ? [Number(ends[0].value), last] : ends.map((el) => Number(el.value));
+      // Push the other handle along rather than refusing to move: dragging past is what people try.
+      if (a > b) { if (moved === 0) b = a; else a = b; ends[0].value = String(a); ends[1].value = String(b); }
+      st.f[key] = a === 0 && b === last ? null : [a, b];
       show();
       st.shown = PAGE;
       clearTimeout(timer);
       timer = setTimeout(drawList, 120);
-    });
+    };
+    const at = st.f[key] || anyRange(stops);
+    for (const [i, name] of floor ? [[0, "least"]] : [[0, `fewest ${unit}`], [1, `most ${unit}`]]) {
+      // The bottom handle stops one short of the top: "at least no limit" means nobody.
+      const el = h("input.cr-range", { type: "range", min: "0", max: String(i === 0 ? last - 1 : last),
+        step: "1", value: String(at[i]), "aria-label": floor ? `${title}, least` : `${title}, ${name}` });
+      el.addEventListener("input", () => apply(i));
+      ends.push(el);
+    }
+    track.append(...ends);
     show();
-    return h("div.cr-rangebox", h("span.cr-label", title), el, label);
+    return h("div.cr-rangebox", h("span.cr-label", title), track, label);
   }
   const cards = h("div.cr-cards",
     card(tw ? "Streamers" : "Creators", num(all.length), `${num(all.filter((c) => c.own).length)} ${tw ? "streamed" : "made a video of"} our games`),
@@ -521,7 +548,7 @@ function draw() {
 
   // Best for one of our games.
   const gamePick = h("div.cr-row", h("span.cr-label", "Best for"),
-    C.chips([["all", "No game (everyone)"], ...ownGames.map(([id, g]) => [String(id), g.n])], st.f.game, (v) => setF({ game: v, fit: v === "all" ? "all" : st.f.fit, sort: v === "all" ? (st.f.sort === "fit" ? "best" : st.f.sort) : "fit" }), "Best creators for a game"));
+    C.chips([["all", "No game (everyone)"], ...ownGames.map(([id, g]) => [String(id), g.n])], st.f.game, (v) => setF({ game: v, fit: v === "all" ? null : st.f.fit, sort: v === "all" ? (st.f.sort === "fit" ? "best" : st.f.sort) : "fit" }), "Best creators for a game"));
 
   // Filters.
   const langs = Object.entries(all.reduce((m, c) => { const l = c.l || "?"; m[l] = (m[l] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]);
@@ -538,7 +565,7 @@ function draw() {
       select("Language", st.f.lang, [["all", "Any"], ...langs.map(([l, n]) => [l, `${LANGS[l] || (l === "?" ? "Not set" : l.toUpperCase())} (${n})`])], "lang"),
       select("Genre", st.f.genre, [["all", "Any"], ...genres.map(([t, n]) => [t, `${d.tags[t]} (${n})`])], "genre"),
       select("Sort", st.f.sort, [...(gameId ? [["fit", "Best fit for the game"]] : []), ["best", "Best overall"], ["views", tw ? "Most viewers" : "Most views per video"], ["subs", tw ? "Most followers" : "Most subscribers"], ["active", "Newest upload"], ["games", "Most games"], ["new", "Newest found"]], "sort")),
-    h("div.cr-row", ...(gameId ? [C.chips(FITS, st.f.fit, (v) => setF({ fit: v }), "Genre fit")] : []),
+    h("div.cr-row", ...(gameId ? [rangeFilter("fit", FIT_STOPS, "Genre fit", "fit", "Any fit", true, (n) => `${n}%`)] : []),
       rangeFilter("subs", SUBS_STOPS, "Size", tw ? "followers" : "subscribers", "Any size"),
       rangeFilter("views", viewStops(tw), tw ? "Live viewers" : "Views per video",
         tw ? "viewers" : "views", tw ? "Any viewers" : "Any views"),
@@ -559,7 +586,8 @@ function draw() {
       for (const c of rows) scored.set(c.id, fit(c, gameId, weights, d.games, today, lookSets(d)));
       const best = Math.max(...rows.map((c) => scored.get(c.id).genre), 1e-9);
       for (const s of scored.values()) s.gshare = s.genre / best * 100;
-      if (st.f.fit !== "all") rows = rows.filter((c) => scored.get(c.id).gshare >= FIT_MIN[st.f.fit]);
+      const [fitMin] = stopRange(st.f.fit, FIT_STOPS);
+      if (fitMin > 0) rows = rows.filter((c) => scored.get(c.id).gshare >= fitMin);
     }
     const overall = (c) => (c.own ? 10 : 0) + overallScore(c, today);  // our games' creators first
     const key = {
@@ -1067,15 +1095,19 @@ const CSS = `
 .crv .cr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0 0 10px; }
 .crv .cr-label { font-weight: 650; font-size: 0.88rem; }
 .crv .cr-rangebox { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; padding: 2px 12px 2px 0; }
-.crv .cr-range { -webkit-appearance: none; appearance: none; width: 150px; height: 16px; background: transparent; cursor: pointer; }
-.crv .cr-range:focus-visible { outline: 2px solid var(--fb-link); outline-offset: 2px; border-radius: 4px; }
-/* Everything from the handle rightwards is what you are keeping. */
-.crv .cr-range::-webkit-slider-runnable-track { height: 4px; border-radius: 999px;
-  background: linear-gradient(to right, var(--fb-line) var(--cr-at, 0%), var(--fb-link) var(--cr-at, 0%)); }
-.crv .cr-range::-moz-range-track { height: 4px; border-radius: 999px;
-  background: linear-gradient(to right, var(--fb-line) var(--cr-at, 0%), var(--fb-link) var(--cr-at, 0%)); }
-.crv .cr-range::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: -5px; border-radius: 50%; background: var(--fb-link); border: none; }
-.crv .cr-range::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--fb-link); border: none; }
+/* One track, drawn here, with the two inputs laid over it. */
+.crv .cr-rangepair { position: relative; width: 160px; height: 18px; flex: none; }
+.crv .cr-rangepair::before, .crv .cr-rangepair::after { content: ""; position: absolute; top: 7px; height: 4px; border-radius: 999px; }
+.crv .cr-rangepair::before { left: 0; right: 0; background: var(--fb-line); }
+.crv .cr-rangepair::after { left: var(--cr-a, 0%); right: calc(100% - var(--cr-b, 100%)); background: var(--fb-link); }
+.crv .cr-range { position: absolute; left: 0; top: 0; width: 100%; height: 18px; margin: 0; -webkit-appearance: none; appearance: none; background: transparent; pointer-events: none; }
+.crv .cr-range::-webkit-slider-runnable-track { height: 18px; background: transparent; }
+.crv .cr-range::-moz-range-track { height: 18px; background: transparent; }
+.crv .cr-range::-webkit-slider-thumb { pointer-events: auto; -webkit-appearance: none; appearance: none; width: 14px; height: 14px; margin-top: 2px; border-radius: 50%; background: var(--fb-link); border: 2px solid var(--fb-card); box-shadow: 0 0 0 1px var(--fb-link); cursor: pointer; }
+.crv .cr-range::-moz-range-thumb { pointer-events: auto; width: 14px; height: 14px; border-radius: 50%; background: var(--fb-link); border: 2px solid var(--fb-card); box-shadow: 0 0 0 1px var(--fb-link); cursor: pointer; }
+.crv .cr-range:focus-visible { outline: none; }
+.crv .cr-range:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--fb-link); }
+.crv .cr-range:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(--fb-link); }
 .crv .cr-rangeval { font-size: 0.85rem; font-weight: 650; color: var(--fb-ink); font-variant-numeric: tabular-nums; min-width: 9em; }
 .crv .cr-filters { background: var(--fb-card); border: 1px solid var(--fb-line); border-radius: 12px; padding: 12px 12px 2px; margin: 0 0 12px; }
 .crv .cr-input { font: inherit; font-size: 0.9rem; color: var(--fb-ink); background: var(--fb-card-2); border: 1px solid var(--fb-line); border-radius: 8px; padding: 6px 10px; flex: 1 1 220px; max-width: 320px; min-width: 0; }

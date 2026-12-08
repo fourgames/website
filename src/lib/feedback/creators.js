@@ -64,7 +64,9 @@ const viewStops = (tw) => VIEW_STOPS[tw ? "tw" : "yt"];
 // Genre fit runs 0-100, as a share of the best fit on the list, so its slider is simply per cent in
 // fives. Both handles, like the other two: the top one is for working through the list a band at a
 // time without the ones already seen.
-const FIT_STOPS = [...Array.from({ length: 20 }, (_, i) => i * 5), Infinity];
+// Fit and Look are percentages, so their slider steps 1% at a time: the useful cuts are not round
+// (12% fit, 75% look), and a 5% step cannot express them.
+const FIT_STOPS = [...Array.from({ length: 101 }, (_, i) => i), Infinity];
 // Views tiers: typical views per video (YouTube) or typical live viewers (Twitch), lowest first.
 export const TIERS = ["bronze", "silver", "gold", "diamond"];
 const TIER_NAME = { bronze: "Bronze", silver: "Silver", gold: "Gold", diamond: "Diamond" };
@@ -591,7 +593,7 @@ function draw() {
     ...select("Active", st.f.active, [["all", "Any"], ["active", "Active (30 days)"], ["quiet", "Quiet (30\u201390 days)"], ["inactive", "Inactive (90+ days)"], ["unknown", "Not known yet"]], "active"),
     ...select("Language", st.f.lang, [["all", "Any"], ...langs.map(([l, n]) => [l, `${LANGS[l] || (l === "?" ? "Not set" : l.toUpperCase())} (${n})`])], "lang"),
     ...select("Genre", st.f.genre, [["all", "Any"], ...genres.map(([t, n]) => [t, `${d.tags[t]} (${n})`])], "genre"),
-    ...(gameId ? rangeFilter("fit", FIT_STOPS, "Fit", "fit", "Any fit", (n) => `${n}%`) : []),
+    ...(gameId ? rangeFilter("fit", FIT_STOPS, "Genre fit", "genre fit", "Any genre fit", (n) => `${n}%`) : []),
     ...(gameId ? rangeFilter("look", FIT_STOPS, "Look", "like this game", "Any look", (n) => `${n}%`) : []),
     ...rangeFilter("subs", SUBS_STOPS, tw ? "Followers" : "Size", tw ? "followers" : "subscribers", "Any size"),
     ...rangeFilter("views", viewStops(tw), tw ? "Viewers" : "Views", tw ? "viewers" : "views", tw ? "Any viewers" : "Any views"),

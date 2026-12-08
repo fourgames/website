@@ -29,7 +29,6 @@ const pressSocials = PRESS_SOCIALS.map((label) => SOCIALS.find((s) => s.label ==
 const facts = [
 	{ label: t("press.facts.studio"), value: SITE.name },
 	{ label: t("press.facts.basedIn"), value: t("press.sweden") },
-	{ label: t("press.facts.founded"), value: "2023" },
 	{ label: t("press.facts.website"), links: [{ label: SITE.url.replace(/^https:\/\//, ""), href: SITE.url }] },
 	{ label: t("press.facts.contact"), links: contact },
 	{ label: t("press.facts.social"), links: pressSocials.map((s) => ({ label: s.label, href: s.href })) },

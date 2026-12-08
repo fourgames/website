@@ -352,7 +352,6 @@ export default {
 			developer: "開発",
 			publisher: "パブリッシャー",
 			basedIn: "所在地",
-			founded: "設立",
 			website: "ウェブサイト",
 			contact: "プレス窓口",
 			contactForm: "メッセージフォーム",
@@ -415,6 +414,10 @@ export default {
 				language: "言語",
 				languageCount: "{n}言語",
 				localized: "ローカライズ版",
+			},
+			gifs: {
+				title: "GIF",
+				description: "{name}の短いループ動画。投稿や記事に自由にお使いください。",
 			},
 			cutouts: {
 				title: "切り抜き素材",

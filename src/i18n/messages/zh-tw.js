@@ -345,7 +345,6 @@ export default {
 			developer: "開發商",
 			publisher: "發行商",
 			basedIn: "所在地",
-			founded: "成立時間",
 			website: "網站",
 			contact: "媒體聯繫",
 			contactForm: "留言表單",
@@ -408,6 +407,10 @@ export default {
 				language: "語言",
 				languageCount: "{n} 種語言",
 				localized: "在地化版本",
+			},
+			gifs: {
+				title: "GIF",
+				description: "{name} 的短循環動圖，發文與報導都可自由使用。",
 			},
 			cutouts: {
 				title: "去背素材",

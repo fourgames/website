@@ -349,7 +349,6 @@ export default {
 			developer: "Developer",
 			publisher: "Publisher",
 			basedIn: "Based in",
-			founded: "Founded",
 			website: "Website",
 			contact: "Press contact",
 			contactForm: "Message form",
@@ -412,6 +411,10 @@ export default {
 				language: "Language",
 				languageCount: "{n} languages",
 				localized: "Localized",
+			},
+			gifs: {
+				title: "GIFs",
+				description: "Short loops from {name}, free to use in posts and articles.",
 			},
 			cutouts: {
 				title: "Cut-outs",

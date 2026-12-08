@@ -344,7 +344,6 @@ export default {
 			developer: "开发商",
 			publisher: "发行商",
 			basedIn: "所在地",
-			founded: "成立时间",
 			website: "网站",
 			contact: "媒体联系",
 			contactForm: "留言表单",
@@ -407,6 +406,10 @@ export default {
 				language: "语言",
 				languageCount: "{n} 种语言",
 				localized: "本地化版本",
+			},
+			gifs: {
+				title: "GIF",
+				description: "{name} 的短循环动图，发帖和报道都可自由使用。",
 			},
 			cutouts: {
 				title: "透明背景素材",

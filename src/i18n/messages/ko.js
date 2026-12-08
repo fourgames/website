@@ -349,7 +349,6 @@ export default {
 			developer: "개발사",
 			publisher: "배급사",
 			basedIn: "소재지",
-			founded: "설립",
 			website: "웹사이트",
 			contact: "언론 문의",
 			contactForm: "메시지 양식",
@@ -412,6 +411,10 @@ export default {
 				language: "언어",
 				languageCount: "{n}개 언어",
 				localized: "현지화",
+			},
+			gifs: {
+				title: "GIF",
+				description: "{name}의 짧은 반복 영상. 게시물과 기사에 자유롭게 쓰세요.",
 			},
 			cutouts: {
 				title: "컷아웃",

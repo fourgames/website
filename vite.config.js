@@ -20,5 +20,8 @@ export default defineConfig({
 	build: {
 		// One CSS file, so the prerender step can inline it into every page.
 		cssCodeSplit: false,
+		// Press assets stay real files, however small. They are offered as downloads, and a download
+		// link pointing at an inlined data: URI is handled inconsistently across browsers.
+		assetsInlineLimit: (filePath) => (filePath.includes("/assets/press/") ? false : undefined),
 	},
 });

@@ -74,16 +74,19 @@ function withoutShortDescription(sections, short) {
 		.filter((section) => section.paragraphs.length);
 }
 
-// Cut-outs: characters, vehicles and props on a transparent background, so a creator can scale and
-// crop them into a thumbnail of their own instead of being handed one. Steam has no slot for these,
-// so they live in the repo: drop a file in src/assets/press/<slug>/ and it appears on that game's
-// kit page, no manifest to keep in step. A leading number orders them and is dropped from the
-// label; the rest of the file name is the label.
+// Press assets that Steam has no slot for, kept in the repo rather than in a manifest: drop a file
+// in src/assets/press/<slug>/ and it appears on that game's kit page. Sorted by file name, so a
+// leading number orders them; that number is dropped from the label and the rest of the name is it.
+//
+// Cut-outs are characters, vehicles and props on a transparent background, so a creator can scale
+// and crop them into a thumbnail of their own instead of being handed one. GIFs are short loops for
+// posts and articles. They share the folder and are told apart by extension.
 const CUTOUT_FILES = import.meta.glob("../assets/press/*/*.{png,webp,avif}", { eager: true, query: "?url", import: "default" });
+const GIF_FILES = import.meta.glob("../assets/press/*/*.gif", { eager: true, query: "?url", import: "default" });
 
-function pressCutouts(slug) {
+function pressFiles(files, slug) {
 	const prefix = `../assets/press/${slug}/`;
-	return Object.entries(CUTOUT_FILES)
+	return Object.entries(files)
 		.filter(([path]) => path.startsWith(prefix))
 		.sort(([a], [b]) => a.localeCompare(b))
 		.map(([path, url]) => {
@@ -138,7 +141,8 @@ export function getPressGame(slug, i18n = defaultI18n) {
 		releaseText,
 		priceText: price,
 		features,
-		cutouts: pressCutouts(slug),
+		cutouts: pressFiles(CUTOUT_FILES, slug),
+		gifs: pressFiles(GIF_FILES, slug),
 		// The rest of "About this game", after the short description (game.description).
 		about,
 		movies: (live.movies ?? []).filter((m) => m.thumbnail || m.mp4 || m.webm || m.hls),

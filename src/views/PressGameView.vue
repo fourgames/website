@@ -62,6 +62,7 @@ const kit = computed(() => {
 		// order the one we chase reads them.
 		game.artLanguages.length && "art",
 		game.cutouts.length && "cutouts",
+		game.gifs.length && "gifs",
 		game.screenshots.length && "screenshots",
 		game.features.length && "features",
 		"monetization",
@@ -260,6 +261,30 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 								class="block aspect-capsule overflow-hidden bg-dark p-2 [background-image:repeating-conic-gradient(rgb(255_255_255/0.06)_0_25%,transparent_0_50%)] [background-size:20px_20px]"
 							>
 								<img :src="item.url" :alt="item.label" loading="lazy" decoding="async" class="size-full object-contain" />
+							</span>
+							<span class="flex flex-col gap-0.5 p-4 text-sm">
+								<span class="font-semibold">{{ item.label }}</span>
+								<span class="text-date">{{ item.kind }}</span>
+							</span>
+						</article>
+					</a>
+				</li>
+			</ul>
+		</Section>
+
+		<Section
+			v-if="kit.game.gifs.length"
+			id="gifs"
+			:tone="tone('gifs')"
+			:title="t('press.game.gifs.title')"
+			:description="t('press.game.gifs.description', { name: kit.game.name })"
+		>
+			<ul class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
+				<li v-for="item in kit.game.gifs" :key="item.file">
+					<a :href="item.url" :download="item.file" class="group block h-full">
+						<article class="card card-hover flex h-full flex-col overflow-hidden">
+							<span class="block aspect-video overflow-hidden bg-dark">
+								<img :src="item.url" :alt="item.label" loading="lazy" decoding="async" class="size-full object-cover" />
 							</span>
 							<span class="flex flex-col gap-0.5 p-4 text-sm">
 								<span class="font-semibold">{{ item.label }}</span>

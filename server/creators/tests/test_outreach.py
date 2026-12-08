@@ -2,6 +2,7 @@
 
 from html import escape
 import smtplib
+import sqlite3
 from datetime import datetime
 from email.message import EmailMessage
 from zoneinfo import ZoneInfo
@@ -10,6 +11,8 @@ import pytest
 
 from creators import outreach
 from creators.send import Sender, Settings, own_words
+
+from .test_creators import steam_db  # noqa: F401 - the fixture
 
 STOCKHOLM = ZoneInfo("Europe/Stockholm")
 # Tuesday 2026-11-10 10:00 in Stockholm: a sending hour on a weekday.
@@ -55,7 +58,10 @@ def test_draft_fills_in_each_message_and_skips_the_unusable(store):
     assert a["subject"] == "Pomo Valley for Alpha Plays?"
     assert "I saw your Our Old Game video" in a["body"]  # ours first
     assert "https://press.fourgames.se/pomo-valley" in a["body"]
-    assert "https://store.steampowered.com/app/1/" in a["body"] and a["body"].endswith(outreach.OPT_OUT_LINE + "\n\nDanny") is False and outreach.OPT_OUT_LINE in a["body"]
+    # Nothing is appended after the sign-off: no opt-out sentence by default, so the body is the body
+    # that was written. The way to say no is the List-Unsubscribe header (asserted further down).
+    assert "https://store.steampowered.com/app/1/" in a["body"] and a["body"].rstrip().endswith("Danny")
+    assert outreach.SUGGESTED_OPT_OUT not in a["body"] and "unsubscribe" not in a["body"].lower()
     with pytest.raises(outreach.OutreachError):
         make(store, {**SPEC, "from_email": "nope"})
     with pytest.raises(outreach.OutreachError):
@@ -186,9 +192,10 @@ def test_designed_email(store):
     assert mail.is_multipart() and mail.get_body(("plain",)) and mail.get_body(("html",))
     html = mail.get_body(("html",)).get_content()
     assert "https://store.steampowered.com/app/1/" in html and "header.jpg" in html
-    # The opt-out line itself, whatever it says: a message must always carry a way to say no.
-    # Escaped, because the HTML version escapes it (the apostrophe becomes &#x27;).
-    assert escape(outreach.OPT_OUT_LINE) in html and "<script" not in html
+    # The HTML version is the same words as the plain text, escaped, with nothing added: no opt-out
+    # footer (the header carries that) and no script.
+    assert escape("Pomo Valley") in html and "<script" not in html
+    assert outreach.SUGGESTED_OPT_OUT not in html and escape(outreach.SUGGESTED_OPT_OUT) not in html
     designed = outreach.html_body("Hi A,\n\nSteam: https://store.steampowered.com/app/9/\n\nKey: https://discord.gg/x\n\nBest,\nDanny\nFour Games\n\n--\nreply no",
                                   image="https://x/y.gif", steam="https://store.steampowered.com/app/9/", from_name="D")
     assert designed.index("https://x/y.gif") < designed.index("Key:")  # the GIF after the second paragraph
@@ -206,11 +213,30 @@ def test_what_counts_as_no():
         assert not OPT_OUT.search(text), text
 
 
-def test_opt_out_goes_above_the_sign_off():
-    body = outreach.with_opt_out("Hi A,\n\nAbout the game.\n\nThanks for reading,\nDanny")
-    assert body.endswith(outreach.OPT_OUT_LINE + "\n\nThanks for reading,\nDanny")
-    assert outreach.with_opt_out(body) == body  # not twice
-    assert outreach.with_opt_out("One line only").endswith(outreach.OPT_OUT_LINE)
+def test_pitch_comes_from_the_store_text_and_is_refused_when_missing(store, steam_db):  # noqa: F811
+    """{pitch} is the game's own Steam short description, so the template holds no bracket for a human
+    to fill in. With nothing to fill it from, the draft is refused rather than sent with a gap."""
+    db = sqlite3.connect(steam_db)
+    long_one = "A paragraph. " + "Then much more about it, at length. " * 12
+    db.execute("UPDATE apps SET short_description = ? WHERE appid = 1", ("Grow a valley. Nothing can die.",))
+    db.execute("UPDATE apps SET short_description = ? WHERE appid = 2", (long_one,))
+    db.commit()
+    db.close()
+    assert outreach.pitch_for(steam_db, 1) == "Grow a valley. Nothing can die."
+    assert outreach.pitch_for(steam_db, 2) == "A paragraph."  # too long for a pitch: first sentence
+    assert outreach.pitch_for(steam_db, 3) == "" and outreach.pitch_for(None, 1) == ""
+    with pytest.raises(outreach.OutreachError):  # no description for the game, so no silent gap
+        make(store, {**SPEC, "body": SPEC["body"].replace("{game}:", "{game}: {pitch}")})
+
+
+def test_opt_out_line_only_when_a_campaign_asks_for_one():
+    written = "Hi A,\n\nAbout the game.\n\nThanks for reading,\nDanny"
+    assert outreach.with_opt_out(written) == written  # the default: no line, body untouched
+    line = outreach.SUGGESTED_OPT_OUT
+    body = outreach.with_opt_out(written, line)
+    assert body.endswith(line + "\n\nThanks for reading,\nDanny")  # above the sign-off, not under it
+    assert outreach.with_opt_out(body, line) == body  # not twice
+    assert outreach.with_opt_out("One line only", line).endswith(line)
 
 
 def test_safety_brake(store):
@@ -274,8 +300,9 @@ def test_each_person_gets_their_language(store):
     assert msgs["UCa"]["language"] == "de" and msgs["UCa"]["subject"] == "Pomo-Tal für Alpha Plays?"
     assert "https://store.steampowered.com/app/1/" in msgs["UCa"]["body"] and "?l=" not in msgs["UCa"]["body"]
     assert msgs["UCa"]["body"].startswith("Hallo Alpha Plays") and "Wenn du solche E-Mails" in msgs["UCa"]["body"]
-    assert outreach.OPT_OUT_LINE not in msgs["UCa"]["body"]
-    assert msgs["UCc"]["language"] == "en" and outreach.OPT_OUT_LINE in msgs["UCc"]["body"]  # no Japanese: English
+    # German asked for a line, so German gets it; English asked for none, so English has none.
+    assert msgs["UCc"]["language"] == "en"  # no Japanese translation: English
+    assert "sag es einfach" not in msgs["UCc"]["body"] and outreach.SUGGESTED_OPT_OUT not in msgs["UCc"]["body"]
     with pytest.raises(outreach.OutreachError):  # a translation that drops a placeholder or link is refused
         make(store, {**SPEC, "recipients": ["UCb"], "translations": {"de": {**de, "body": "Hallo {name}"}}})
 

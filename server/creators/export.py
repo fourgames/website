@@ -160,10 +160,14 @@ def build(store: Store, steam_db: str, own: set[int], now: float, daily_units: i
             ids = sorted(appids)
             for start in range(0, len(ids), 500):
                 chunk = ids[start:start + 500]
-                for r in steam.execute(f"SELECT appid, name, tags, reviews FROM apps WHERE appid IN ({','.join('?' * len(chunk))})",
+                for r in steam.execute(f"SELECT appid, name, tags, reviews, short_description FROM apps WHERE appid IN ({','.join('?' * len(chunk))})",
                                        chunk):
                     full = [int(t) for t in _json(r["tags"]) if str(t).isdigit()]
                     g = {"n": r["name"], "t": full[:TOP_TAGS], "r": r["reviews"] or 0, "own": r["appid"] in own}
+                    # Only ours, and only ours: it fills {pitch} in the email preview (outreach.pitch_for
+                    # reads the same column), and 34,000 other games' descriptions would bloat the file.
+                    if r["appid"] in own and (about := (r["short_description"] or "").strip()):
+                        g["d"] = about[:300]
                     if (side := look_of(full, look)) is not None:
                         g["lk"] = side
                     games[r["appid"]] = g

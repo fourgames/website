@@ -732,14 +732,15 @@ function draw() {
       const closest = gameId && sample.g.length
         ? [...sample.g].sort((x, y) => gameMatch(d.games[y[0]], weights) - gameMatch(d.games[x[0]], weights))[0] : sample.g[0];
       const { subject, body } = previewEmail(TEMPLATES[tw ? "streamers" : "creators"], {
-        name: sample.t, game: gameId ? shortName(d.games[gameId]?.n || "") : "", theirGame: closest && d.games[closest[0]]?.n });
+        name: sample.t, game: gameId ? shortName(d.games[gameId]?.n || "") : "", theirGame: closest && d.games[closest[0]]?.n,
+        pitch: gameId ? d.games[gameId]?.d : null });
       return h("details.cr-mailprev",
         h("summary", "What the email looks like", h("span.cr-muted", " · filled in for the first creator on this list")),
         h("div.cr-preview",
           h("div.cr-muted", `To ${greetingName(sample.t)} <${trust.get(sample.id)?.addr || "their address"}> · from ${SENDER.name} <${SENDER.email}>`),
           h("div", h("b", subject)),
           h("pre.cr-body", body),
-          h("p.cr-muted", "{key} becomes a real Steam key when it is sent. Each person gets their own copy, in their language where we have the translation, and the last line is always a way to say no.")));
+          h("p.cr-muted", "{key} becomes a real Steam key when it is sent, and {pitch} is the game's own Steam description. Each person gets their own copy, in their language where we have the translation. The way to say no is the List-Unsubscribe header every message carries, which is what Gmail and Outlook read - so the body says nothing about it and reads like one person writing to one person.")));
     })() : null;
     list.replaceChildren(...[head, mail, rows.length ? h("div.cr-scroll", table) : h("p.empty", `No ${who}s match these filters.`), more].filter(Boolean));
   }
@@ -955,28 +956,38 @@ const TEMPLATES = {
   // Short, one thing to do (play it: the key is right there), plain text by default. {key} is a Steam
   // key from the key bot's pool, put in when the email is sent.
   //
-  // Two things the first draft got wrong. "with no marketing budget" was asking for sympathy, and a
-  // 23-year-old solo developer has already said it. And "You played {their_game}" named whatever
-  // game of theirs matched ours best, which for a variety channel is one video from months ago they
-  // may barely remember - it read as a stranger reciting your history rather than as a reason. The
-  // field is still there to be typed in where it is genuinely true; it is not in the default.
+  // Three things the first draft got wrong. "with no marketing budget" was asking for sympathy, and a
+  // 23-year-old solo developer has already said it. "You played {their_game}" named whatever game of
+  // theirs matched ours best, which for a variety channel is one video from months ago they may barely
+  // remember - it read as a stranger reciting your history rather than as a reason (the field is still
+  // there to type in where it is genuinely true; it is not in the default). And "[what you do in it,
+  // in one simple sentence]" was a bracket waiting to be shipped as a bracket: {pitch} is the game's
+  // own Steam short description, already written for someone deciding in five seconds.
+  //
+  // It is short on purpose. SplatterCat, asked how to pitch him, said to "keep the emails brief" and
+  // that with a long one he finds himself "just scanning for the requisite links/materials" - the
+  // trailer and the key art do the selling, so the email's job is to get out of their way.
   creators: {
     subject: "Steam key for {game}",
-    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: [what you do in it, in one simple sentence].\n\nSteam: {steam}\nPress kit: {press}\n\nFree key: {key}\n\nThanks,\nDanny\nFour Games",
+    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch}\n\nSteam: {steam}\nPress kit: {press}\n\nFree key: {key}\n\nThanks,\nDanny\nFour Games",
   },
   streamers: {
     subject: "Steam key for {game}",
-    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: [what you do in it, in one simple sentence]. It could be fun on stream.\n\nSteam: {steam}\nPress kit: {press}\n\nFree key: {key}\n\nThanks,\nDanny\nFour Games",
+    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch} It could be fun on stream.\n\nSteam: {steam}\nPress kit: {press}\n\nFree key: {key}\n\nThanks,\nDanny\nFour Games",
   },
   press: {
     subject: "{game}: [the news, in a few words]",
-    body: "Hi {name} team,\n\n[The news in one simple sentence, with the date.]\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: [what you do in it, in one simple sentence].\n\nSteam: {steam}\nPress kit (screenshots, trailer, logo): {press}\n\nFor a key, join https://discord.fourgames.se and type /request type:press.\n\nThanks,\nDanny\nFour Games",
+    body: "Hi {name} team,\n\n[The news in one simple sentence, with the date.]\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch}\n\nSteam: {steam}\nPress kit (screenshots, trailer, logo): {press}\n\nFor a key, join https://discord.fourgames.se and type /request type:press.\n\nThanks,\nDanny\nFour Games",
   },
 };
 // What one of these emails actually looks like, built the same way the server builds it
 // (outreach.py: greeting_name, render, with_opt_out), so the page can show it without a draft
 // existing. Kept beside TEMPLATES so the two are changed together.
-const OPT_OUT_LINE = "Not for you? Say so and I won't write again.";
+// No opt-out sentence in the body. What mailbox providers read is the List-Unsubscribe header, which
+// send.py puts on every message; a sentence does nothing for them and makes an email written to one
+// person read like a mailing list. A campaign can still ask for one (outreach.py: "opt_out").
+const OPT_OUT_LINE = "";
+export const SUGGESTED_OPT_OUT = "Not for you? Say so and I won't write again.";
 const NAME_SPLIT = /\s[|\u2013\u2014-]\s/;
 const NAME_TAIL = /\s*(official|tv|yt|channel|gaming)$/i;
 // The channel name as it reads after "Hi": without a tagline after " | " or " - ", and without a
@@ -987,10 +998,11 @@ export function greetingName(name) {
   const short = head.replace(NAME_TAIL, "").replace(/^[\s\u2013\u2014|,.-]+|[\s\u2013\u2014|,.-]+$/g, "").trim();
   return short || head || whole;
 }
-// The opt-out line is required - an easy way to say no - and goes above the sign-off so it does not
-// read like a mass mailing. Skipped when the message already says how to opt out.
+// An opt-out line, when a campaign asks for one, goes above the sign-off rather than under it, so it
+// does not read like a mass mailing. No line (the default) leaves the body as it was written.
 export function withOptOut(body, line = OPT_OUT_LINE) {
   const text = body.replace(/\s+$/, ""), low = text.toLowerCase();
+  if (!line) return text;
   if (low.includes(line.toLowerCase()) || low.includes("email again") || low.includes("unsubscribe")) return text;
   const paras = text.split("\n\n"), last = paras[paras.length - 1];
   if (paras.length > 1 && last.includes("\n") && last.length < 80) {
@@ -998,11 +1010,12 @@ export function withOptOut(body, line = OPT_OUT_LINE) {
   }
   return `${text}\n\n${line}`;
 }
-export function previewEmail(template, { name, game, theirGame }) {
+export function previewEmail(template, { name, game, theirGame, pitch }) {
   const fields = {
     name: greetingName(name) || "there",
     game: game || "the game",
     their_game: theirGame || "one of their games",
+    pitch: pitch || "[what you do in it, in one simple sentence]",
     key: "{key}",
     steam: "https://store.steampowered.com/app/...",
     press: `https://press.fourgames.se/${(game || "game").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
@@ -1211,7 +1224,7 @@ function formView(d, contacted) {
     input("Subject", "subject"),
     area("Message", "body", 14),
     translateView(f, people, leftover),
-    h("p.cr-muted", "{name} = the channel or outlet, {game}, {steam} = the store link (with this campaign's UTM tags, for Steamworks' UTM report), {press} = the game's press page, {their_game} = a game the creator made a video of, {key} = a Steam key from the key bot (taken when the email is sent; the game needs its Steam app id in the bot and enough keys to approve). Replace the [bracketed] parts. Keep it short and simple (creators skim, and many read English as a second language), and true. The game's GIF goes in after the second paragraph, and an opt-out line at the end."),
+    h("p.cr-muted", "{name} = the channel or outlet, {game}, {steam} = the store link (with this campaign's UTM tags, for Steamworks' UTM report), {press} = the game's press page, {their_game} = a game the creator made a video of, {pitch} = the game's own Steam short description, {key} = a Steam key from the key bot (taken when the email is sent; the game needs its Steam app id in the bot and enough keys to approve). Replace the [bracketed] parts. Keep it short and simple (creators skim, and many read English as a second language), and true. The game's GIF goes in after the second paragraph; the way to say no is the List-Unsubscribe header, not a line in the body."),
     h("div.cr-row", h("button.btn.primary", { type: "button", disabled: ot.busy || !people.length, onclick: create }, ot.busy ? "Saving…" : `Save draft for ${people.length === 1 ? "1 person" : `${num(people.length)} people`}`),
       h("span.cr-muted", "Nothing is sent until you approve the draft.")),
     people.length ? h("details", h("summary.cr-muted", `Who's in (${people.length})`), h("p.cr-muted", people.slice(0, 200).map((p) => p.label).join(", "))) : null);

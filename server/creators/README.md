@@ -119,9 +119,13 @@ Short one-to-one emails to the creators and press on the lists, in small daily d
 
 1. **Draft** on the dashboard (Creators page, **Outreach**): a game, recipients (the best creators
    for it, or press filtered by country/language), a from name and address, a subject and a short
-   body with `{name}`, `{game}`, `{steam}`, `{their_game}`. Each recipient gets their own filled-in
-   message (`outreach.py`); addresses that opted out, bounced or were emailed in the last 90 days are
-   left out, and an opt-out line is added if the body has none. `{their_game}` is the game they
+   body with `{name}`, `{game}`, `{steam}`, `{their_game}`, `{pitch}`. Each recipient gets their own
+   filled-in message (`outreach.py`); addresses that opted out, bounced or were emailed in the last 90
+   days are left out. `{pitch}` is the game's Steam short description, so no bracket is left in the
+   template for a human to fill in; a body that asks for it when the game has none is refused rather
+   than sent with a gap. There is no opt-out sentence in the body: the `List-Unsubscribe` header (step
+   3) is what mailbox providers read, and a sentence only makes a one-to-one email read like a mailing
+   list - a campaign that wants one can still set `opt_out`. `{their_game}` is the game they
    covered that's most like this one (Steam tags), then the one with most videos. `{steam}` carries
    UTM tags (`?utm_source=creators|streamers|press&utm_campaign=outreach-<id>`), so Steamworks' UTM
    report (Marketing & Visibility → UTM Analytics) shows each campaign's visits and wishlists. UTM
@@ -130,7 +134,9 @@ Short one-to-one emails to the creators and press on the lists, in small daily d
 3. **Sending** (`send.py`, `creators-send.timer` every 15 minutes): weekdays in `SEND_HOURS` in the
    recipient's own time zone (`zones.py`: their channel's or outlet's country, else their language,
    else `TIMEZONE`), at most `DAILY_MAX` a day across campaigns (and each campaign's own limit),
-   spread over the day, through the Strato mailbox with SMTP. Each email has a `List-Unsubscribe` header.
+   spread over the day, through the Strato mailbox with SMTP. Every email carries a `List-Unsubscribe`
+   header (`mailto:` the sender, subject `unsubscribe`): the way to say no, and part of what keeps the
+   domain out of the spam folders, along with SPF, DKIM and DMARC.
 4. **Replies** (same run, IMAP, read only): a reply marks the message replied; "no", "not
    interested", "unsubscribe"... mark it opted out and the address is never emailed again; bounces
    too. The dashboard shows each campaign's counts and every message's status.

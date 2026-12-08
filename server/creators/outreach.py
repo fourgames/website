@@ -12,13 +12,14 @@ How it works:
 Rules that always hold, whatever a campaign says:
   - Never to an address that opted out or bounced (the suppress table), ever again.
   - Never twice to the same address within RECONTACT_DAYS, across all campaigns.
-  - Every email says how to opt out (a line before the sign-off: reply and say so), and carries a List-Unsubscribe header.
+  - Every email carries a List-Unsubscribe header (send.py), so there is always a way to say no.
 
 Placeholders in the subject and body: {name} (a creator's first name when we're sure of it, see
 first_name(); else the channel; for press the outlet), {game}, {steam} (the store
 link with this campaign's UTM tags, see steam_link()), {press} (the game's press page on
 press.fourgames.se), {their_game} (for a creator: the game they covered that is most like the
-campaign's game, by Steam tags; for press: empty), {key} (a Steam key for the game from the key bot's pool, put in when the email is
+campaign's game, by Steam tags; for press: empty), {pitch} (what you do in the game, in the
+store's own words: its Steam short description), {key} (a Steam key for the game from the key bot's pool, put in when the email is
 sent; see keys.py). Anything else is written as it is.
 
 This module is the database side, used by send.py and by the game-data server's admin routes
@@ -45,8 +46,15 @@ MAX_SUBJECT = 150
 MAX_BODY = 5000
 STATUSES = ("draft", "approved", "paused", "done")
 EMAIL = re.compile(r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
-FIELD = re.compile(r"\{(name|game|steam|press|their_game|key)\}")
-OPT_OUT_LINE = "Not for you? Say so and I won't write again."
+FIELD = re.compile(r"\{(name|game|steam|press|their_game|pitch|key)\}")
+# How to say no. Mailbox providers read the List-Unsubscribe header (send.py sets it on every
+# message), and that header - with SPF, DKIM and DMARC - is what actually keeps the domain out of the
+# spam folders. A sentence in the body does nothing for them, and it makes an email written to one
+# person read like a mailing list, which was the whole thing we were trying not to look like. So: no
+# line by default. A campaign, or one language's translation, can still ask for one with
+# "opt_out": "..." - SUGGESTED_OPT_OUT is the wording if it is ever wanted back.
+OPT_OUT_LINE = ""
+SUGGESTED_OPT_OUT = "Not for you? Say so and I won't write again."
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS outreach_campaigns (
@@ -257,10 +265,40 @@ def render(template: str, fields: dict[str, str]) -> str:
     return FIELD.sub(lambda m: fields.get(m.group(1), ""), template)
 
 
+def pitch_for(steam_db: str | None, appid: int | None) -> str:
+    """What you do in the game, in the store's own words: its Steam short description. That text is
+    already the one or two sentences tuned for someone deciding in five seconds, so there is no reason
+    to leave a "[what you do in it]" bracket in the template for a human to fill in - a bracket left in
+    a template is a bracket that eventually goes out to 250 strangers. Empty if the collector's
+    database has nothing for this game; draft() then refuses rather than sending a colon and a full stop.
+    """
+    if not appid or not steam_db:
+        return ""
+    import sqlite3
+    from .games import connect
+    try:
+        db = connect(steam_db)
+    except sqlite3.Error:
+        return ""
+    try:
+        row = db.execute("SELECT short_description FROM apps WHERE appid = ?", (appid,)).fetchone()
+    except sqlite3.Error:
+        return ""
+    finally:
+        db.close()
+    text = re.sub(r"\s+", " ", (row["short_description"] if row else "") or "").strip()
+    if len(text) > 300:  # long ones are a paragraph, not a pitch: first sentence only
+        text = re.split(r"(?<=[.!?])\s", text)[0]
+    return text[:300].rstrip()
+
+
 def with_opt_out(body: str, line: str = OPT_OUT_LINE) -> str:
     """Adds the opt-out line in the sender's own words (and language), before the sign-off ("Thanks,\nDanny"),
-    unless the body already says how to opt out. Required (an easy way to say no) without reading like a mass mailing."""
+    unless the body already says how to opt out. No line (the default) leaves the body alone: the way to
+    say no is the List-Unsubscribe header, and a reply, which every one of these emails invites anyway."""
     body = body.rstrip()
+    if not line:
+        return body
     low = body.lower()
     if (line.lower() in low or "email again" in low or "email you again" in low or "write again" in low
             or "reply \"no\"" in low or "unsubscribe" in low):
@@ -300,7 +338,7 @@ def check_translations(spec_translations, subject: str, body: str) -> dict[str, 
         have = sorted(set(FIELD.findall(sub + bod)) | set(_URL.findall(bod)))
         if have != want:
             raise OutreachError(f"the {lang} translation must keep the same placeholders and links as the English")
-        out[code] = {"subject": sub, "body": bod, "opt_out": opt or OPT_OUT_LINE, "game": game_local, "steam_l": steam_l}
+        out[code] = {"subject": sub, "body": bod, "opt_out": opt, "game": game_local, "steam_l": steam_l}
     return out
 
 
@@ -543,11 +581,14 @@ def create_campaign(store: Store, spec: dict[str, Any], game_names: dict[int, st
         steam = steam_link(appid, campaign, audience)
         tags: dict[int, list[int]] = {}
         meta: set[int] = set()
+        import os
+        from .config import DEFAULT_STEAM_DB
+        db_path = steam_db or os.environ.get("STEAM_DB", "").strip() or DEFAULT_STEAM_DB
         if audience != "press":
-            import os
-            from .config import DEFAULT_STEAM_DB
-            tags, meta, _, _, _ = load_steam(steam_db or os.environ.get("STEAM_DB", "").strip() or DEFAULT_STEAM_DB,
-                                       set(game_names) | ({appid} if appid else set()))
+            tags, meta, _, _, _ = load_steam(db_path, set(game_names) | ({appid} if appid else set()))
+        pitch = pitch_for(db_path, appid)
+        if "pitch" in set(FIELD.findall(subject + body)) and not pitch:
+            raise OutreachError("no Steam short description for this game: write the sentence instead of {pitch}")
         seen: set[str] = set()
         for target in dict.fromkeys(ids):
             who = (_press(store, target) if audience == "press" else
@@ -564,7 +605,7 @@ def create_campaign(store: Store, spec: dict[str, Any], game_names: dict[int, st
                               appid, own, tags, meta)
             their = game if pick is not None and pick == appid else game_names.get(pick, "") if pick is not None else ""
             known = None if audience == "press" else first_name(store, who["email"])  # press: "Hi {name} team"
-            fields = {"name": known[0] if known else greeting_name(who["name"]), "game": game, "key": K.PLACEHOLDER, "steam": steam, "their_game": their,
+            fields = {"name": known[0] if known else greeting_name(who["name"]), "game": game, "key": K.PLACEHOLDER, "steam": steam, "their_game": their, "pitch": pitch,
                       "press": f"https://press.fourgames.se/{re.sub(r'[^a-z0-9]+', '-', game.lower()).strip('-')}"}
             t = translations.get(who.get("lang") or "")
             lang = who.get("lang") if t else "en"

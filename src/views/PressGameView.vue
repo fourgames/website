@@ -9,6 +9,7 @@ import PressFacts from "@/components/press/PressFacts.vue";
 import PressKeySection from "@/components/press/PressKeySection.vue";
 import { useI18n } from "@/i18n/index.js";
 import { getPressGame } from "@/lib/press.js";
+import { extensionOf, saveAs } from "@/lib/download.js";
 
 // One game's press kit, laid out like its Steam store page: the media viewer with its screenshot
 // strip beside the details box up top, then presskit()'s sections. Every section only shows when
@@ -25,6 +26,16 @@ const { t } = i18n;
 function languageText(languages, t) {
 	if (languages.length <= 5) return languages.join(", ");
 	return t("press.facts.languagesValue", { n: languages.length, list: languages.slice(0, 5).join(", ") });
+}
+
+// Steam's files save on click like our own do, rather than opening a tab for the reader to save by
+// hand. Falls through to the link's href if the fetch fails. See lib/download.js.
+function save(event, url, filename) {
+	// Synchronously: preventDefault() after an await is too late, the tab has already opened.
+	event.preventDefault();
+	saveAs(url, filename).then((saved) => {
+		if (!saved) window.open(url, "_blank", "noopener");
+	});
 }
 
 const kit = computed(() => {
@@ -181,7 +192,13 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 			</div>
 			<ul class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(220px,1fr))]">
 				<li v-for="item in art" :key="item.key">
-					<a :href="item.url" target="_blank" rel="noopener noreferrer" class="group block h-full">
+					<a
+						:href="item.url"
+						target="_blank"
+						rel="noopener noreferrer"
+						class="group block h-full"
+						@click="save($event, item.url, `${kit.game.slug}-${item.key}-${artLanguage}.${extensionOf(item.url, 'png')}`)"
+					>
 						<article class="card card-hover flex h-full flex-col overflow-hidden">
 							<span class="block aspect-capsule overflow-hidden bg-dark p-2">
 								<img :src="item.url" alt="" loading="lazy" decoding="async" class="size-full object-contain" />
@@ -193,7 +210,7 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 								</span>
 							</span>
 						</article>
-						<span class="sr-only">{{ t("a11y.newTab") }}</span>
+						<span class="sr-only">{{ t("press.game.download") }}</span>
 					</a>
 				</li>
 			</ul>
@@ -296,7 +313,13 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 		>
 			<ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				<li v-for="(shot, i) in kit.game.screenshots" :key="shot.full">
-					<a :href="shot.full" target="_blank" rel="noopener noreferrer" class="block overflow-hidden rounded-lg bg-card shadow-card">
+					<a
+						:href="shot.full"
+						target="_blank"
+						rel="noopener noreferrer"
+						class="block overflow-hidden rounded-lg bg-card shadow-card"
+						@click="save($event, shot.full, `${kit.game.slug}-screenshot-${i + 1}.${extensionOf(shot.full)}`)"
+					>
 						<img
 							:src="shot.thumb || shot.full"
 							width="600"
@@ -306,7 +329,7 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 							decoding="async"
 							class="aspect-video w-full object-cover"
 						/>
-						<span class="sr-only">{{ t("press.game.fullSize") }} {{ t("a11y.newTab") }}</span>
+						<span class="sr-only">{{ t("press.game.download") }}</span>
 					</a>
 				</li>
 			</ul>

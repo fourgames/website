@@ -394,6 +394,7 @@ export default {
 			showScreenshot: "Show screenshot {n}",
 			screenshotAlt: "{name} screenshot {n}",
 			fullSize: "Full-size image",
+			download: "Download",
 			screenshots: "Screenshots",
 			freeToUse: "Free to use in coverage. Open a screenshot for the full-size image.",
 			art: {

@@ -397,6 +397,7 @@ export default {
 			showScreenshot: "スクリーンショット{n}を表示",
 			screenshotAlt: "{name}のスクリーンショット{n}",
 			fullSize: "フルサイズ画像",
+			download: "ダウンロード",
 			screenshots: "スクリーンショット",
 			freeToUse: "記事や動画で自由にお使いいただけます。スクリーンショットを開くとフルサイズで表示されます。",
 			art: {

@@ -394,6 +394,7 @@ export default {
 			showScreenshot: "스크린샷 {n} 보기",
 			screenshotAlt: "{name} 스크린샷 {n}",
 			fullSize: "원본 크기 이미지",
+			download: "다운로드",
 			screenshots: "스크린샷",
 			freeToUse: "기사와 영상에 자유롭게 사용하세요. 스크린샷을 열면 원본 크기로 볼 수 있어요.",
 			art: {

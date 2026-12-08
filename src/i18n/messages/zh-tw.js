@@ -390,6 +390,7 @@ export default {
 			showScreenshot: "顯示截圖 {n}",
 			screenshotAlt: "{name} 截圖 {n}",
 			fullSize: "原尺寸圖片",
+			download: "下載",
 			screenshots: "截圖",
 			freeToUse: "可在報導中免費使用。開啟截圖即可查看原尺寸圖片。",
 			art: {

@@ -389,6 +389,7 @@ export default {
 			showScreenshot: "显示截图 {n}",
 			screenshotAlt: "{name} 截图 {n}",
 			fullSize: "原尺寸图片",
+			download: "下载",
 			screenshots: "截图",
 			freeToUse: "可在报道中免费使用。打开截图即可查看原尺寸图片。",
 			art: {

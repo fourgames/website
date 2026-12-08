@@ -1097,12 +1097,12 @@ function outreachView(d) {
       h("td", h("span.cr-muted", "Open ›")))))))
     : h("p.empty", "No campaigns yet."));
   wrap.append(h("details.about", h("summary", "How this works"),
-    h("p", "Make a draft: a game, who to email (the best creators for it, or the press list with the Press tab's filters), and a short message. Each person gets their own copy with their name filled in. People who said no, bounced or were emailed in the last 90 days are left out, and every email ends with how to say no."),
+    h("p", "Make a draft: a game, who to email (the best creators for it, or the press list with the Press tab's filters), and a short message. Each person gets their own copy with their name filled in. People who said no, bounced or were emailed in the last 90 days are left out, and every email carries a List-Unsubscribe header, so there is always a way to say no."),
     h("p", "Read the previews, then Approve. The server sends slowly on weekdays during the day, at most DAILY_MAX a day in all, through your Strato mailbox, and reads the inbox: replies show here, and anyone who answers \"no\" is never emailed again."),
     h("p", "Made a video: new = they had no video (or stream) of the game before the email, the email's real result. +N = repeat creators, who had covered it before. Twitch streamers count when we see them stream the game."),
     h("p", "Each email goes out in the person's own working hours (their channel's or outlet's country, else their language; Stockholm when neither says)."),
     h("p", "The {steam} link has UTM tags (utm_source = creators, streamers or press; utm_campaign = outreach-<number>). Steamworks' UTM report (Marketing & Visibility → UTM Analytics) shows the visits and wishlists from each campaign. UTM doesn't change the store's language."),
-    h("p", "To send from the game's address (e.g. pomovalley@fourgames.se), add it in Strato as an alias of your mailbox first, so replies land in your inbox.")));
+    h("p", `Everything goes out from one address, ${SENDER.email}, across every game and every campaign - not a per-game address. A creator who got a key last year should recognise the sender this year, and a person's address reads as a person writing; a game's address reads as a mailing list. Strato aliases still work if one is ever typed into the form.`)));
   return wrap;
 }
 

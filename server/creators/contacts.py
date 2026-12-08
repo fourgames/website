@@ -36,15 +36,34 @@ _BARE = re.compile(r"(?<![\w./])((?:www\.)?(?:" + "|".join(re.escape(h) for h in
 _NOT_HANDLES = {"intent", "share", "home", "hashtag", "i", "p", "reel", "explore", "videos", "directory"}
 
 
+# Pages and channel descriptions mostly reach us inside JSON blobs, where a quote or a ">" next to
+# an address is written \u0022 or \u003e. A backslash cannot be part of an address, so the pattern
+# matched from the "u" and the address came out as u0022someone@gmail.com, which bounces: 28 of the
+# first 5,806 we collected were like that. Decoding the escapes first both fixes those and recovers
+# the ones written \x30 (a digit), where stripping the token would have dropped a character.
+_ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})")
+_STUCK = re.compile(r"(?:u00[0-9a-f]{2}|u20[0-9a-f]{2}|x[0-9a-f]{2})(?=[a-z0-9])", re.IGNORECASE)
+
+
+def _unescape(text: str) -> str:
+    def one(m: "re.Match[str]") -> str:
+        code = int(m.group(1) or m.group(2), 16)
+        return chr(code) if 32 <= code < 0x3000 else " "
+    return _ESCAPE.sub(one, text)
+
+
 def emails(text: str | None) -> list[str]:
     if not text:
         return []
+    text = _unescape(text)
     text = _WORDS.sub(r"\1@\2.\3", _DOT.sub(".", _AT.sub("@", text)))
     found: list[str] = []
     for match in EMAIL.findall(text):
         address = match.strip(".").lower()
         local, _, domain = address.partition("@")
         if address.endswith(_FILE_ENDINGS) or domain in _SKIP_DOMAINS or local in _SKIP_LOCAL:
+            continue
+        if _STUCK.match(local):  # an escape we could not decode is still on the front: not an address
             continue
         if address not in found:
             found.append(address)

@@ -29,6 +29,17 @@ def test_emails_plain_and_obfuscated():
     assert contacts.emails(None) == []
 
 
+def test_emails_inside_json_escapes():
+    """Pages carry addresses inside JSON, where the quote beside one is written \\u0022. The escape is
+    not part of the address, and an address with it still stuck on the front would bounce."""
+    assert contacts.emails(r'"email":\u0022senolarras@gmail.com\u0022') == ["senolarras@gmail.com"]
+    assert contacts.emails(r"text\u003epr@anycolor.co.jp\u003c/a") == ["pr@anycolor.co.jp"]
+    # \x30 is "0": decoding keeps the digit, where stripping the token would have dropped it.
+    assert contacts.emails(r"mail \x30nstillgaming@gmail.com") == ["0nstillgaming@gmail.com"]
+    # An escape token we could not decode is not an address at all.
+    assert contacts.emails("u0022broken@gmail.com") == []
+
+
 def test_links():
     text = "https://twitch.tv/SomeStreamer https://x.com/intent/foo https://twitter.com/real_one tiktok.com/@tok"
     assert contacts.links(text) == {"twitch": "SomeStreamer", "x": "real_one", "tiktok": "tok"}

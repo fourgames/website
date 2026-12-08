@@ -157,6 +157,7 @@ const SOURCES = { youtube: "on their YouTube channel (on our list)", description
 const LANGS = { en: "English", ru: "Russian", de: "German", fr: "French", pt: "Portuguese", es: "Spanish", ja: "Japanese", tr: "Turkish", it: "Italian", pl: "Polish", ko: "Korean", zh: "Chinese", nl: "Dutch", sv: "Swedish", uk: "Ukrainian", ar: "Arabic", id: "Indonesian", vi: "Vietnamese", th: "Thai", cs: "Czech", hu: "Hungarian", fi: "Finnish", da: "Danish", no: "Norwegian", ro: "Romanian", el: "Greek", he: "Hebrew", hi: "Hindi" };
 
 import { huntStrip, HUNT_CSS } from "./creators-hunt.js";
+import { addressCounts, emailTrust, trustedEmail } from "./creators-trust.js";
 import { launchView } from "./launch.js";
 import { eventsView } from "./events.js";
 import { newsBadge } from "./news.js";
@@ -668,23 +669,31 @@ function draw() {
     rows = rows.map((c) => [key(c), c]).sort((a, b) => b[0] - a[0]).map(([, c]) => c);
     const top = gameId ? Math.max(...rows.map((c) => scored.get(c.id).score), 0.0001) : 1;
     const shown = rows.slice(0, st.shown);
-    const emails = rows.filter((c) => bestEmail(c));
+    // "Ready to send" counts only the addresses that can be trusted to be the creator's own
+    // (creators-trust.js). A scraped address that is really a merch platform's desk or an error
+    // tracker's key is worse than none: it bounces, which the sending domain pays for, or it
+    // reaches a stranger. Those are held back and counted apart, with the reason on each row.
+    const trust = new Map(rows.map((c) => [c.id, sureEmail(c, d)]));
+    const emails = rows.filter((c) => trust.get(c.id) && trust.get(c.id).level !== "doubtful");
     const head = h("div.cr-listhead",
       // How ready this exact list is to send, and what is still in the way: of the ones with no
       // address, the ones behind YouTube's "View email address" button are a captcha away, the rest
       // need another route. The line used to say "178 with an email" and left the obvious next
       // question - how do I reach the other 145? - unanswered.
       (() => {
-        const missing = rows.filter((c) => !bestEmail(c));
-        const unlockable = missing.filter((c) => c.b === 1 && !c.ra).length;
+        const doubtful = rows.filter((c) => trust.get(c.id)?.level === "doubtful").length;
+        const missing = rows.filter((c) => !trust.get(c.id));
+        const unlockable = missing.filter((c) => c.b === 1 && !c.ra).length + doubtful;
         const share = rows.length ? emails.length / rows.length * 100 : 0;
         return h("span.cr-ready",
           h("span", `${C.plural(rows.length, who)}${rows.length !== all.length ? ` of ${num(all.length)}` : ""}, `,
             h("b", `${num(emails.length)} ready to send`), ` (${Math.round(share)}%)`),
-          h("span.cr-readybar", { title: `${num(emails.length)} have an email, ${num(missing.length)} do not` },
+          h("span.cr-readybar", { title: `${num(emails.length)} with an address that can be trusted, ${num(doubtful)} with one that can't, ${num(missing.length)} with none` },
             h("i", { style: `width:${share}%` })),
+          doubtful ? h("span.cr-muted", { title: "Open a row to see why; they are left out of campaigns" },
+            `${num(doubtful)} held back: the address may not be theirs`) : null,
           missing.length ? h("span.cr-muted", unlockable
-            ? `${num(unlockable)} of the ${num(missing.length)} missing have a hidden email to unlock`
+            ? `${num(unlockable)} to unlock behind YouTube's button`
             : `${num(missing.length)} with no email yet`) : null);
       })(),
       // Sort orders the list; it never filters it, so it sits with the list and not in the filter box.
@@ -694,7 +703,7 @@ function draw() {
             ["views", tw ? "Most viewers" : "Most views per video"], ["subs", tw ? "Most followers" : "Most subscribers"],
             ["active", "Newest upload"], ["games", "Most games"], ["new", "Newest found"]]
             .map(([v, text]) => h("option", { value: v, selected: v === st.f.sort }, text)))),
-      h("button.btn", { type: "button", disabled: !emails.length, title: "One email per creator, their best (bounced ones left out), one per line", onclick: (e) => C.copy(emails.map((c) => bestEmail(c)[0]).join("\n"), e.currentTarget) }, `Copy ${C.plural(emails.length, "email")}`));
+      h("button.btn", { type: "button", disabled: !emails.length, title: "One email per creator, the surest of theirs; bounced ones and addresses that may not be theirs left out, one per line", onclick: (e) => C.copy(emails.map((c) => trust.get(c.id).addr).join("\n"), e.currentTarget) }, `Copy ${C.plural(emails.length, "email")}`));
     const table = h("table.cr-table",
       h("thead", h("tr", ...(gameId ? [h("th.cr-num", "Fit")] : []), h("th", "Channel"), h("th.cr-num", tw ? "Followers" : "Subs"), h("th.cr-num", { title: tw ? "Typical viewers: the median viewer count seen while they were live in a searched game, or, if never seen live, their past broadcasts' views (marked vod)" : "Typical views per video: the median of their game videos of 3+ minutes, a week old or more" }, tw ? "Viewers" : "Views"), h("th", "Lang"), h("th", tw ? "Last stream" : "Last upload"),
         h("th", "Games"), h("th", "Type"), h("th", "Genres"), h("th", "Email"))),
@@ -743,9 +752,15 @@ function draw() {
     const glist = gameId ? [...c.g].sort((x, y) => gmatch(y) - gmatch(x)) : c.g;
     const games = glist.map((g) => d.games[g[0]]?.n || `App ${g[0]}`);
     const url = c.pl === "tw" ? `https://www.twitch.tv/${c.h}` : c.h ? `https://www.youtube.com/${c.h}` : `https://www.youtube.com/channel/${c.id}`;
-    const best = bestEmail(c) || c.e[0];
+    // The address and how far it can be trusted: a doubtful one is shown struck through with the
+    // reason, because it is left out of campaigns and the row has to say why.
+    const tr = sureEmail(c, d);
+    const best = (tr && [tr.addr, tr.source, tr.grade]) || bestEmail(c) || c.e[0];
     const email = c.e.length
-      ? h("span.cr-email", h("a", { href: `mailto:${best[0]}`, title: `Found ${SOURCES[best[1]] || best[1]}` }, best[0]), egradeBadge(best[2]),
+      ? h("span.cr-email", { class: tr?.level === "doubtful" ? "is-doubt" : null },
+          h("a", { href: `mailto:${best[0]}`, title: `Found ${SOURCES[best[1]] || best[1]}` }, best[0]), egradeBadge(best[2]),
+          tr && tr.level !== "sure" ? h("span.cr-badge", { class: tr.level === "doubtful" ? "is-warn" : null, title: tr.why },
+            tr.level === "doubtful" ? "may not be theirs" : "unconfirmed") : null,
           c.e.length > 1 ? h("span.cr-muted", ` +${c.e.length - 1}`) : null,
           h("button.cr-copy", { type: "button", title: "Copy", onclick: (e) => { e.stopPropagation(); C.copy(best[0], e.currentTarget); } }, "Copy"))
       : c.b === 1 ? h("span.cr-muted", { title: "Has a business email behind YouTube's View email address button (needs a captcha)" }, "hidden")
@@ -985,7 +1000,7 @@ function outreachView(d) {
   if (ot.form) wrap.append(formView(d, contacted));
   wrap.append(o.campaigns.length ? h("div.cr-scroll", h("table.cr-table", h("thead", h("tr", h("th", "Campaign"), h("th", "Status"), h("th.cr-num", "Waiting"), h("th.cr-num", "Sent"), h("th.cr-num", "Replied"), h("th.cr-num", "Made a video"), h("th.cr-num", "No / bounced"), h("th", ""))),
     h("tbody", ...o.campaigns.map(({ campaign: c, counts: n, videos: v }) => h("tr.cr-main", { onclick: () => { ot.open = c.id; ot.openData = null; loadOutreach(); } },
-      h("td.cr-chan", h("b", c.game), h("div.cr-muted", `${c.audience === "press" ? "Press" : c.audience === "streamers" ? "Streamers" : "YouTubers"} · from ${c.from_name} · ${C.fmtDate(c.created_at)}`)),
+      h("td.cr-chan", h("b", c.label || c.game), h("div.cr-muted", `${c.label ? `${c.game} · ` : ""}${c.audience === "press" ? "Press" : c.audience === "streamers" ? "Streamers" : "YouTubers"} · from ${c.from_name} · ${C.fmtDate(c.created_at)}`)),
       h("td", h("span.cr-type", { title: c.paused_reason || "" }, c.paused_reason ? "Paused by the safety brake" : CAMPAIGN_STATUS[c.status] || c.status)),
       h("td.cr-num", num(n.queued || 0)), h("td.cr-num", num((n.sent || 0) + (n.replied || 0) + (n.opted_out || 0) + (n.bounced || 0))),
       h("td.cr-num", num(n.replied || 0)), h("td.cr-num", { title: `${num(v?.new || 0)} new (no video of the game before the email), ${num(v?.repeat || 0)} repeat${v?.views ? ` · ${num(v.views)} views` : ""}` }, num(v?.new || 0), v?.repeat ? h("span.cr-muted", ` +${v.repeat}`) : null),
@@ -1027,7 +1042,33 @@ function healthBox(o) {
 function newForm(d) {
   const own = Object.entries(d.games).filter(([, g]) => g.own).map(([id, g]) => [Number(id), g.n]);
   const [appid, game] = own[0] || [null, ""];
-  return { appid, game, audience: "creators", n: 30, activeOnly: true, gif: false, from_name: SENDER.name, from_email: SENDER.email, daily_limit: 20, ...TEMPLATES.creators };
+  return { appid, game, label: game ? `${game} - YouTubers` : "", audience: "creators", n: 30, activeOnly: true, gif: false, from_name: SENDER.name, from_email: SENDER.email, daily_limit: 20, ...TEMPLATES.creators };
+}
+
+// The name a campaign gets unless you type your own: the game and who it goes to.
+const AUDIENCE_NAME = { creators: "YouTubers", streamers: "Streamers", press: "press" };
+function suggestLabel(f) {
+  return f.game ? `${f.game} - ${AUDIENCE_NAME[f.audience] || "YouTubers"}` : "";
+}
+
+// How many channels carry each address; one pass over the list, kept until the data changes.
+let addrSeen = null, addrFor = null;
+function addrCount(d) {
+  if (addrFor !== d) { addrFor = d; addrSeen = addressCounts(d.creators); }
+  return addrSeen;
+}
+
+// The address to use for this creator and how far it can be trusted (creators-trust.js). bestEmail
+// picks by grade and bounces; this prefers a surer address when the best-graded one is doubtful, so
+// a campaign uses the channel's own address where there is one at all.
+export function sureEmail(c, d) {
+  const best = bestEmail(c);
+  if (!best) return null;
+  const n = addrCount(d);
+  const t = emailTrust(c, best[0], best[1], n);
+  if (t.level !== "doubtful") return { addr: best[0], source: best[1], grade: best[2], ...t };
+  const surer = trustedEmail(c, n);
+  return surer && surer.level !== "doubtful" ? surer : { addr: best[0], source: best[1], grade: best[2], ...t };
 }
 
 function recipientsFor(d, f, contacted) {
@@ -1043,10 +1084,14 @@ function recipientsFor(d, f, contacted) {
   // Outlets and trailer feeds are not creators to pitch: the press audience already covers the ones
   // with a newsroom address, and a creator pitch to them is the wrong letter twice over.
   return pool.filter((c) => !outlet(c, d) && !skipped(c, d, f.appid))
-    .filter((c) => bestEmail(c) && !contacted.has(bestEmail(c)[0]) && (!f.activeOnly || activity(c, today) !== "inactive"))
-    .map((c) => [fit(c, f.appid, weights, d.games, today, lookSets(d)).score, c]).sort((a, b) => b[0] - a[0])
-    .filter(([, c]) => !seen.has(bestEmail(c)[0]) && seen.add(bestEmail(c)[0])).slice(0, f.n)
-    .map(([, c]) => ({ id: c.id, label: c.t, email: bestEmail(c)[0], lang: (c.l || "en").slice(0, 2) }));
+    // Only addresses that can be trusted to be the creator's own (creators-trust.js): an address
+    // that is really a platform's support desk or an error tracker's key would bounce or reach a
+    // stranger, and the sending domain pays for both.
+    .map((c) => [c, sureEmail(c, d)]).filter(([, t]) => t && t.level !== "doubtful")
+    .filter(([c, t]) => !contacted.has(t.addr) && (!f.activeOnly || activity(c, today) !== "inactive"))
+    .map(([c, t]) => [fit(c, f.appid, weights, d.games, today, lookSets(d)).score, c, t]).sort((a, b) => b[0] - a[0])
+    .filter(([, , t]) => !seen.has(t.addr) && seen.add(t.addr)).slice(0, f.n)
+    .map(([, c, t]) => ({ id: c.id, label: c.t, email: t.addr, lang: (c.l || "en").slice(0, 2) }));
 }
 export function pressKey(url) {
   const u = new URL(url);
@@ -1064,14 +1109,18 @@ function formView(d, contacted) {
   const leftover = /\[[^\]]{3,}\]/.test(f.subject + f.body);
   const create = () => {
     if (leftover) { ot.msg = "Fill in the [bracketed] parts of the subject and message first."; draw(); return; }
-    outreachSend("outreach", { appid: f.appid, game: f.game, audience: f.audience, from_name: f.from_name, from_email: f.from_email,
+    outreachSend("outreach", { appid: f.appid, game: f.game, label: f.label, audience: f.audience, from_name: f.from_name, from_email: f.from_email,
       subject: f.subject, body: f.body, daily_limit: f.daily_limit, gif: f.gif, recipients: people.map((p) => p.id),
       translations: f.translations || undefined },
       (out) => { ot.form = null; ot.open = out.id; });
   };
   return h("div.cr-filters.cr-form",
-    h("div.cr-row", h("span.cr-label", "Game"), C.chips(own, String(f.appid), (v) => { const g = d.games[v]?.n || ""; set({ appid: Number(v), game: g }); }, "Game")),
-    h("div.cr-row", h("span.cr-label", "Who"), C.chips([["creators", "YouTubers"], ["streamers", "Streamers"], ["press", "Press list"]], f.audience, (v) => set({ audience: v, translations: null, ...TEMPLATES[v] }), "Audience"),
+    h("div.cr-row", h("span.cr-label", "Game"), C.chips(own, String(f.appid), (v) => { const g = d.games[v]?.n || ""; set({ appid: Number(v), game: g, label: f.label === suggestLabel(f) ? suggestLabel({ ...f, game: g }) : f.label }); }, "Game")),
+    // A name of your own, so two campaigns for the same game are told apart later. It follows the
+    // game and audience chips until you type over it; blank just shows the game's name.
+    h("div.cr-row", h("span.cr-label", "Name"), input("", "label", { maxlength: 80, placeholder: f.game || "This campaign", style: "min-width:18em" }),
+      h("span.cr-presethint", "Only for you, to tell campaigns apart")),
+    h("div.cr-row", h("span.cr-label", "Who"), C.chips([["creators", "YouTubers"], ["streamers", "Streamers"], ["press", "Press list"]], f.audience, (v) => set({ audience: v, translations: null, label: f.label === suggestLabel(f) ? suggestLabel({ ...f, audience: v }) : f.label, ...TEMPLATES[v] }), "Audience"),
       f.audience !== "press" ? input("How many", "n", { type: "number", min: 1, max: 500, style: "max-width:6em" }) : null,
       f.audience !== "press" ? h("label.cr-select", h("input", { type: "checkbox", checked: f.activeOnly, onchange: (e) => set({ activeOnly: e.currentTarget.checked }) }), h("span", "Skip inactive channels")) : null),
     h("p.cr-muted", f.audience === "press"
@@ -1242,6 +1291,8 @@ const CSS = `
 .crv .cr-gm { font-weight: 650; color: var(--fb-link); }
 .crv .cr-presets { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
 .crv .cr-presethint { font-size: 0.8rem; color: var(--fb-ink-2); }
+.crv .cr-email.is-doubt a { text-decoration: line-through; color: var(--fb-ink-2); }
+.crv .cr-badge.is-warn { background: var(--fb-warning-bg, var(--fb-card-2)); color: var(--fb-warning); border-color: var(--fb-warning); }
 .crv .cr-ready { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; }
 .crv .cr-readybar { display: inline-block; width: 90px; height: 6px; border-radius: 999px; background: var(--fb-line); overflow: hidden; }
 .crv .cr-readybar i { display: block; height: 100%; background: var(--fb-link); }

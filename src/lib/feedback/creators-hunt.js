@@ -61,9 +61,13 @@ export function huntStats(all, now) {
   const looked = all.filter((c) => c.ra);
   const found = looked.filter((c) => c.e.some((e) => e[1] === "revealed")).length;
   const left = all.filter((c) => c.b === 1 && !c.e.length && !c.ra).length;
+  // Where the whole list stands, not just this hunt: how many of everyone we know of we could write
+  // to today, and how many of the rest are reachable at all (a hidden email, or a site to follow).
+  const reach = all.filter((c) => c.e.length).length;
+  const reachable = all.filter((c) => !c.e.length && (c.b === 1 || c.k?.site || c.k?.twitter)).length;
   const days = new Map();
   for (const c of looked) days.set(dayKey(c.ra), (days.get(dayKey(c.ra)) || 0) + 1);
-  return { looked: looked.length, found, left, days, streak: streaks(days, now) };
+  return { looked: looked.length, found, left, days, streak: streaks(days, now), reach, reachable, all: all.length };
 }
 
 export function huntStrip(d, C) {
@@ -81,8 +85,15 @@ export function huntStrip(d, C) {
   return h("div.hn",
     h("div.hn-top",
       h("div.hn-prog",
-        h("div", h("b.hn-big", num(s.looked)), h("span.cr-muted", ` of ${num(total)} hidden emails cleared · ${num(s.found)} found · ${num(s.left)} left`)),
-        h("div.hn-bar", h("div.hn-fill", { style: `width:${(s.looked / total) * 100}%` }))),
+        // The whole list first, then this hunt inside it: the hunt bar alone says nothing about how
+        // far there is to go overall, and the overall number is the one a campaign is drawn from.
+        h("div", h("b.hn-big", num(s.reach)), h("span.cr-muted", ` of ${num(s.all)} creators have an email (${Math.round(s.reach / s.all * 100)}%)`,
+          s.reachable ? ` · ${num(s.reachable)} more reachable` : "")),
+        h("div.hn-bar", { title: `${num(s.reach)} with an email, ${num(s.reachable)} with a hidden email or a site left to try, ${num(s.all - s.reach - s.reachable)} with no route found` },
+          h("div.hn-fill", { style: `width:${(s.reach / s.all) * 100}%` }),
+          h("div.hn-fill.is-maybe", { style: `width:${(s.reachable / s.all) * 100}%` })),
+        h("div.hn-sub", h("b", num(s.looked)), h("span.cr-muted", ` of ${num(total)} hidden emails cleared · ${num(s.found)} found · ${num(s.left)} left`)),
+        h("div.hn-bar.hn-bar-2", h("div.hn-fill", { style: `width:${(s.looked / total) * 100}%` }))),
       h("div.hn-streak", h("b.hn-big", { class: current ? "is-hot" : null }, current ? `🔥 ${current}` : "0"),
         h("div", h("div.cr-muted", `${current === 1 ? "day" : "days"} in a row · best ${best}`),
           atRisk && !limit ? h("div.hn-keep", "Do a round today to keep it") : null)),
@@ -98,8 +109,11 @@ export const HUNT_CSS = `
 .crv .hn .btn { white-space: nowrap; }
 .crv .hn-big { font-size: 1.4rem; font-weight: 800; color: var(--fb-title); font-variant-numeric: tabular-nums; }
 .crv .hn-big.is-hot { color: var(--fb-warning); }
-.crv .hn-bar { height: 10px; border-radius: 999px; background: var(--fb-card-2); border: 1px solid var(--fb-line); overflow: hidden; margin-top: 6px; }
+.crv .hn-bar { display: flex; height: 10px; border-radius: 999px; background: var(--fb-card-2); border: 1px solid var(--fb-line); overflow: hidden; margin-top: 6px; }
 .crv .hn-fill { height: 100%; background: var(--fb-good-text); border-radius: 999px; }
+.crv .hn-fill.is-maybe { background: var(--fb-good-text); opacity: 0.35; }
+.crv .hn-sub { margin-top: 8px; font-size: 0.9rem; }
+.crv .hn-bar-2 { height: 6px; }
 .crv .hn-keep { font-size: 0.78rem; font-weight: 600; color: var(--fb-warning); }
 .crv .hn-limit { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--fb-line); }
 .crv .hn-icon { font-size: 1.3rem; }

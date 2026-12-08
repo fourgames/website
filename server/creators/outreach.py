@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS outreach_campaigns (
     id          INTEGER PRIMARY KEY,
     appid       INTEGER,
     game        TEXT NOT NULL,
+    label       TEXT,                   -- what the owner calls this campaign; the game's name when blank
     audience    TEXT NOT NULL,          -- creators or press
     from_name   TEXT NOT NULL,
     from_email  TEXT NOT NULL,
@@ -206,7 +207,8 @@ def migrate(store: Store) -> None:
     coverage.ensure(store)
     for name, kind in (("gif", "INTEGER NOT NULL DEFAULT 0"),   # 1 = also the HTML version with the game's GIF
                        ("paused_reason", "TEXT"),               # why the safety brake paused it
-                       ("resumed_at", "INTEGER")):              # the brake only counts sends after this
+                       ("resumed_at", "INTEGER"),               # the brake only counts sends after this
+                       ("label", "TEXT")):                      # the owner's own name for the campaign
         if name not in columns:  # added after the first databases were made
             store.db.execute(f"ALTER TABLE outreach_campaigns ADD COLUMN {name} {kind}")
 
@@ -505,6 +507,9 @@ def create_campaign(store: Store, spec: dict[str, Any], game_names: dict[int, st
     body = str(spec.get("body") or "").strip()
     from_name = str(spec.get("from_name") or "").strip()
     from_email = str(spec.get("from_email") or "").strip().lower()
+    # A name of the owner's own, so two campaigns for the same game are told apart in the list
+    # ("Deadstop - 2D YouTubers" next to "Deadstop - press"). Blank falls back to the game's name.
+    label = str(spec.get("label") or "").strip()[:80]
     if not game or not subject or not body or not from_name:
         raise OutreachError("a campaign needs a game, a subject, a body and a from name")
     if len(subject) > MAX_SUBJECT or len(body) > MAX_BODY or len(from_name) > 80:
@@ -528,10 +533,11 @@ def create_campaign(store: Store, spec: dict[str, Any], game_names: dict[int, st
     skipped: dict[str, int] = {}
     with store.db:
         cur = store.db.execute(
-            """INSERT INTO outreach_campaigns (appid, game, audience, from_name, from_email, subject, body,
+            """INSERT INTO outreach_campaigns (appid, game, label, audience, from_name, from_email, subject, body,
                                                daily_limit, gif, status, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)""",
-            (appid, game, audience, from_name, from_email, subject, body, daily, int(bool(spec.get("gif"))), int(now)))
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)""",
+            (appid, game, label or None, audience, from_name, from_email, subject, body, daily,
+             int(bool(spec.get("gif"))), int(now)))
         campaign = cur.lastrowid
         steam = steam_link(appid, campaign, audience)
         tags: dict[int, list[int]] = {}

@@ -1,5 +1,6 @@
 import { defaultI18n } from "@/i18n/index.js";
 import steam from "@/data/generated/steam.json";
+import trailers from "@/data/generated/trailers.json";
 import { PLATFORM_NAMES, byRecency, getGames, upcomingDate } from "@/lib/games.js";
 
 // Press kits (/press and /press/<slug>), modelled on presskit()'s section order. Everything comes
@@ -92,6 +93,17 @@ function pressFiles(files, slug) {
 		});
 }
 
+// Steam serves our trailers as adaptive streams only, so scripts/fetch-trailers.mjs stream-copies
+// each one into an MP4 that we host ourselves. That file is what a creator wants: same-origin, so
+// the link saves in one click, and it opens in an editor, which an .m3u8 manifest does not. Steam's
+// own mp4/webm are kept for any older trailer that still has them.
+function pressMovies(live, appId) {
+	const ours = trailers[appId] ?? [];
+	return (live.movies ?? [])
+		.map((m, i) => ({ ...m, download: ours[i] ?? null }))
+		.filter((m) => m.thumbnail || m.download || m.mp4 || m.webm || m.hls);
+}
+
 // One game's press kit, in the page's language. null for a slug without one.
 export function getPressGame(slug, i18n = defaultI18n) {
 	const appId = BY_SLUG.get(slug);
@@ -134,7 +146,7 @@ export function getPressGame(slug, i18n = defaultI18n) {
 		features,
 		cutouts: pressFiles(CUTOUT_FILES, slug),
 		gifs: pressFiles(GIF_FILES, slug),
-		movies: (live.movies ?? []).filter((m) => m.thumbnail || m.mp4 || m.webm || m.hls),
+		movies: pressMovies(live, appId),
 		artLanguages,
 		artByLanguage,
 		artDefault: artLanguages.find((l) => l.steam === STEAM_LANGUAGE[code])?.steam ?? "english",

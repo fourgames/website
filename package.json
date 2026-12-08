@@ -7,10 +7,10 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "predev": "node scripts/fetch-data.mjs --ensure",
+    "predev": "node scripts/fetch-data.mjs --ensure && node scripts/fetch-trailers.mjs --ensure",
     "dev": "vite",
-    "data": "node scripts/fetch-data.mjs",
-    "prebuild": "node scripts/fetch-data.mjs --ensure",
+    "data": "node scripts/fetch-data.mjs && node scripts/fetch-trailers.mjs",
+    "prebuild": "node scripts/fetch-data.mjs --ensure && node scripts/fetch-trailers.mjs --ensure",
     "build": "vite build --ssrManifest && vite build --ssr src/entry-server.js --outDir dist-ssr && node scripts/prerender.mjs && node scripts/og-image.mjs",
     "preview": "node scripts/preview.mjs"
   },

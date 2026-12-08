@@ -15,6 +15,7 @@ dist-ssr
 # Build-time API data (see scripts/fetch-data.mjs)
 src/data/generated/
 public/images/hero/
+public/press/trailers/
 
 # Editor directories and files
 .vscode/*

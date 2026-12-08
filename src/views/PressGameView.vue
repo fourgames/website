@@ -93,6 +93,12 @@ const kit = computed(() => {
 
 // Steam opens on the trailer, but its poster is only 600px wide, so the viewer opens on the first
 // screenshot instead; the trailer stays first in the strip.
+// "1080p · 17 MB", appended to the MP4 link. Digits and units only, so it needs no translating,
+// and it answers the two things a creator checks before clicking a video link.
+function movieSpecs(download) {
+	return `${download.height}p · ${Math.round(download.bytes / 1e6)} MB`;
+}
+
 const firstShot = () => Math.max(0, kit.value?.media.findIndex((m) => m.kind === "shot") ?? 0);
 const active = ref(firstShot());
 watch(() => route.params.game, () => (active.value = firstShot()));
@@ -306,9 +312,16 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 							<a :href="kit.game.storeUrl" target="_blank" rel="noopener noreferrer" class="link"
 								>{{ t("press.game.watchOnSteam") }}<span class="sr-only"> {{ t("a11y.newTab") }}</span></a
 							>
-							<a v-if="movie.mp4" :href="movie.mp4" class="link">{{ t("press.game.mp4") }}</a>
+							<a
+								v-if="movie.download"
+								:href="movie.download.file"
+								:download="`${kit.game.slug}-trailer.mp4`"
+								class="link"
+								>{{ t("press.game.mp4") }} · {{ movieSpecs(movie.download) }}</a
+							>
+							<a v-else-if="movie.mp4" :href="movie.mp4" class="link">{{ t("press.game.mp4") }}</a>
 							<a v-if="movie.webm" :href="movie.webm" class="link">{{ t("press.game.webm") }}</a>
-							<a v-if="movie.hls" :href="movie.hls" class="link">{{ t("press.game.hls") }}</a>
+							<a v-if="movie.hls && !movie.download" :href="movie.hls" class="link">{{ t("press.game.hls") }}</a>
 						</p>
 					</div>
 				</li>

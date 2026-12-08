@@ -693,9 +693,12 @@ function draw() {
         const key = (cls, count, label, title) => count
           ? h("span.hn-k", { title }, h("i", { class: cls }), h("b", num(count)), ` ${label}`) : null;
         return h("div.cr-ready",
-          // The short name: Deadstop's full title runs to 78 characters and would eat the heading.
-          h("div.hn-head", gameId ? `This list: ${(d.games[gameId]?.n || "the picked game").split(/[:\u2013\u2014-]/)[0].trim()}` : "This list",
-            h("span.cr-muted", ` · ${C.plural(rows.length, who)}${rows.length !== all.length ? ` of ${num(all.length)}` : ""}`)),
+          // The game's own capsule and short name, so the block says which campaign it is counting
+          // without being read: the strip above counts all 34k, this counts the list being built.
+          h("div.hn-head.cr-rhead",
+            gameId ? capsule(gameId) : null,
+            h("span", gameId ? shortName(d.games[gameId]?.n || "the picked game") : "Everyone"),
+            h("span.cr-muted", `${C.plural(rows.length, who)}${rows.length !== all.length ? ` of ${num(all.length)}` : ""}`)),
           h("div.hn-bar",
             h("div.hn-fill", { style: pct(emails.length) }),
             h("div.hn-fill.is-maybe", { style: pct(unlock) })),
@@ -1303,6 +1306,9 @@ const CSS = `
 .crv .cr-email.is-doubt a { text-decoration: line-through; color: var(--fb-ink-2); }
 .crv .cr-badge.is-warn { background: var(--fb-warning-bg, var(--fb-card-2)); color: var(--fb-warning); border-color: var(--fb-warning); }
 .crv .cr-ready { flex: 1 1 260px; min-width: 0; max-width: 460px; }
+.crv .cr-rhead { display: flex; align-items: center; gap: 8px; }
+.crv .cr-rhead img { width: 46px; height: 21px; object-fit: cover; border-radius: 3px; flex: none; }
+.crv .cr-rhead .cr-muted { font-weight: 400; }
 .crv .cr-ready .hn-k i.is-warn { background: var(--fb-warning); opacity: 1; }
 .crv .cr-genres { color: var(--fb-ink-2); min-width: 10em; }
 .crv .cr-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; color: var(--fb-good-text); border: 1px solid var(--fb-positive); vertical-align: 1px; }

@@ -7,6 +7,7 @@
 // token is kept in the browser, and nobody else sees any of it. It also has the players' game data
 // (the Game data section).
 // Add ?data=<base url> to read another copy of the data, e.g. a local test run.
+import STEAM_DATA from "@/data/generated/steam.json";
 import CSS from "./dashboard.css?inline";
 import { SITE } from "@/data/site.js";
 import { videoImpact, videoImpactCard } from "./video-impact.js";
@@ -1384,7 +1385,11 @@ function ownSalesDetail() {
 }
 // capsule: the store art the sidebar already shows, by app id, for views that only hold app ids.
 const marketHelpers = () => ({ h, svgEl, chips, about, adminGet, adminSend, fmtNum, fmtDate, fmtDateTime, plural, copy, store, dataOverride: DATA_OVERRIDE, ownSales: ownSales(), ownSalesDetail: ownSalesDetail(),
-  capsule: (appId) => [...(state.index?.games || []), ...researchGames()].find((g) => g.appId === Number(appId))?.capsule || null });
+  capsule: (appId) => [...(state.index?.games || []), ...researchGames()].find((g) => g.appId === Number(appId))?.capsule
+    // Our own unreleased games have no capsule in the index yet - Deadstop had none, so every view
+    // that shows store art showed a blank for the one game being readied. The site's own Steam data
+    // has its header image from the day the store page goes up.
+    || STEAM_DATA.apps?.[String(appId)]?.headerImage || null });
 function renderUptimeTop() {
   document.getElementById("fb-capsule").hidden = true;
   document.getElementById("fb-title").replaceChildren("Status");

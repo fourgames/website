@@ -39,7 +39,7 @@ export function untilText(t, now) {
 const clock = (t, opts) => new Date(t * 1000).toLocaleString(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", ...opts });
 
 // The countdown to when YouTube should allow reveals again; it ticks while it's on the page.
-function limitNote(h, limit) {
+function limitNote(h, limit, ready) {
   const today = dayKey(limit.ready) === dayKey(Date.now() / 1000);
   const left = h("b.hn-big.hn-wait");
   const el = h("div.hn-limit", h("span.hn-icon", "⏳"), left,
@@ -50,7 +50,10 @@ function limitNote(h, limit) {
     if (el.isConnected) seen = true; else if (seen) return clearInterval(timer);
     const now = Date.now() / 1000;
     if (now < limit.ready) left.textContent = untilText(limit.ready, now);
-    else { clearInterval(timer); el.replaceChildren(h("span.hn-icon", "✅"), h("b", "The limit should be over: you can do a round again.")); }
+    // The button was decided once, when the page drew, so until now the countdown could run out and
+    // leave nothing to press: you had to reload the page to be told you could go again.
+    else { clearInterval(timer); el.replaceChildren(h("span.hn-icon", "\u2705"),
+      h("b", "The limit should be over: you can do a round again."), ready ? h("span.hn-go", ready()) : null); }
   };
   const timer = setInterval(tick, 15000);
   tick();
@@ -81,6 +84,8 @@ export function huntStrip(d, C) {
 
   const { current, best, atRisk } = s.streak;
   const limit = d.reveal_limit && d.reveal_limit.ready > now ? d.reveal_limit : null;
+  const copyBtn = () => h("button.btn", { type: "button", title: "Paste it into Claude Code to start a round of 10",
+    onclick: (e) => C.copy(command, e.currentTarget) }, `Copy ${command}`);
 
   return h("div.hn",
     h("div.hn-top",
@@ -96,17 +101,15 @@ export function huntStrip(d, C) {
           h("div.hn-fill.is-maybe", { style: `width:${(s.reachable / s.all) * 100}%` })),
         h("div.hn-key",
           h("span.hn-k", h("i.is-have"), h("b", num(s.reach)), " have an email"),
-          h("span.hn-k", h("i.is-maybe"), h("b", num(s.reachable)), " behind YouTube's button"),
+          h("span.hn-k", { title: `${num(s.found)} unlocked so far, about five a day` },
+            h("i.is-maybe"), h("b", num(s.reachable)), ` behind YouTube's button · ${num(s.found)} done`),
           h("span.hn-k", h("i.is-none"), h("b", num(s.all - s.reach - s.reachable)), " no way in yet")),
-        s.reachable || s.looked ? h("div.hn-sub",
-          h("div.hn-head", `Unlocking those ${num(s.reachable)}`,
-            h("span.cr-muted", ` · ${num(s.found)} done, about five a day`)),
-          h("div.hn-bar.hn-bar-2", h("div.hn-fill", { style: `width:${(s.looked / total) * 100}%` }))) : null),
+        ),
       h("div.hn-streak", h("b.hn-big", { class: current ? "is-hot" : null }, current ? `🔥 ${current}` : "0"),
         h("div", h("div.cr-muted", `${current === 1 ? "day" : "days"} in a row · best ${best}`),
           atRisk && !limit ? h("div.hn-keep", "Do a round today to keep it") : null)),
-      s.left && !limit ? h("button.btn", { type: "button", title: "Paste it into Claude Code to start a round of 10", onclick: (e) => C.copy(command, e.currentTarget) }, `Copy ${command}`) : null),
-    limit ? limitNote(h, limit) : null);
+      s.left && !limit ? copyBtn() : null),
+    limit ? limitNote(h, limit, copyBtn) : null);
 }
 
 export const HUNT_CSS = `
@@ -135,4 +138,5 @@ export const HUNT_CSS = `
 .crv .hn-limit { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--fb-line); }
 .crv .hn-icon { font-size: 1.3rem; }
 .crv .hn-wait { color: var(--fb-warning); min-width: 5.5ch; }
+.crv .hn-go { margin-left: 10px; }
 `;

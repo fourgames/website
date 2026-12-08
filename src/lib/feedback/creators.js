@@ -699,8 +699,11 @@ function draw() {
             gameId ? capsule(gameId) : null,
             h("span", gameId ? shortName(d.games[gameId]?.n || "the picked game") : "Everyone"),
             h("span.cr-muted", `${C.plural(rows.length, who)}${rows.length !== all.length ? ` of ${num(all.length)}` : ""}`)),
+          // Every part in the legend gets a part of the bar, in the same order and the same colour.
+          // "Held back" had a dot and no segment, so six of them were invisible here.
           h("div.hn-bar",
             h("div.hn-fill", { style: pct(emails.length) }),
+            h("div.hn-fill.is-warn", { style: pct(doubtful) }),
             h("div.hn-fill.is-maybe", { style: pct(unlock) })),
           h("div.hn-key",
             key("is-have", emails.length, "ready to send", "An address we can trust to be theirs"),
@@ -721,7 +724,24 @@ function draw() {
         h("th", "Games"), h("th", "Type"), h("th", "Genres"), h("th", "Email"))),
       h("tbody", ...shown.flatMap((c) => row(c, gameId ? scored.get(c.id) : null, top, today))));
     const more = rows.length > st.shown ? h("button.btn.cr-more", { type: "button", onclick: () => { st.shown += PAGE; drawList(); } }, `Show ${Math.min(PAGE, rows.length - st.shown)} more`) : null;
-    list.replaceChildren(...[head, rows.length ? h("div.cr-scroll", table) : h("p.empty", `No ${who}s match these filters.`), more].filter(Boolean));
+    // The email itself, filled in with the creator at the top of this list and the picked game, so
+    // you can read what goes out without making a draft first. Shut by default; it is a reference,
+    // not something to look at every time.
+    const sample = rows.find((c) => trust.get(c.id) && trust.get(c.id).level !== "doubtful") || rows[0];
+    const mail = sample ? (() => {
+      const closest = gameId && sample.g.length
+        ? [...sample.g].sort((x, y) => gameMatch(d.games[y[0]], weights) - gameMatch(d.games[x[0]], weights))[0] : sample.g[0];
+      const { subject, body } = previewEmail(TEMPLATES[tw ? "streamers" : "creators"], {
+        name: sample.t, game: gameId ? shortName(d.games[gameId]?.n || "") : "", theirGame: closest && d.games[closest[0]]?.n });
+      return h("details.cr-mailprev",
+        h("summary", "What the email looks like", h("span.cr-muted", " · filled in for the first creator on this list")),
+        h("div.cr-preview",
+          h("div.cr-muted", `To ${greetingName(sample.t)} <${trust.get(sample.id)?.addr || "their address"}> · from ${SENDER.name} <${SENDER.email}>`),
+          h("div", h("b", subject)),
+          h("pre.cr-body", body),
+          h("p.cr-muted", "{key} becomes a real Steam key when it is sent. Each person gets their own copy, in their language where we have the translation, and the last line is always a way to say no.")));
+    })() : null;
+    list.replaceChildren(...[head, mail, rows.length ? h("div.cr-scroll", table) : h("p.empty", `No ${who}s match these filters.`), more].filter(Boolean));
   }
 
   // Ruling a creator out for this game, and putting them back. Per game: wrong for a 2.5D
@@ -947,6 +967,44 @@ const TEMPLATES = {
     body: "Hi {name} team,\n\n[The news in one simple sentence, with the date.]\n\nI'm Danny, a 23-year-old solo developer from Sweden with no marketing budget. I made {game}: [what you do in it, in one simple sentence].\n\nSteam: {steam}\nPress kit (screenshots, trailer, logo): {press}\n\nFor a key, join https://discord.fourgames.se and type /request type:press.\n\nThanks,\nDanny\nFour Games",
   },
 };
+// What one of these emails actually looks like, built the same way the server builds it
+// (outreach.py: greeting_name, render, with_opt_out), so the page can show it without a draft
+// existing. Kept beside TEMPLATES so the two are changed together.
+const OPT_OUT_LINE = "If you don't want emails like this, just tell me and I won't email again.";
+const NAME_SPLIT = /\s[|\u2013\u2014-]\s/;
+const NAME_TAIL = /\s*(official|tv|yt|channel|gaming)$/i;
+// The channel name as it reads after "Hi": without a tagline after " | " or " - ", and without a
+// trailing "Official", "TV" or "Channel". The whole name when that would leave nothing.
+export function greetingName(name) {
+  const whole = (name || "").trim();
+  const head = whole.split(NAME_SPLIT)[0].trim();
+  const short = head.replace(NAME_TAIL, "").replace(/^[\s\u2013\u2014|,.-]+|[\s\u2013\u2014|,.-]+$/g, "").trim();
+  return short || head || whole;
+}
+// The opt-out line is required - an easy way to say no - and goes above the sign-off so it does not
+// read like a mass mailing. Skipped when the message already says how to opt out.
+export function withOptOut(body, line = OPT_OUT_LINE) {
+  const text = body.replace(/\s+$/, ""), low = text.toLowerCase();
+  if (low.includes(line.toLowerCase()) || low.includes("email again") || low.includes("unsubscribe")) return text;
+  const paras = text.split("\n\n"), last = paras[paras.length - 1];
+  if (paras.length > 1 && last.includes("\n") && last.length < 80) {
+    return [...paras.slice(0, -1), line, last].join("\n\n");
+  }
+  return `${text}\n\n${line}`;
+}
+export function previewEmail(template, { name, game, theirGame }) {
+  const fields = {
+    name: greetingName(name) || "there",
+    game: game || "the game",
+    their_game: theirGame || "one of their games",
+    key: "{key}",
+    steam: "https://store.steampowered.com/app/...",
+    press: `https://press.fourgames.se/${(game || "game").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}`,
+  };
+  const fill = (t) => t.replace(/\{(\w+)\}/g, (m, k) => (k in fields ? fields[k] : m));
+  return { subject: fill(template.subject), body: withOptOut(fill(template.body)) };
+}
+
 // Outreach comes from a person, not a game: one address creators get to know across all our games
 // (the game is in the subject). Any alias of the mailbox can still be typed in the form.
 const SENDER = { name: "Danny from Four Games", email: "danny@fourgames.se" };
@@ -1309,7 +1367,7 @@ const CSS = `
 .crv .cr-rhead { display: flex; align-items: center; gap: 8px; }
 .crv .cr-rhead img { width: 46px; height: 21px; object-fit: cover; border-radius: 3px; flex: none; }
 .crv .cr-rhead .cr-muted { font-weight: 400; }
-.crv .cr-ready .hn-k i.is-warn { background: var(--fb-warning); opacity: 1; }
+.crv .cr-ready .hn-k i.is-warn, .crv .cr-ready .hn-fill.is-warn { background: var(--fb-warning); opacity: 1; }
 .crv .cr-genres { color: var(--fb-ink-2); min-width: 10em; }
 .crv .cr-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; color: var(--fb-good-text); border: 1px solid var(--fb-positive); vertical-align: 1px; }
 .crv .cr-type { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; background: var(--fb-card-2); border: 1px solid var(--fb-line); color: var(--fb-ink-2); }
@@ -1346,6 +1404,9 @@ const CSS = `
 .crv .cr-lang { margin: 6px 0; }
 .crv .cr-lang > summary { cursor: pointer; font-weight: 600; font-size: 0.88rem; }
 .crv .cr-h { margin: 12px 0 2px; color: var(--fb-title); font-size: 1.05rem; }
+.crv .cr-mailprev { margin: 0 0 12px; }
+.crv .cr-mailprev > summary { cursor: pointer; font-weight: 600; }
+.crv .cr-body { white-space: pre-wrap; font: inherit; margin: 8px 0 0; }
 .crv .cr-preview { background: var(--fb-card); border: 1px solid var(--fb-line); border-left: 3px solid var(--fb-accent); border-radius: 8px; padding: 10px 14px; margin: 10px 0 14px; }
 .crv .cr-frame { display: block; width: 100%; height: 560px; border: 1px solid var(--fb-line); border-radius: 8px; margin-top: 10px; background: #fff; }
 .crv .cr-body { white-space: pre-wrap; font: inherit; font-size: 0.88rem; margin: 8px 0 0; color: var(--fb-ink); }

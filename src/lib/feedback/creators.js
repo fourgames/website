@@ -1131,7 +1131,7 @@ function healthBox(o) {
 function newForm(d) {
   const own = Object.entries(d.games).filter(([, g]) => g.own).map(([id, g]) => [Number(id), g.n]);
   const [appid, game] = own[0] || [null, ""];
-  return { appid, game, label: game ? `${game} - YouTubers` : "", audience: "creators", n: 30, activeOnly: true, gif: false, from_name: SENDER.name, from_email: SENDER.email, daily_limit: 20, ...TEMPLATES.creators };
+  return { appid, game, label: game ? `${game} - YouTubers` : "", audience: "creators", n: 30, activeOnly: true, gif: false, unsub: true, from_name: SENDER.name, from_email: SENDER.email, daily_limit: 20, ...TEMPLATES.creators };
 }
 
 // The name a campaign gets unless you type your own: the game and who it goes to.
@@ -1199,7 +1199,7 @@ function formView(d, contacted) {
   const create = () => {
     if (leftover) { ot.msg = "Fill in the [bracketed] parts of the subject and message first."; draw(); return; }
     outreachSend("outreach", { appid: f.appid, game: f.game, label: f.label, audience: f.audience, from_name: f.from_name, from_email: f.from_email,
-      subject: f.subject, body: f.body, daily_limit: f.daily_limit, gif: f.gif, recipients: people.map((p) => p.id),
+      subject: f.subject, body: f.body, daily_limit: f.daily_limit, gif: f.gif, unsub: f.unsub ? 1 : 0, recipients: people.map((p) => p.id),
       translations: f.translations || undefined },
       (out) => { ot.form = null; ot.open = out.id; });
   };
@@ -1221,6 +1221,11 @@ function formView(d, contacted) {
     h("p.cr-muted", "The from address must be your Strato mailbox or one of its aliases (add a game address as an alias in Strato's mail settings first)."),
     h("label.cr-select", h("input", { type: "checkbox", checked: f.gif, onchange: (e) => set({ gif: e.currentTarget.checked }, false) }),
       h("span", "Add the game's GIF (makes it an HTML email; plain text has the lowest spam risk)")),
+    h("label.cr-select", h("input", { type: "checkbox", checked: f.unsub, onchange: (e) => set({ unsub: e.currentTarget.checked }, false) }),
+      h("span", "Send the List-Unsubscribe header (invisible, but Gmail reads it)")),
+    // The honest trade, in the one place it gets decided. Off, a reply is the only way out - which the
+    // server does honour, but which no filter can see.
+    h("p.cr-muted", "Nobody sees that header; it gives Gmail its own Unsubscribe button, which is a far better place for someone's annoyance to land than Report spam. It is also one of the signals that say \"bulk\", so it nudges a little toward the Promotions tab. Keep it on for anything over a hundred people or any HTML version. Turning it off leaves replying as the only way out and, for US recipients, no stated opt-out at all."),
     input("Subject", "subject"),
     area("Message", "body", 14),
     translateView(f, people, leftover),

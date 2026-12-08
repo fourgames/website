@@ -105,7 +105,13 @@ def build(msg: dict, campaign: dict, now: float, key: str | None = None) -> Emai
     mail["Subject"] = msg["subject"]
     mail["Date"] = formatdate(now, localtime=False)
     mail["Message-ID"] = make_msgid(domain=sender.rpartition("@")[2])
-    mail["List-Unsubscribe"] = f"<mailto:{sender}?subject=unsubscribe>"
+    # The way to say no, and the one a reader never sees: Gmail turns it into its own Unsubscribe
+    # button. It is also a signal that this is bulk mail, which is a small push toward the Promotions
+    # tab - so a campaign can turn it off (unsub=0) when it is a short, hand-picked, plain-text round
+    # and the reply address is the way out. Off, the only opt-out left is replying, which the IMAP
+    # side does honour; a campaign of any size should leave it on.
+    if campaign.get("unsub", 1):
+        mail["List-Unsubscribe"] = f"<mailto:{sender}?subject=unsubscribe>"
     mail.set_content(msg["body"])
     if campaign.get("gif"):  # plain text only unless the campaign asked for the GIF version
         mail.add_alternative(outreach.html_for(campaign, msg["body"]), subtype="html")

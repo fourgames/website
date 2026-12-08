@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS outreach_campaigns (
     body        TEXT NOT NULL,
     daily_limit INTEGER NOT NULL,       -- this campaign's share of the day (the global cap still holds)
     gif         INTEGER NOT NULL DEFAULT 0,  -- 1: also an HTML version with the game's GIF; 0: plain text only (least spam risk)
+    unsub       INTEGER NOT NULL DEFAULT 1,  -- 1: send the List-Unsubscribe header; 0: don't (see send.py)
     status      TEXT NOT NULL,          -- draft, approved, paused, done
     created_at  INTEGER NOT NULL,
     approved_at INTEGER
@@ -214,6 +215,7 @@ def migrate(store: Store) -> None:
         store.db.execute("ALTER TABLE outreach_messages ADD COLUMN zone TEXT")
     coverage.ensure(store)
     for name, kind in (("gif", "INTEGER NOT NULL DEFAULT 0"),   # 1 = also the HTML version with the game's GIF
+                       ("unsub", "INTEGER NOT NULL DEFAULT 1"), # 0 = no List-Unsubscribe header
                        ("paused_reason", "TEXT"),               # why the safety brake paused it
                        ("resumed_at", "INTEGER"),               # the brake only counts sends after this
                        ("label", "TEXT")):                      # the owner's own name for the campaign
@@ -573,10 +575,10 @@ def create_campaign(store: Store, spec: dict[str, Any], game_names: dict[int, st
     with store.db:
         cur = store.db.execute(
             """INSERT INTO outreach_campaigns (appid, game, label, audience, from_name, from_email, subject, body,
-                                               daily_limit, gif, status, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)""",
+                                               daily_limit, gif, unsub, status, created_at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)""",
             (appid, game, label or None, audience, from_name, from_email, subject, body, daily,
-             int(bool(spec.get("gif"))), int(now)))
+             int(bool(spec.get("gif"))), int(spec.get("unsub", 1) not in (0, False, "0", "")), int(now)))
         campaign = cur.lastrowid
         steam = steam_link(appid, campaign, audience)
         tags: dict[int, list[int]] = {}

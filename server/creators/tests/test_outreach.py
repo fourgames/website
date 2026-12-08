@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from creators import outreach
-from creators.send import Sender, Settings, own_words
+from creators.send import Sender, Settings, build, own_words
 
 from .test_creators import steam_db  # noqa: F401 - the fixture
 
@@ -107,6 +107,13 @@ def test_nothing_goes_before_approval_and_then_slowly(store):
     mail = smtp.sent[0]
     assert str(mail["From"]) == "Danny from Pomo Valley <pomovalley@fourgames.se>"
     assert str(mail["List-Unsubscribe"]) == "<mailto:pomovalley@fourgames.se?subject=unsubscribe>"
+    # A campaign can leave the header off (unsub=0): then replying is the only way out, and the IMAP
+    # side still honours it. Nothing else about the message changes.
+    camp = dict(outreach.summary(store, out["id"])["campaign"])
+    one = dict(outreach.messages(store, out["id"])[0])
+    assert build(one, camp, NOW)["List-Unsubscribe"] is not None  # on by default
+    bare = build(one, {**camp, "unsub": 0}, NOW)
+    assert bare["List-Unsubscribe"] is None and str(bare["Subject"]) == one["subject"]
     rest = sender(store, smtp, daily_max=40).send_due()
     assert rest["sent"] == 2 and outreach.summary(store, out["id"])["campaign"]["status"] == "done"
     night = datetime(2026, 11, 10, 22, tzinfo=STOCKHOLM).timestamp()

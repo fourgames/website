@@ -24,7 +24,7 @@ from .db import Store
 # An escape left on the front, undecodable now that the page is gone, so the address is lost either
 # way: "u0022senolarras@gmail.com" is not deliverable, and stripping "x30" off "x30nstillgaming"
 # would quietly drop a digit.
-STUCK = re.compile(r"^(?:u00[0-9a-f]{2}|u20[0-9a-f]{2}|x[0-9a-f]{2})(?=[a-z0-9])", re.IGNORECASE)
+STUCK = re.compile(r"^(?:u00[0-9a-f]{2}|u20[0-9a-f]{2}|x[0-9a-f]{2}(?=[a-z0-9]))", re.IGNORECASE)
 KEY = re.compile(r"^[0-9a-f]{32}$")
 TELEMETRY_HOST = re.compile(r"(^|\.)sentry(\.|$)|sentry\.io$|\.calendar\.google\.com$")
 

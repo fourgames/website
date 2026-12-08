@@ -42,7 +42,7 @@ _NOT_HANDLES = {"intent", "share", "home", "hashtag", "i", "p", "reel", "explore
 # first 5,806 we collected were like that. Decoding the escapes first both fixes those and recovers
 # the ones written \x30 (a digit), where stripping the token would have dropped a character.
 _ESCAPE = re.compile(r"\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})")
-_STUCK = re.compile(r"(?:u00[0-9a-f]{2}|u20[0-9a-f]{2}|x[0-9a-f]{2})(?=[a-z0-9])", re.IGNORECASE)
+_STUCK = re.compile(r"^(?:u00[0-9a-f]{2}|u20[0-9a-f]{2}|x[0-9a-f]{2}(?=[a-z0-9]))", re.IGNORECASE)
 
 
 def _unescape(text: str) -> str:

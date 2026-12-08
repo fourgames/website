@@ -17,7 +17,7 @@ const MAILBOX = /^(gmail|googlemail|yahoo|ymail|rocketmail|hotmail|live|msn|outl
 // A scraper artifact, not an address: an HTML or JSON escape left stuck to the front of the local
 // part ("u0022senolarras@gmail.com" was " - a quote - and the address under it is deliverable,
 // but this string is not).
-const MANGLED = /^(u00[0-9a-f]{2}|u20[0-9a-f]{2}|x[0-9a-f]{2}(?=[a-z])|amp|quot|gt|lt|nbsp)/i;
+const MANGLED = /^(u00[0-9a-f]{2}|u20[0-9a-f]{2}|x[0-9a-f]{2}(?=[a-z0-9])|amp|quot|gt|lt|nbsp)/i;
 
 // An error tracker's key or a calendar feed, picked up off a creator's own site. Shaped, not listed:
 // the host is one per customer (o276638.ingest.us.sentry.io, sentry.zipify.com), the shape is not.

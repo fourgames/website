@@ -36,8 +36,11 @@ def test_emails_inside_json_escapes():
     assert contacts.emails(r"text\u003epr@anycolor.co.jp\u003c/a") == ["pr@anycolor.co.jp"]
     # \x30 is "0": decoding keeps the digit, where stripping the token would have dropped it.
     assert contacts.emails(r"mail \x30nstillgaming@gmail.com") == ["0nstillgaming@gmail.com"]
-    # An escape token we could not decode is not an address at all.
+    # An escape token we could not decode is not an address at all, whether something follows it
+    # or the whole local part is the token (\\u002f is a slash, so that one was a piece of a URL).
     assert contacts.emails("u0022broken@gmail.com") == []
+    assert contacts.emails("u002f@mob.entertainment") == []
+    assert contacts.emails("xavier@studio.com") == ["xavier@studio.com"]
 
 
 def test_links():

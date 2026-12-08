@@ -120,6 +120,23 @@ def followable(url: str) -> bool:
     return True
 
 
+_DSN_KEY = re.compile(r"^[0-9a-f]{32}$")
+
+
+def _is_telemetry(local: str, domain: str) -> bool:
+    """A Sentry DSN or a calendar feed, not a person.
+
+    An error tracker's DSN sits in the page as "<32 hex>@o123.ingest.sentry.io" and reads as an
+    address to any scraper. Worse, it is the same address on every site using that merch or hosting
+    platform, so one key arrived as the "contact" for ScrapMan, Stumpt and DjGoHam alike - 53 of
+    them were on the list. Match the shape rather than a list of hosts, which changes per customer.
+    """
+    labels = domain.split(".")
+    return (domain.endswith("sentry.io") or "sentry" in labels
+            or domain.endswith(".calendar.google.com")
+            or bool(_DSN_KEY.match(local)))
+
+
 def page_emails(text: str, page_host: str) -> list[str]:
     text = html.unescape(text)
     found = [urllib.parse.unquote(m) for m in _MAILTO.findall(text)]
@@ -129,6 +146,7 @@ def page_emails(text: str, page_host: str) -> list[str]:
         local, _, domain = email.partition("@")
         if (domain in SKIP_EMAIL_DOMAINS or domain.endswith(".wixpress.com") or local in SKIP_LOCAL
                 or domain.startswith("test.") or domain.endswith(".edu")
+                or _is_telemetry(local, domain)
                 or (domain == page_host and page_host.endswith(contacts.BIO_HOSTS))):
             continue
         out.append(email)

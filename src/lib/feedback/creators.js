@@ -670,7 +670,23 @@ function draw() {
     const shown = rows.slice(0, st.shown);
     const emails = rows.filter((c) => bestEmail(c));
     const head = h("div.cr-listhead",
-      h("span", `${C.plural(rows.length, who)}${rows.length !== all.length ? ` of ${num(all.length)}` : ""}, ${num(emails.length)} with an email`),
+      // How ready this exact list is to send, and what is still in the way: of the ones with no
+      // address, the ones behind YouTube's "View email address" button are a captcha away, the rest
+      // need another route. The line used to say "178 with an email" and left the obvious next
+      // question - how do I reach the other 145? - unanswered.
+      (() => {
+        const missing = rows.filter((c) => !bestEmail(c));
+        const unlockable = missing.filter((c) => c.b === 1 && !c.ra).length;
+        const share = rows.length ? emails.length / rows.length * 100 : 0;
+        return h("span.cr-ready",
+          h("span", `${C.plural(rows.length, who)}${rows.length !== all.length ? ` of ${num(all.length)}` : ""}, `,
+            h("b", `${num(emails.length)} ready to send`), ` (${Math.round(share)}%)`),
+          h("span.cr-readybar", { title: `${num(emails.length)} have an email, ${num(missing.length)} do not` },
+            h("i", { style: `width:${share}%` })),
+          missing.length ? h("span.cr-muted", unlockable
+            ? `${num(unlockable)} of the ${num(missing.length)} missing have a hidden email to unlock`
+            : `${num(missing.length)} with no email yet`) : null);
+      })(),
       // Sort orders the list; it never filters it, so it sits with the list and not in the filter box.
       h("label.cr-sort", h("span", "Sort"),
         h("select.cr-pick", { onchange: (e) => { st.f.sort = e.currentTarget.value; st.shown = PAGE; drawList(); } },
@@ -1226,6 +1242,9 @@ const CSS = `
 .crv .cr-gm { font-weight: 650; color: var(--fb-link); }
 .crv .cr-presets { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
 .crv .cr-presethint { font-size: 0.8rem; color: var(--fb-ink-2); }
+.crv .cr-ready { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; }
+.crv .cr-readybar { display: inline-block; width: 90px; height: 6px; border-radius: 999px; background: var(--fb-line); overflow: hidden; }
+.crv .cr-readybar i { display: block; height: 100%; background: var(--fb-link); }
 .crv .cr-genres { color: var(--fb-ink-2); min-width: 10em; }
 .crv .cr-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; color: var(--fb-good-text); border: 1px solid var(--fb-positive); vertical-align: 1px; }
 .crv .cr-type { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; background: var(--fb-card-2); border: 1px solid var(--fb-line); color: var(--fb-ink-2); }

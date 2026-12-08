@@ -680,21 +680,30 @@ function draw() {
       // address, the ones behind YouTube's "View email address" button are a captcha away, the rest
       // need another route. The line used to say "178 with an email" and left the obvious next
       // question - how do I reach the other 145? - unanswered.
+      // Built the same way as the hunt strip's bar, because it answers the same question one list
+      // down: not "how far through all 34k are we" but "how far is THIS campaign from going out".
+      // It was a sentence of text, which is the wrong shape for a number you watch move.
       (() => {
         const doubtful = rows.filter((c) => trust.get(c.id)?.level === "doubtful").length;
         const missing = rows.filter((c) => !trust.get(c.id));
-        const unlockable = missing.filter((c) => c.b === 1 && !c.ra).length + doubtful;
-        const share = rows.length ? emails.length / rows.length * 100 : 0;
-        return h("span.cr-ready",
-          h("span", `${C.plural(rows.length, who)}${rows.length !== all.length ? ` of ${num(all.length)}` : ""}, `,
-            h("b", `${num(emails.length)} ready to send`), ` (${Math.round(share)}%)`),
-          h("span.cr-readybar", { title: `${num(emails.length)} with an address that can be trusted, ${num(doubtful)} with one that can't, ${num(missing.length)} with none` },
-            h("i", { style: `width:${share}%` })),
-          doubtful ? h("span.cr-muted", { title: "Open a row to see why; they are left out of campaigns" },
-            `${num(doubtful)} held back: the address may not be theirs`) : null,
-          missing.length ? h("span.cr-muted", unlockable
-            ? `${num(unlockable)} to unlock behind YouTube's button`
-            : `${num(missing.length)} with no email yet`) : null);
+        const unlock = missing.filter((c) => c.b === 1 && !c.ra).length;
+        const none = missing.length - unlock;
+        const n = rows.length || 1;
+        const pct = (x) => `width:${x / n * 100}%`;
+        const key = (cls, count, label, title) => count
+          ? h("span.hn-k", { title }, h("i", { class: cls }), h("b", num(count)), ` ${label}`) : null;
+        return h("div.cr-ready",
+          // The short name: Deadstop's full title runs to 78 characters and would eat the heading.
+          h("div.hn-head", gameId ? `This list: ${(d.games[gameId]?.n || "the picked game").split(/[:\u2013\u2014-]/)[0].trim()}` : "This list",
+            h("span.cr-muted", ` · ${C.plural(rows.length, who)}${rows.length !== all.length ? ` of ${num(all.length)}` : ""}`)),
+          h("div.hn-bar",
+            h("div.hn-fill", { style: pct(emails.length) }),
+            h("div.hn-fill.is-maybe", { style: pct(unlock) })),
+          h("div.hn-key",
+            key("is-have", emails.length, "ready to send", "An address we can trust to be theirs"),
+            key("is-warn", doubtful, "held back", "The address may not be theirs - open a row for the reason. Campaigns leave these out."),
+            key("is-maybe", unlock, "to unlock", "Behind YouTube's View email address button: a captcha each, about five a day"),
+            key("is-none", none, "no way in yet", "No address, no hidden email, nothing to follow")));
       })(),
       // Sort orders the list; it never filters it, so it sits with the list and not in the filter box.
       h("label.cr-sort", h("span", "Sort"),
@@ -1293,9 +1302,8 @@ const CSS = `
 .crv .cr-presethint { font-size: 0.8rem; color: var(--fb-ink-2); }
 .crv .cr-email.is-doubt a { text-decoration: line-through; color: var(--fb-ink-2); }
 .crv .cr-badge.is-warn { background: var(--fb-warning-bg, var(--fb-card-2)); color: var(--fb-warning); border-color: var(--fb-warning); }
-.crv .cr-ready { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 2px 10px; }
-.crv .cr-readybar { display: inline-block; width: 90px; height: 6px; border-radius: 999px; background: var(--fb-line); overflow: hidden; }
-.crv .cr-readybar i { display: block; height: 100%; background: var(--fb-link); }
+.crv .cr-ready { flex: 1 1 260px; min-width: 0; max-width: 460px; }
+.crv .cr-ready .hn-k i.is-warn { background: var(--fb-warning); opacity: 1; }
 .crv .cr-genres { color: var(--fb-ink-2); min-width: 10em; }
 .crv .cr-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; color: var(--fb-good-text); border: 1px solid var(--fb-positive); vertical-align: 1px; }
 .crv .cr-type { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; background: var(--fb-card-2); border: 1px solid var(--fb-line); color: var(--fb-ink-2); }

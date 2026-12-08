@@ -56,11 +56,14 @@ const kit = computed(() => {
 	// Alternate the bands below the viewer, whichever sections have something to show.
 	const sections = [
 		game.about.length && "description",
-		game.features.length && "features",
 		game.movies.length && "trailers",
-		game.screenshots.length && "screenshots",
+		// Thumbnail material before screenshots: a YouTuber builds from logos, key art and cut-outs and
+		// mostly skips screenshots, while a journalist wants the screenshots. Both are served, in the
+		// order the one we chase reads them.
 		game.artLanguages.length && "art",
 		game.cutouts.length && "cutouts",
+		game.screenshots.length && "screenshots",
+		game.features.length && "features",
 		"monetization",
 		"key",
 	].filter(Boolean);
@@ -92,6 +95,9 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 		<PageHeader :title="kit.game.name" :description="t('press.game.description', { name: kit.game.name })">
 			<div class="flex flex-wrap gap-3">
 				<Button :href="kit.game.storeUrl" variant="blue" icon="steam">{{ t("press.game.steamPage") }}</Button>
+				<!-- Keys up top: "don't make press hunt you down for that Steam key" is the one ask every
+				     journalist source repeats, and the request flow used to be in the last band. -->
+				<Button href="#key">{{ t("press.getKey") }}</Button>
 				<Button to="/press">{{ t("press.game.allKits") }}</Button>
 			</div>
 		</PageHeader>
@@ -163,15 +169,6 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 			</div>
 		</Section>
 
-		<Section v-if="kit.game.features.length" id="features" :tone="tone('features')" :title="t('press.game.features')">
-			<ul class="grid gap-4 md:grid-cols-2">
-				<li v-for="(feature, i) in kit.game.features" :key="i" class="card p-5">
-					<h3 v-if="feature.title" class="text-lg">{{ feature.title }}</h3>
-					<p :class="feature.title ? 'mt-2 text-base' : 'text-base'">{{ feature.text }}</p>
-				</li>
-			</ul>
-		</Section>
-
 		<Section v-if="kit.game.movies.length" id="trailers" :tone="tone('trailers')" :title="t('press.game.trailers')">
 			<ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
 				<li v-for="movie in kit.game.movies" :key="movie.thumbnail ?? movie.hls" class="card flex flex-col overflow-hidden">
@@ -204,31 +201,6 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 							<a v-if="movie.hls" :href="movie.hls" class="link">{{ t("press.game.hls") }}</a>
 						</p>
 					</div>
-				</li>
-			</ul>
-		</Section>
-
-		<Section
-			v-if="kit.game.screenshots.length"
-			id="screenshots"
-			:tone="tone('screenshots')"
-			:title="t('press.game.screenshots')"
-			:description="t('press.game.freeToUse')"
-		>
-			<ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-				<li v-for="(shot, i) in kit.game.screenshots" :key="shot.full">
-					<a :href="shot.full" target="_blank" rel="noopener noreferrer" class="block overflow-hidden rounded-lg bg-card shadow-card">
-						<img
-							:src="shot.thumb || shot.full"
-							width="600"
-							height="338"
-							:alt="t('press.game.screenshotAlt', { n: i + 1, name: kit.game.name })"
-							loading="lazy"
-							decoding="async"
-							class="aspect-video w-full object-cover"
-						/>
-						<span class="sr-only">{{ t("press.game.fullSize") }} {{ t("a11y.newTab") }}</span>
-					</a>
 				</li>
 			</ul>
 		</Section>
@@ -295,6 +267,40 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 							</span>
 						</article>
 					</a>
+				</li>
+			</ul>
+		</Section>
+
+		<Section
+			v-if="kit.game.screenshots.length"
+			id="screenshots"
+			:tone="tone('screenshots')"
+			:title="t('press.game.screenshots')"
+			:description="t('press.game.freeToUse')"
+		>
+			<ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+				<li v-for="(shot, i) in kit.game.screenshots" :key="shot.full">
+					<a :href="shot.full" target="_blank" rel="noopener noreferrer" class="block overflow-hidden rounded-lg bg-card shadow-card">
+						<img
+							:src="shot.thumb || shot.full"
+							width="600"
+							height="338"
+							:alt="t('press.game.screenshotAlt', { n: i + 1, name: kit.game.name })"
+							loading="lazy"
+							decoding="async"
+							class="aspect-video w-full object-cover"
+						/>
+						<span class="sr-only">{{ t("press.game.fullSize") }} {{ t("a11y.newTab") }}</span>
+					</a>
+				</li>
+			</ul>
+		</Section>
+
+		<Section v-if="kit.game.features.length" id="features" :tone="tone('features')" :title="t('press.game.features')">
+			<ul class="grid gap-4 md:grid-cols-2">
+				<li v-for="(feature, i) in kit.game.features" :key="i" class="card p-5">
+					<h3 v-if="feature.title" class="text-lg">{{ feature.title }}</h3>
+					<p :class="feature.title ? 'mt-2 text-base' : 'text-base'">{{ feature.text }}</p>
 				</li>
 			</ul>
 		</Section>

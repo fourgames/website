@@ -419,7 +419,7 @@ export default {
 			},
 			monetization: {
 				title: "Monetization",
-				text: "You're welcome to stream and monetize videos of this game.",
+				text: "You're welcome to stream and monetize videos of this game, sound and music included. Nothing in the game's audio will get your video claimed.",
 			},
 		},
 	},

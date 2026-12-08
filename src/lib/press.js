@@ -19,16 +19,31 @@ function slugify(name) {
 		.replace(/^-+|-+$/g, "");
 }
 
+// Steam's name is whatever the store page is called, and "Deadstop: I Drove a Car Through a Zombie
+// Apocalypse, Then Bought a Bigger Car" slugifies to 62 characters of URL. A press kit link gets
+// pasted into emails and read out loud, so a game with a joke for a title gets a short one here.
+const SLUG_OVERRIDES = { 5629700: "deadstop" };
+
 const SLUGS = new Map();
+// The slug Steam's name would have produced, for any game we renamed above. Those URLs were live
+// and in the sitemap before the rename, so the router sends them on rather than 404ing.
+const ALIASES = new Map();
 for (const appId of steam.appIds ?? []) {
 	const app = steam.apps?.[appId];
 	if (!app?.name || (app.status !== "released" && app.status !== "upcoming")) continue;
-	let slug = slugify(app.name) || String(appId);
+	const fromName = slugify(app.name) || String(appId);
+	let slug = SLUG_OVERRIDES[appId] ?? fromName;
 	if ([...SLUGS.values()].includes(slug)) slug = `${slug}-${appId}`;
 	SLUGS.set(appId, slug);
+	if (slug !== fromName) ALIASES.set(fromName, slug);
 }
 
 const BY_SLUG = new Map([...SLUGS].map(([appId, slug]) => [slug, appId]));
+
+// An old press kit slug → the one it moved to, or null. Used by the router (src/router/routes.js).
+export function pressSlugAlias(slug) {
+	return ALIASES.get(slug) ?? null;
+}
 
 // Prerendered once per language by scripts/prerender.mjs (see src/entry-server.js).
 export function pressTargets() {

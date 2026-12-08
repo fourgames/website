@@ -14,6 +14,9 @@ let press = null;
 async function loadPressGame(to) {
 	press ??= await import("@/lib/press.js");
 	if (press.hasPressKit(to.params.game)) return true;
+	// A kit that moved to a shorter URL: keep the old one working, in the language it was opened in.
+	const moved = press.pressSlugAlias(to.params.game);
+	if (moved) return localizePath(`/press/${moved}`, localeFromPath(to.path));
 	// Unknown game: the 404 page, at the same URL.
 	return { name: "not-found", params: { pathMatch: to.path.split("/").slice(1) }, query: to.query, hash: to.hash };
 }

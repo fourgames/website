@@ -1,6 +1,6 @@
 import { defaultI18n } from "@/i18n/index.js";
 import steam from "@/data/generated/steam.json";
-import trailers from "@/data/generated/trailers.json";
+import media from "@/data/generated/media.json";
 import { PLATFORM_NAMES, byRecency, getGames, upcomingDate } from "@/lib/games.js";
 
 // Press kits (/press and /press/<slug>), modelled on presskit()'s section order. Everything comes
@@ -93,12 +93,27 @@ function pressFiles(files, slug) {
 		});
 }
 
+// The looping clips from the store description, rebuilt as real GIFs by scripts/fetch-trailers.mjs.
+// These are the ones we made and put on the store page, so they come before any file dropped into
+// src/assets/press/<slug>/ by hand; both end up in the same band, shaped the same way.
+function pressLoops(appId) {
+	return (media.loops?.[appId] ?? []).map((loop, i) => ({
+		file: `gif-${i + 1}.gif`,
+		url: loop.file,
+		label: null,
+		kind: "GIF",
+		bytes: loop.bytes,
+		preview: loop.preview?.file ?? null,
+		poster: loop.poster ?? null,
+	}));
+}
+
 // Steam serves our trailers as adaptive streams only, so scripts/fetch-trailers.mjs stream-copies
 // each one into an MP4 that we host ourselves. That file is what a creator wants: same-origin, so
 // the link saves in one click, and it opens in an editor, which an .m3u8 manifest does not. Steam's
 // own mp4/webm are kept for any older trailer that still has them.
 function pressMovies(live, appId) {
-	const ours = trailers[appId] ?? [];
+	const ours = media.trailers?.[appId] ?? [];
 	return (live.movies ?? [])
 		.map((m, i) => ({ ...m, download: ours[i] ?? null }))
 		.filter((m) => m.thumbnail || m.download || m.mp4 || m.webm || m.hls);
@@ -145,7 +160,7 @@ export function getPressGame(slug, i18n = defaultI18n) {
 		priceText: price,
 		features,
 		cutouts: pressFiles(CUTOUT_FILES, slug),
-		gifs: pressFiles(GIF_FILES, slug),
+		gifs: [...pressLoops(appId), ...pressFiles(GIF_FILES, slug)],
 		movies: pressMovies(live, appId),
 		artLanguages,
 		artByLanguage,

@@ -40,7 +40,7 @@ jobs:
           path: |
             src/data/generated
             public/images/hero
-            public/press/trailers
+            public/press
           key: site-data-v2-${{ github.run_id }}
           restore-keys: site-data-v2-
 
@@ -56,7 +56,7 @@ jobs:
           path: |
             src/data/generated
             public/images/hero
-            public/press/trailers
+            public/press
           key: site-data-v2-${{ github.run_id }}
 
       # Headless Chromium for scripts/og-image.mjs, which screenshots the home page as the link-preview image.

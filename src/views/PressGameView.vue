@@ -93,6 +93,10 @@ const kit = computed(() => {
 
 // Steam opens on the trailer, but its poster is only 600px wide, so the viewer opens on the first
 // screenshot instead; the trailer stays first in the strip.
+function fileSize(bytes) {
+	return `${bytes < 1e6 ? Math.round(bytes / 1e3) + " KB" : (bytes / 1e6).toFixed(1) + " MB"}`;
+}
+
 // "1080p · 17 MB", appended to the MP4 link. Digits and units only, so it needs no translating,
 // and it answers the two things a creator checks before clicking a video link.
 function movieSpecs(download) {
@@ -270,14 +274,27 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 		>
 			<ul class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
 				<li v-for="item in kit.game.gifs" :key="item.file">
-					<a :href="item.url" :download="item.file" class="group block h-full">
+					<a :href="item.url" :download="`${kit.game.slug}-${item.file}`" class="group block h-full">
 						<article class="card card-hover flex h-full flex-col overflow-hidden">
 							<span class="block aspect-video overflow-hidden bg-dark">
-								<img :src="item.url" :alt="item.label" loading="lazy" decoding="async" class="size-full object-cover" />
+								<!-- The GIF itself is megabytes; the card animates with the small MP4 beside it and the
+								     link still downloads the GIF. No controls, so the click goes to the link. -->
+								<video
+									v-if="item.preview"
+									:src="item.preview"
+									:poster="item.poster ?? undefined"
+									autoplay
+									muted
+									loop
+									playsinline
+									preload="none"
+									class="pointer-events-none size-full object-cover"
+								/>
+								<img v-else :src="item.url" :alt="item.label ?? ''" loading="lazy" decoding="async" class="size-full object-cover" />
 							</span>
 							<span class="flex flex-col gap-0.5 p-4 text-sm">
-								<span class="font-semibold">{{ item.label }}</span>
-								<span class="text-date">{{ item.kind }}</span>
+								<span v-if="item.label" class="font-semibold">{{ item.label }}</span>
+								<span class="text-date">{{ item.kind }}<template v-if="item.bytes"> · {{ fileSize(item.bytes) }}</template></span>
 							</span>
 						</article>
 					</a>

@@ -314,6 +314,7 @@ async function fetchSteam(previous) {
 				capsuleImage: d.capsule_image ?? null,
 				backgroundImage: d.background_raw ?? null,
 				movies: (d.movies ?? []).map(steamMovie),
+				loops: steamLoops(d.about_the_game),
 				i18n: await fetchSteamTranslations(appId, d, previous?.apps?.[appId]?.i18n),
 			};
 		} catch (error) {
@@ -518,6 +519,22 @@ function steamAbout(html = "") {
 	flush();
 	sections.push(section);
 	return sections.filter((s) => s.paragraphs.length || s.items.length);
+}
+
+// The looping clips in the store description — the GIFs we uploaded. Steam re-encodes an uploaded
+// GIF to WebM (VP9) and MP4 (HEVC) and plays it in a muted autoplaying <video>, so nothing in the
+// response is a .gif and none of it is an <img>; the only way to find them is to read the tags.
+// Order matters: it is the order they appear on the store page.
+function steamLoops(html) {
+	const loops = [];
+	for (const tag of String(html ?? "").match(/<video[^>]*>[\s\S]*?<\/video>/g) ?? []) {
+		const sources = [...tag.matchAll(/src="([^"]+)"/g)].map((m) => m[1]);
+		const webm = sources.find((u) => u.includes(".webm")) ?? null;
+		const mp4 = sources.find((u) => u.includes(".mp4")) ?? null;
+		const poster = /poster="([^"]+)"/.exec(tag)?.[1] ?? null;
+		if (webm || mp4) loops.push({ webm, mp4, poster });
+	}
+	return loops;
 }
 
 // A trailer. Newer uploads only come as adaptive streams (HLS/DASH); older ones also have MP4/WebM files.

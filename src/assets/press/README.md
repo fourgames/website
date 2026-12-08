@@ -22,8 +22,15 @@ and the section stays hidden for a game with no files.
 
 ## GIFs
 
-A `.gif` in the same folder gets its own band on the page instead of appearing among the cut-outs —
-the only difference is the extension.
+**The GIFs on each store page are already on the kit page — you do not have to add them here.**
+Steam re-encodes an uploaded GIF to WebM and MP4, so there is no `.gif` left to link to;
+`scripts/fetch-trailers.mjs` pulls each loop back down at build time and rebuilds a real GIF from it,
+alongside a small MP4 the page animates with. Put a GIF on a store page and it appears on that game's
+kit page on the next build.
+
+Only add one here for a loop that is *not* on the store page. A `.gif` in the same folder gets its own
+band on the page instead of appearing among the cut-outs — the only difference is the extension — and
+it is listed after the store's own loops.
 
     src/assets/press/pomo-valley/01-harvest.gif
 

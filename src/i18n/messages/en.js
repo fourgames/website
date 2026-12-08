@@ -418,7 +418,7 @@ export default {
 			},
 			cutouts: {
 				title: "Cut-outs",
-				description: "Characters and objects from {name} on a transparent background. Free to use in thumbnails, videos and articles.",
+				description: "Characters, objects and effects from {name} on a transparent background. Free to use in thumbnails, videos and articles.",
 			},
 			monetization: {
 				title: "Monetization",

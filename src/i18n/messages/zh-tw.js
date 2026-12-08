@@ -414,7 +414,7 @@ export default {
 			},
 			cutouts: {
 				title: "去背素材",
-				description: "{name} 的角色與物件，背景透明。縮圖、影片與報導都可自由使用。",
+				description: "{name} 的角色、物件與特效，背景透明。縮圖、影片與報導都可自由使用。",
 			},
 			monetization: {
 				title: "影片營利",

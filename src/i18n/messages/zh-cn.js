@@ -413,7 +413,7 @@ export default {
 			},
 			cutouts: {
 				title: "透明背景素材",
-				description: "{name} 的角色和物件，背景透明。缩略图、视频和报道都可自由使用。",
+				description: "{name} 的角色、物件和特效，背景透明。缩略图、视频和报道都可自由使用。",
 			},
 			monetization: {
 				title: "视频收益",

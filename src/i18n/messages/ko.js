@@ -418,7 +418,7 @@ export default {
 			},
 			cutouts: {
 				title: "컷아웃",
-				description: "{name}의 캐릭터와 오브젝트를 배경 없이. 썸네일, 영상, 기사에 자유롭게 쓰세요.",
+				description: "{name}의 캐릭터, 오브젝트, 이펙트를 배경 없이. 썸네일, 영상, 기사에 자유롭게 쓰세요.",
 			},
 			monetization: {
 				title: "수익 창출",

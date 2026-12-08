@@ -421,7 +421,7 @@ export default {
 			},
 			cutouts: {
 				title: "切り抜き素材",
-				description: "{name}のキャラクターやオブジェクトを背景透過で。サムネイル、動画、記事に自由にお使いください。",
+				description: "{name}のキャラクター・オブジェクト・エフェクトを背景透過で。サムネイル、動画、記事に自由にお使いください。",
 			},
 			monetization: {
 				title: "収益化",

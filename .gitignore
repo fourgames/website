@@ -90,3 +90,11 @@ public/__fbtest/
 godot/fourgames_data/addons/godotsteam/osx/
 godot/fourgames_data/addons/godotsteam/win64/
 godot/fourgames_data/addons/godotsteam/linux64/
+
+# Creator lists and email reviews written for a campaign: they carry people's addresses, and this
+# repository is public. They live beside the code so the dashboard's numbers can be checked against
+# them, and they are never committed.
+/deadstop-outreach-list.md
+/deadstop-email-review.md
+/*-outreach-list.md
+/*-email-review.md

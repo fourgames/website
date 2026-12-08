@@ -81,7 +81,10 @@ export function emailTrust(creator, addr, source, counts) {
       ? "their own About page, and it carries the channel's name"
       : `read off ${source === "links" ? "a site they link to" : "a video of theirs"}, and it carries the channel's name` };
   }
-  if (copies > 1) {
+  // Three or more. Two channels on one address is nearly always one person's main and clips
+  // channel, or one creator's agency: of thirty such addresses reviewed by hand, every pair was
+  // the creator's own and only the threes and sixes were platform desks.
+  if (copies > 2) {
     return { level: "doubtful", why: `the same address is on ${copies} channels and carries none of their names - a platform or an agency desk` };
   }
   if (role && !mailbox) {
@@ -90,9 +93,17 @@ export function emailTrust(creator, addr, source, counts) {
   if (source === "description") {
     return { level: "likely", why: "their own About page, though the address carries no name of theirs" };
   }
-  return { level: "doubtful", why: source === "links"
-    ? "read off a site they link to, and it carries no name of theirs"
-    : "read off a video description, where a sponsor's or a friend's address can sit" };
+  // A video description is where creators put their own contact block, so an unnamed address there
+  // is unconfirmed rather than wrong: of the reviewed ones, most were the creator's own, under a
+  // heading like "Business:" in their own video. Only a site they link to is doubtful, because the
+  // site can belong to a sponsor, a shop or a server host rather than to them.
+  if (source === "video") {
+    return { level: "likely", why: "read off a video description, where a sponsor's address can also sit" };
+  }
+  if (copies > 1) {
+    return { level: "likely", why: `read off a site they link to, and also on ${copies - 1} other channel` };
+  }
+  return { level: "doubtful", why: "read off a site they link to, and it carries no name of theirs - the site may be a shop's or a host's" };
 }
 
 // The address a campaign should use, and how far it can be trusted: the surest of the creator's

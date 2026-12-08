@@ -21,13 +21,18 @@ const contact = [
 	{ label: t("press.facts.contactForm"), href: "#contact" },
 ];
 
+// Where we post news, not every account we hold: all eleven wrapped into six lines of link soup in a
+// panel meant to be skimmed. The footer still carries the full set, and Discord is the contact row.
+const PRESS_SOCIALS = ["YouTube", "Steam", "X", "Bluesky"];
+const pressSocials = PRESS_SOCIALS.map((label) => SOCIALS.find((s) => s.label === label)).filter(Boolean);
+
 const facts = [
 	{ label: t("press.facts.studio"), value: SITE.name },
 	{ label: t("press.facts.basedIn"), value: t("press.sweden") },
 	{ label: t("press.facts.founded"), value: "2023" },
 	{ label: t("press.facts.website"), links: [{ label: SITE.url.replace(/^https:\/\//, ""), href: SITE.url }] },
 	{ label: t("press.facts.contact"), links: contact },
-	{ label: t("press.facts.social"), links: SOCIALS.map((s) => ({ label: s.label, href: s.href })) },
+	{ label: t("press.facts.social"), links: pressSocials.map((s) => ({ label: s.label, href: s.href })) },
 ];
 
 // Files that already ship in /public: the clover as a vector and as a PNG.

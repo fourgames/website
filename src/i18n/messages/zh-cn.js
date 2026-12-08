@@ -353,6 +353,7 @@ export default {
 			platforms: "平台",
 			price: "价格",
 			languages: "支持语言",
+			languagesValue: "{n} 种语言，包括 {list}",
 			steam: "Steam",
 		},
 		games: {

@@ -361,6 +361,7 @@ export default {
 			platforms: "プラットフォーム",
 			price: "価格",
 			languages: "対応言語",
+			languagesValue: "{n}言語（{list} など）",
 			steam: "Steam",
 		},
 		games: {

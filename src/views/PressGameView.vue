@@ -19,6 +19,14 @@ const i18n = useI18n();
 const { t } = i18n;
 
 // Computed from the route: going from one game's kit straight to another's reuses this component.
+// Steam's full list runs to 29 names. Spelled out it stood 178px tall in a panel where every other
+// row is 38px, and that one row was most of the dead space left beside the viewer. The count is
+// what a journalist skims for; the Steam link below has the rest.
+function languageText(languages, t) {
+	if (languages.length <= 5) return languages.join(", ");
+	return t("press.facts.languagesValue", { n: languages.length, list: languages.slice(0, 5).join(", ") });
+}
+
 const kit = computed(() => {
 	const game = getPressGame(route.params.game, i18n);
 	if (!game) return null;
@@ -29,7 +37,7 @@ const kit = computed(() => {
 		{ label: t("press.facts.releaseDate"), value: game.releaseText },
 		{ label: t("press.facts.platforms"), value: game.platformNames.join(", ") },
 		{ label: t("press.facts.price"), value: game.priceText },
-		{ label: t("press.facts.languages"), value: game.languages.join(", ") },
+		{ label: t("press.facts.languages"), value: languageText(game.languages, t) },
 		{ label: t("press.facts.steam"), links: [{ label: t("press.game.steamPage"), href: game.storeUrl }] },
 		game.website && {
 			label: t("press.facts.website"),
@@ -143,11 +151,13 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 		</div>
 
 		<Section v-if="kit.game.about.length" id="description" :tone="tone('description')" :title="t('press.game.descriptionTitle')">
+			<!-- No lead paragraph repeating the short description: the factsheet panel above already
+			     shows that line, and Steam's body often repeats it a third time (withoutShortDescription
+			     in lib/press.js drops that one). It belongs on the page once. -->
 			<div class="max-w-3xl">
-				<p>{{ kit.game.description }}</p>
 				<template v-for="(block, i) in kit.game.about" :key="i">
 					<h3 v-if="block.heading" class="mt-8 text-xl">{{ block.heading }}</h3>
-					<p v-for="(paragraph, j) in block.paragraphs" :key="j" class="mt-4">{{ paragraph }}</p>
+					<p v-for="(paragraph, j) in block.paragraphs" :key="j" :class="i || j || block.heading ? 'mt-4' : ''">{{ paragraph }}</p>
 				</template>
 			</div>
 		</Section>

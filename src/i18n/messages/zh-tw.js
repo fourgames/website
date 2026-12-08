@@ -354,6 +354,7 @@ export default {
 			platforms: "平台",
 			price: "價格",
 			languages: "支援語言",
+			languagesValue: "{n} 種語言，包括 {list}",
 			steam: "Steam",
 		},
 		games: {

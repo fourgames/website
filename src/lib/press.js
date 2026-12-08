@@ -62,6 +62,18 @@ function splitAbout(sections = []) {
 	return { features, description };
 }
 
+// Steam's "About this game" nearly always opens by repeating the short description, and some games
+// repeat it twice over. The factsheet panel beside the viewer already shows that line, so a kit page
+// began by saying the same thing two or three times. Drop it wherever the body repeats it.
+function withoutShortDescription(sections, short) {
+	const norm = (text) => text.replace(/\s+/g, " ").trim();
+	const target = norm(short ?? "");
+	if (!target) return sections;
+	return sections
+		.map((section) => ({ ...section, paragraphs: section.paragraphs.filter((p) => norm(p) !== target) }))
+		.filter((section) => section.paragraphs.length);
+}
+
 // One game's press kit, in the page's language. null for a slug without one.
 export function getPressGame(slug, i18n = defaultI18n) {
 	const appId = BY_SLUG.get(slug);
@@ -70,7 +82,8 @@ export function getPressGame(slug, i18n = defaultI18n) {
 	const game = getGames(i18n).find((g) => g.appId === appId);
 	const live = steam.apps[appId];
 	const local = live.i18n?.[code] ?? {};
-	const { features, description: about } = splitAbout(local.about ?? live.about ?? []);
+	const { features, description } = splitAbout(local.about ?? live.about ?? []);
+	const about = withoutShortDescription(description, game.description);
 
 	// A specific day (or quarter) when Steam has one, "Coming soon" otherwise.
 	const releaseText =

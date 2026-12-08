@@ -358,6 +358,7 @@ export default {
 			platforms: "Platforms",
 			price: "Price",
 			languages: "Languages",
+			languagesValue: "{n} languages, including {list}",
 			steam: "Steam",
 		},
 		games: {

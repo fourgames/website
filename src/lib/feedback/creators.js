@@ -62,7 +62,8 @@ const viewStops = (tw) => VIEW_STOPS[tw ? "tw" : "yt"];
 // "a near twin" for one game and "nobody at all" for the next. Size and views already filter reach,
 // so this filters only how close the games they cover are to ours.
 // Genre fit runs 0-100, as a share of the best fit on the list, so its slider is simply per cent in
-// fives. One handle, not two: nobody wants to leave the best fits out.
+// fives. Both handles, like the other two: the top one is for working through the list a band at a
+// time without the ones already seen.
 const FIT_STOPS = [...Array.from({ length: 20 }, (_, i) => i * 5), Infinity];
 // Views tiers: typical views per video (YouTube) or typical live viewers (Twitch), lowest first.
 export const TIERS = ["bronze", "silver", "gold", "diamond"];
@@ -492,7 +493,7 @@ function draw() {
   const card = (label, value, sub, onclick) => h(onclick ? "button.cr-card.is-link" : "div.cr-card", onclick ? { type: "button", onclick } : null,
     h("div.cr-card-v", value), h("div.cr-card-l", label), sub ? h("div.cr-card-s", sub) : null);
   const setF = (patch) => { Object.assign(st.f, patch); st.shown = PAGE; draw(); };
-  // Size and views: one track with two handles each. Fixed buckets ("1k-10k") couldn't say
+  // Genre fit, size and views: one track with two handles each. Fixed buckets ("1k-10k") couldn't say
   // "everyone over 20k", and the view filter went by the badge tiers, which have no stop between
   // Silver's 5k and Gold's 25k, so "10k views or more" could not be asked for at all.
   //
@@ -503,7 +504,7 @@ function draw() {
   // Dragging must not rebuild the filter row the handle lives in - that would take the handle out
   // from under the pointer - so it writes the filter, redraws its own track and label, and leaves
   // the list until the dragging settles.
-  function rangeFilter(key, stops, title, unit, any, floor = false, fmt = undefined) {
+  function rangeFilter(key, stops, title, unit, any, fmt = undefined) {
     let timer = null;
     const last = stops.length - 1;
     const label = h("span.cr-rangeval", stopLabel(st.f[key], stops, unit, any, fmt));
@@ -515,10 +516,11 @@ function draw() {
       track.style.setProperty("--cr-a", `${a / last * 100}%`);
       track.style.setProperty("--cr-b", `${b / last * 100}%`);
       // Whichever handle sits at an end would otherwise be buried when both meet there.
-      if (ends[1]) { ends[0].style.zIndex = a > last - a ? 3 : 2; ends[1].style.zIndex = a > last - a ? 2 : 3; }
+      ends[0].style.zIndex = a > last - a ? 3 : 2;
+      ends[1].style.zIndex = a > last - a ? 2 : 3;
     };
     const apply = (moved) => {
-      let [a, b] = floor ? [Number(ends[0].value), last] : ends.map((el) => Number(el.value));
+      let [a, b] = ends.map((el) => Number(el.value));
       // Push the other handle along rather than refusing to move: dragging past is what people try.
       if (a > b) { if (moved === 0) b = a; else a = b; ends[0].value = String(a); ends[1].value = String(b); }
       st.f[key] = a === 0 && b === last ? null : [a, b];
@@ -528,10 +530,10 @@ function draw() {
       timer = setTimeout(drawList, 120);
     };
     const at = st.f[key] || anyRange(stops);
-    for (const [i, name] of floor ? [[0, "least"]] : [[0, `fewest ${unit}`], [1, `most ${unit}`]]) {
+    for (const [i, name] of [[0, `least ${unit}`], [1, `most ${unit}`]]) {
       // The bottom handle stops one short of the top: "at least no limit" means nobody.
       const el = h("input.cr-range", { type: "range", min: "0", max: String(i === 0 ? last - 1 : last),
-        step: "1", value: String(at[i]), "aria-label": floor ? `${title}, least` : `${title}, ${name}` });
+        step: "1", value: String(at[i]), "aria-label": `${title}, ${name}` });
       el.addEventListener("input", () => apply(i));
       ends.push(el);
     }
@@ -565,7 +567,7 @@ function draw() {
       select("Language", st.f.lang, [["all", "Any"], ...langs.map(([l, n]) => [l, `${LANGS[l] || (l === "?" ? "Not set" : l.toUpperCase())} (${n})`])], "lang"),
       select("Genre", st.f.genre, [["all", "Any"], ...genres.map(([t, n]) => [t, `${d.tags[t]} (${n})`])], "genre"),
       select("Sort", st.f.sort, [...(gameId ? [["fit", "Best fit for the game"]] : []), ["best", "Best overall"], ["views", tw ? "Most viewers" : "Most views per video"], ["subs", tw ? "Most followers" : "Most subscribers"], ["active", "Newest upload"], ["games", "Most games"], ["new", "Newest found"]], "sort")),
-    h("div.cr-row", ...(gameId ? [rangeFilter("fit", FIT_STOPS, "Genre fit", "fit", "Any fit", true, (n) => `${n}%`)] : []),
+    h("div.cr-row", ...(gameId ? [rangeFilter("fit", FIT_STOPS, "Genre fit", "fit", "Any fit", (n) => `${n}%`)] : []),
       rangeFilter("subs", SUBS_STOPS, "Size", tw ? "followers" : "subscribers", "Any size"),
       rangeFilter("views", viewStops(tw), tw ? "Live viewers" : "Views per video",
         tw ? "viewers" : "views", tw ? "Any viewers" : "Any views"),
@@ -586,8 +588,10 @@ function draw() {
       for (const c of rows) scored.set(c.id, fit(c, gameId, weights, d.games, today, lookSets(d)));
       const best = Math.max(...rows.map((c) => scored.get(c.id).genre), 1e-9);
       for (const s of scored.values()) s.gshare = s.genre / best * 100;
-      const [fitMin] = stopRange(st.f.fit, FIT_STOPS);
-      if (fitMin > 0) rows = rows.filter((c) => scored.get(c.id).gshare >= fitMin);
+      const [fitMin, fitMax] = stopRange(st.f.fit, FIT_STOPS);
+      if (fitMin > 0 || fitMax < Infinity) {
+        rows = rows.filter((c) => { const g = scored.get(c.id).gshare; return g >= fitMin && g <= fitMax; });
+      }
     }
     const overall = (c) => (c.own ? 10 : 0) + overallScore(c, today);  // our games' creators first
     const key = {

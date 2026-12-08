@@ -44,6 +44,12 @@ jobs:
           key: site-data-v2-${{ github.run_id }}
           restore-keys: site-data-v2-
 
+      # scripts/fetch-trailers.mjs stream-copies the Steam HLS trailers into MP4s we host ourselves
+      # and rebuilds the store loops as GIFs. ubuntu-latest has no ffmpeg, and the script skips itself
+      # without it, so the press kits would ship with neither.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Fetch build-time data
         run: npm run data
         env:

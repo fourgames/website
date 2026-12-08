@@ -416,6 +416,10 @@ export default {
 				title: "GIFs",
 				description: "Short loops from {name}, free to use in posts and articles.",
 			},
+			wallpapers: {
+				title: "Wallpapers",
+				description: "Key art from {name} at 2560×1440, with no text or logo on it — the frame to build a thumbnail on. Free to use in thumbnails, videos and articles.",
+			},
 			cutouts: {
 				title: "Cut-outs",
 				description: "Characters, objects and effects from {name} on a transparent background. Free to use in thumbnails, videos and articles.",

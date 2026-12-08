@@ -74,15 +74,25 @@ async function writeManifest(manifest) {
 	await fs.writeFile(MANIFEST, `${JSON.stringify(manifest, null, "\t")}\n`);
 }
 
-// src/assets/press/<slug>/<file> → bytes, for the files a person drops in by hand.
+// src/assets/press/<slug>/<file> → bytes, for the files a person drops in by hand. One folder deep
+// as well (<slug>/wallpapers/<file>), keyed by the path under the slug, the way the page asks for it:
+// a wallpaper is over a megabyte, which is exactly the number a journalist on a train wants printed.
 async function pressAssetSizes() {
 	const sizes = {};
 	for (const slug of await fs.readdir(ASSET_DIR).catch(() => [])) {
 		const dir = path.join(ASSET_DIR, slug);
 		if (!(await fs.stat(dir).catch(() => null))?.isDirectory()) continue;
-		for (const file of await fs.readdir(dir).catch(() => [])) {
-			const stat = await fs.stat(path.join(dir, file)).catch(() => null);
-			if (stat?.isFile()) sizes[`${slug}/${file}`] = stat.size;
+		for (const entry of await fs.readdir(dir, { withFileTypes: true }).catch(() => [])) {
+			if (entry.isFile()) {
+				const stat = await fs.stat(path.join(dir, entry.name)).catch(() => null);
+				if (stat) sizes[`${slug}/${entry.name}`] = stat.size;
+				continue;
+			}
+			if (!entry.isDirectory()) continue;
+			for (const file of await fs.readdir(path.join(dir, entry.name)).catch(() => [])) {
+				const stat = await fs.stat(path.join(dir, entry.name, file)).catch(() => null);
+				if (stat?.isFile()) sizes[`${slug}/${entry.name}/${file}`] = stat.size;
+			}
 		}
 	}
 	return sizes;

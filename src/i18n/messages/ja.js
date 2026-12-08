@@ -419,6 +419,10 @@ export default {
 				title: "GIF",
 				description: "{name}の短いループ動画。投稿や記事に自由にお使いください。",
 			},
+			wallpapers: {
+				title: "キービジュアル",
+				description: "{name} のキービジュアル（2560×1440、文字とロゴなし）。サムネイルの土台に。サムネイル、動画、記事に自由に使えます。",
+			},
 			cutouts: {
 				title: "切り抜き素材",
 				description: "{name}のキャラクター・オブジェクト・エフェクトを背景透過で。サムネイル、動画、記事に自由にお使いください。",

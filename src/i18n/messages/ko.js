@@ -416,6 +416,10 @@ export default {
 				title: "GIF",
 				description: "{name}의 짧은 반복 영상. 게시물과 기사에 자유롭게 쓰세요.",
 			},
+			wallpapers: {
+				title: "키 아트",
+				description: "{name}의 키 아트입니다. 2560×1440, 문구와 로고 없음 — 썸네일을 만드는 바탕입니다. 썸네일, 영상, 기사에 자유롭게 사용하세요.",
+			},
 			cutouts: {
 				title: "컷아웃",
 				description: "{name}의 캐릭터, 오브젝트, 이펙트를 배경 없이. 썸네일, 영상, 기사에 자유롭게 쓰세요.",

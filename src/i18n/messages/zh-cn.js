@@ -411,6 +411,10 @@ export default {
 				title: "GIF",
 				description: "{name} 的短循环动图，发帖和报道都可自由使用。",
 			},
+			wallpapers: {
+				title: "主视觉图",
+				description: "{name} 的主视觉图，2560×1440，不含文字和标志——制作缩略图的底图。可自由用于缩略图、视频和文章。",
+			},
 			cutouts: {
 				title: "透明背景素材",
 				description: "{name} 的角色、物件和特效，背景透明。缩略图、视频和报道都可自由使用。",

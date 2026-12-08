@@ -412,6 +412,10 @@ export default {
 				title: "GIF",
 				description: "{name} 的短循環動圖，發文與報導都可自由使用。",
 			},
+			wallpapers: {
+				title: "主視覺圖",
+				description: "{name} 的主視覺圖，2560×1440，不含文字和標誌——製作縮圖的底圖。可自由用於縮圖、影片和文章。",
+			},
 			cutouts: {
 				title: "去背素材",
 				description: "{name} 的角色、物件與特效，背景透明。縮圖、影片與報導都可自由使用。",

@@ -79,6 +79,7 @@ const kit = computed(() => {
 		// links. What they need after deciding is art they can build a thumbnail out of, and
 		// screenshots come last because a YouTuber mostly doesn't use them and a journalist does.
 		game.artLanguages.length && "art",
+		game.wallpapers.length && "wallpapers",
 		game.cutouts.length && "cutouts",
 		game.gifs.length && "gifs",
 		game.movies.length && "trailers",
@@ -237,6 +238,41 @@ const tone = (id) => (kit.value.sections.indexOf(id) % 2 ? "surface" : "bg");
 											.join(" · ")
 									}}
 								</span>
+							</span>
+						</article>
+						<span class="sr-only">{{ t("press.game.download") }}</span>
+					</a>
+				</li>
+			</ul>
+		</Section>
+
+		<!-- 16:9 key art, before the cut-outs: the background of a thumbnail is picked before what
+		     goes on top of it. The card shows the small twin; the link downloads the full file. -->
+		<Section
+			v-if="kit.game.wallpapers.length"
+			id="wallpapers"
+			:tone="tone('wallpapers')"
+			:title="t('press.game.wallpapers.title')"
+			:description="t('press.game.wallpapers.description', { name: kit.game.name })"
+		>
+			<ul class="grid gap-4 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]">
+				<li v-for="item in kit.game.wallpapers" :key="item.file">
+					<a :href="item.url" :download="`${kit.game.slug}-${item.file}`" class="group block h-full">
+						<article class="card card-hover flex h-full flex-col overflow-hidden">
+							<span class="block aspect-video overflow-hidden bg-dark">
+								<img
+									:src="item.preview"
+									:alt="item.label"
+									loading="lazy"
+									decoding="async"
+									class="size-full object-cover"
+								/>
+							</span>
+							<span class="flex flex-col gap-0.5 p-4 text-sm">
+								<span class="font-semibold">{{ item.label }}</span>
+								<span class="text-date"
+									>2560&times;1440 &middot; {{ item.kind }}<template v-if="item.bytes"> &middot; {{ fileSize(item.bytes) }}</template></span
+								>
 							</span>
 						</article>
 						<span class="sr-only">{{ t("press.game.download") }}</span>

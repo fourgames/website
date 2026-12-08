@@ -92,7 +92,37 @@ function splitAbout(sections = []) {
 // and crop them into a thumbnail of their own instead of being handed one. GIFs are short loops for
 // posts and articles. They share the folder and are told apart by extension.
 const CUTOUT_FILES = import.meta.glob("../assets/press/*/*.{png,webp,avif}", { eager: true, query: "?url", import: "default" });
+// A folder deeper, so these never land among the cut-outs (which glob one level only).
+const WALLPAPER_FILES = import.meta.glob("../assets/press/*/wallpapers/*.{png,jpg,webp,avif}", { eager: true, query: "?url", import: "default" });
 const GIF_FILES = import.meta.glob("../assets/press/*/*.gif", { eager: true, query: "?url", import: "default" });
+
+// 16:9 key art at full size, for building a thumbnail on: the one thing a YouTuber actually wants
+// and the one thing Steam's own store art cannot give (a header is 920x430, a library hero
+// 3840x1240 - neither is a 16:9 frame). Each file has a small ".sm" twin beside it that the card
+// shows, because a page of six 1.2 MB previews is a page nobody waits for; the link is the full one.
+function pressWallpapers(slug) {
+  const prefix = `../assets/press/${slug}/wallpapers/`;
+  const small = new Map(
+    Object.entries(WALLPAPER_FILES)
+      .filter(([path]) => path.startsWith(prefix) && path.endsWith(".sm.webp"))
+      .map(([path, url]) => [path.slice(prefix.length, -".sm.webp".length), url]),
+  );
+  return Object.entries(WALLPAPER_FILES)
+    .filter(([path]) => path.startsWith(prefix) && !path.endsWith(".sm.webp"))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([path, url]) => {
+      const file = path.slice(prefix.length);
+      const stem = file.replace(/\.[^.]+$/, "");
+      return {
+        file,
+        url,
+        preview: small.get(stem) ?? url,
+        label: stem.replace(/^\d+[a-z]?[-_]/, "").replace(/[-_]+/g, " ").replace(/^./, (c) => c.toUpperCase()),
+        kind: file.split(".").pop().toUpperCase(),
+        bytes: media.assets?.[`${slug}/wallpapers/${file}`] ?? null,
+      };
+    });
+}
 
 function pressFiles(files, slug) {
 	const prefix = `../assets/press/${slug}/`;
@@ -176,6 +206,7 @@ export function getPressGame(slug, i18n = defaultI18n) {
 		releaseText,
 		priceText: price,
 		features,
+		wallpapers: pressWallpapers(slug),
 		cutouts: pressFiles(CUTOUT_FILES, slug),
 		gifs: [...pressLoops(appId), ...pressFiles(GIF_FILES, slug)],
 		movies: pressMovies(live, appId),

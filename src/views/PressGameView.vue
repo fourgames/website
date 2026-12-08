@@ -42,9 +42,17 @@ const kit = computed(() => {
 	const game = getPressGame(route.params.game, i18n);
 	if (!game) return null;
 
+	// We develop and publish our own games, so both rows said "Four Games". One row, same answer,
+	// and the studio factsheet already words it this way. Two rows only when they really differ.
+	const studio = game.developers.join(", ");
+	const publisher = game.publishers.join(", ");
 	const facts = [
-		{ label: t("press.facts.developer"), value: game.developers.join(", ") },
-		{ label: t("press.facts.publisher"), value: game.publishers.join(", ") },
+		...(studio === publisher
+			? [{ label: t("press.facts.studio"), value: studio }]
+			: [
+					{ label: t("press.facts.developer"), value: studio },
+					{ label: t("press.facts.publisher"), value: publisher },
+				]),
 		{ label: t("press.facts.releaseDate"), value: game.releaseText },
 		{ label: t("press.facts.platforms"), value: game.platformNames.join(", ") },
 		{ label: t("press.facts.price"), value: game.priceText },

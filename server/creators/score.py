@@ -34,6 +34,16 @@ PROFILE_TAGS = 8
 # Typical views count only videos this long (Shorts' views count people scrolling past) and this old.
 LONG_VIDEO = 180
 SETTLED_DAYS = 7
+# ...and only this many of the newest of them. The median used to run over every settled long video
+# we had stored, which answers "what does a video of theirs ever get" rather than "what does one get
+# now". Measured over the 2,030 channels with enough of them, that is usually harmless - the videos
+# behind a median are 85 days old at the midpoint, 161 at the 95th, because the collector has only
+# been running since 2026 - but a sixth of channels are falling: 341 of 2,025 have their newer half
+# of videos doing under half what their older half did, and for those the all-time median overstates
+# reach twofold. "activity" does not catch them, because they are still uploading; they are simply
+# watched less. A count rather than a date cutoff, so a channel that posts twice a year still gets a
+# median instead of nothing, and 12 so it stays steady against one video going wide.
+MV_VIDEOS = 12
 # Uploads in 90 days below this: "quiet" even with a recent upload.
 ACTIVE_UPLOADS_90D = 3
 ACTIVE_FACTOR = {"active": 1.0, "quiet": 0.6, "inactive": 0.15, "unknown": 0.5}
@@ -338,11 +348,20 @@ def channel_details(db: sqlite3.Connection, ids: Iterable[str], own: set[int], n
         g[2] = max(g[2], published or 0)
         if views is not None and (dur or 0) >= LONG_VIDEO and (published or now) <= settled:
             g[1].append(views)
-    for cid, views in db.execute(
-            """SELECT channel_id, MAX(views) FROM youtube_videos WHERE views IS NOT NULL AND duration >= ?
-               AND published <= ? GROUP BY video_id""", (LONG_VIDEO, settled)):
+    newest: dict[str, list[tuple[int, int]]] = {}
+    for cid, views, published in db.execute(
+            """SELECT channel_id, MAX(views), published FROM youtube_videos WHERE views IS NOT NULL
+               AND duration >= ? AND published <= ? GROUP BY video_id""", (LONG_VIDEO, settled)):
         if cid in wanted:
-            long_all.setdefault(cid, []).append(views)
+            newest.setdefault(cid, []).append((published or 0, views))
+    for cid, rows in newest.items():  # the newest MV_VIDEOS of them, see the constant
+        rows.sort(key=lambda r: r[0], reverse=True)
+        long_all[cid] = [v for _, v in rows[:MV_VIDEOS]]
+    # How many long videos there are in all, which is a different question to which ones the median
+    # is taken over: the feed test below is a share of a channel's videos that are long, so it has to
+    # count them all. Taking it from the capped list instead would put every channel with more than
+    # MV_VIDEOS long videos under the threshold and quietly mark the whole list as feeds.
+    long_count = {cid: len(rows) for cid, rows in newest.items()}
     appids = {a for g in games.values() for a in g} | set(own)
     tags, meta, reviews, look, looks = load_steam(steam_db, appids)
     # Each of our games brings its own tag weights and its own look; a channel is judged on the
@@ -368,7 +387,7 @@ def channel_details(db: sqlite3.Connection, ids: Iterable[str], own: set[int], n
             known = [a for a in g if a in reviews]
             indie = sum(reviews[a] <= INDIE_REVIEWS for a in known) / len(known) if known else None
             videos = sum(x[0] for x in g.values())
-            feed = (videos >= FEED_VIDEOS and len(long_all.get(cid, [])) / videos < FEED_LONG_SHARE) \
+            feed = (videos >= FEED_VIDEOS and long_count.get(cid, 0) / videos < FEED_LONG_SHARE) \
                 or " ".join((r["title"] or "").lower().split()) in outlets
             out[cid] = {"mv": mv, "subscribers": r["subscribers"], "activity": act, "fit": fit,
                         "games": list(g), "indie": indie, "feed": feed}

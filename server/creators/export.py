@@ -15,8 +15,9 @@ views of those videos (null: none 3+ minutes and a week old)]], cat category, p 
 pn how many games stand behind p, sm/smn typical views of their videos of small games (under
 SMALL_GAME reviews) and how many (2+ only), fa a soft fake-audience flag: likes + comments per view
 of their long videos when very low on a big channel (FLAG_RATE, FLAG_VIEWS; not a score),
-mv typical views: the median views of their game videos of 3 minutes or more (no Shorts, whose
-views count people scrolling past) that are at least a week old, and mvn how many videos that is
+mv typical views: the median views of their newest game videos of 3 minutes or more (no Shorts, whose
+views count people scrolling past) that are at least a week old - the newest score.MV_VIDEOS of them,
+so a channel whose views have fallen away is read as it is now - and mvn how many videos that is
 (absent when none), ra when the hidden email was looked at (only once it was; with or without an email behind it), for
 the page's Email hunt.
 Also "streamers": Twitch streamers (twitch.py) in the same shape, id "tw:<user id>", pl "tw", h their

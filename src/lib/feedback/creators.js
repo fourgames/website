@@ -14,8 +14,10 @@
 //   - Genres (p): the Steam tags of the games they covered, weighted by videos and by how each game's
 //     videos did against their typical views; generic tags left out. pn = how many games stand behind
 //     it: an overlap counts x pn/(pn+2) (1 game 0.33, 4 games 0.67), so one video isn't a sure fit.
-//   - Reach (YouTube): typical views per video (mv, the median of their game videos of 3+ minutes, a
-//     week old or more), not subscribers: an 85k channel whose videos get 500 views sells nothing.
+//   - Reach (YouTube): typical views per video (mv, the median of their NEWEST game videos of 3+
+//     minutes, a week old or more), not subscribers: an 85k channel whose videos get 500 views sells
+//     nothing, and a 3.5M one whose videos now get 2,500 sells little more - which is why the median
+//     is over the newest dozen rather than everything stored.
 //     5k-300k typical views is the sweet spot for a small studio (big enough to sell, small enough to
 //     answer). Until mv is known, subscribers stand in, at most 0.6.
 //   - Reach (Twitch): typical viewers (mv, mvk "live": the median viewer count seen while they were live

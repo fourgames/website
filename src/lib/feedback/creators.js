@@ -967,17 +967,22 @@ const TEMPLATES = {
   // It is short on purpose. SplatterCat, asked how to pitch him, said to "keep the emails brief" and
   // that with a long one he finds himself "just scanning for the requisite links/materials" - the
   // trailer and the key art do the selling, so the email's job is to get out of their way.
+  //
+  // The sign-off is one name. "Four Games" under it turned a short note into a signature block, and
+  // the studio is already in the From line, the address and every link. The key line lost "Free" for
+  // the same reason rather than any spam-filter one: a key is free by definition to a creator, so the
+  // word carried nothing, while "Steam" at least says which store it opens.
   creators: {
     subject: "Steam key for {game}",
-    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch}\n\nSteam: {steam}\nPress kit: {press}\n\nFree key: {key}\n\nThanks,\nDanny\nFour Games",
+    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch}\n\nSteam: {steam}\nPress kit: {press}\n\nSteam key: {key}\n\nThanks,\nDanny",
   },
   streamers: {
     subject: "Steam key for {game}",
-    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch} It could be fun on stream.\n\nSteam: {steam}\nPress kit: {press}\n\nFree key: {key}\n\nThanks,\nDanny\nFour Games",
+    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch} It could be fun on stream.\n\nSteam: {steam}\nPress kit: {press}\n\nSteam key: {key}\n\nThanks,\nDanny",
   },
   press: {
     subject: "{game}: [the news, in a few words]",
-    body: "Hi {name} team,\n\n[The news in one simple sentence, with the date.]\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch}\n\nSteam: {steam}\nPress kit (screenshots, trailer, logo): {press}\n\nFor a key, join https://discord.fourgames.se and type /request type:press.\n\nThanks,\nDanny\nFour Games",
+    body: "Hi {name} team,\n\n[The news in one simple sentence, with the date.]\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch}\n\nSteam: {steam}\nPress kit (screenshots, trailer, logo): {press}\n\nFor a key, join https://discord.fourgames.se and type /request type:press.\n\nThanks,\nDanny",
   },
 };
 // What one of these emails actually looks like, built the same way the server builds it

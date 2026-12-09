@@ -321,3 +321,26 @@ def test_press_channels_matches_by_url_not_name(tmp_path):
     # the name match alone would have caught neither
     names = score.press_names(db)
     assert "gamespot" not in names and "電撃オンライン" not in names
+
+
+def test_reveal_queue_skips_the_creators_ruled_out_for_the_game(tmp_path):
+    """A reveal costs a captcha solved by hand, about five a day, so the queue must not offer a
+    channel already judged wrong for the game it is being built for. Four of the next thirty were
+    exactly that - a horror-only channel with 2.06M subscribers among them - until this.
+    """
+    from creators import reveal, skips
+    store = skips.prepare(Store(str(tmp_path / "c.db")))
+    for cid in ("UCkeep", "UCruled"):  # Store already holds the real schema; first_seen is NOT NULL
+        store.db.execute(
+            "INSERT INTO youtube_channels (channel_id, title, subscribers, first_seen) VALUES (?, ?, ?, 0)",
+            (cid, cid, 500_000))
+    store.db.commit()
+    appid = 5629700
+    skips.update(store, {"appid": appid, "creator": "UCruled", "skip": True, "note": "wrong for this game"})
+
+    assert reveal.ruled_out(store, appid) == {"UCruled"}
+    ranked = reveal.rank(store, ["UCkeep", "UCruled"], {appid}, 0.0, None, appid)
+    assert "UCruled" not in ranked and "UCkeep" in ranked
+    # without a target game there is no per-game verdict to apply, so nothing is dropped
+    assert set(reveal.rank(store, ["UCkeep", "UCruled"], {appid}, 0.0, None, None)) == {"UCkeep", "UCruled"}
+    store.close()

@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import sqlite3
 import sys
 import time
 
@@ -59,6 +60,14 @@ CANDIDATES = """
         WHERE c.gone = 0 AND (c.emails IS NULL OR c.emails = '[]') AND c.revealed_email IS NULL"""
 
 
+def ruled_out(store: Store, appid: int) -> set[str]:
+    """The creators ruled out for this game (creator_skips). A missing table is simply none."""
+    try:
+        return {r[0] for r in store.db.execute("SELECT creator_id FROM creator_skips WHERE appid = ?", (appid,))}
+    except sqlite3.Error:
+        return set()
+
+
 def rank(store: Store, ids: list[str], own: set[int], now: float, steam_db: str | None = None,
          target: int | None = None) -> list[str]:
     """Best first: a video of one of our games, then priority() (size x gaming x indie x fit x
@@ -70,8 +79,16 @@ def rank(store: Store, ids: list[str], own: set[int], now: float, steam_db: str 
     creators actually on the Deadstop list, and only 9 of its next 60 were on that list at all.
     Narrowing the fit to one game also narrows the look to that game's (score.py reads the look from
     each of our games' own tags), which is the signal that separated the good fits from the bad.
+
+    With a target, the creators ruled out for that game (skips.py) are dropped: a reveal costs a
+    captcha the owner solves by hand, about five a day, and spending one on a channel already judged
+    wrong for the game is the most expensive kind of waste on this list. Four of the next thirty were
+    exactly that - a horror-only channel with 2.06M subscribers among them - because this queue never
+    read the skip list.
     """
     ids = list(dict.fromkeys(ids))
+    if target:
+        ids = [c for c in ids if c not in ruled_out(store, target)]
     if not ids:
         return []
     ours: set[str] = set()

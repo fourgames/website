@@ -59,10 +59,12 @@ FIELD = re.compile(r"\{(name|game|steam|press|their_game|pitch|key|disclosure)\}
 OPT_OUT_LINE = ""
 SUGGESTED_OPT_OUT = "Not for you? Say so and I won't write again."
 
-# The generative-AI line, for the channels that ask about it and only those. Three of the 347 vetted
-# for Deadstop say they will not cover a game made with generative AI, and one of them blacklists
-# developers who hide it - so for those the honest sentence is worth more than the pitch, and for
-# everyone else it is noise in a mail that is trying to read like one person writing to one person.
+# The generative-AI line, for the channels that ask about it and only those. Not in the default body
+# (creators.js TEMPLATES): a declared store page is itself a proper disclosure, which is what the one
+# channel whose rule turns on disclosure actually asks for, and the two who say not to contact them at
+# all are better left uncontacted than written to with a paragraph they did not ask to read. Put
+# {disclosure} in a campaign's body and this fills it per recipient; leave it out and no mail carries
+# it. Kept because the next game may want it and the wording is the part worth not re-deciding.
 #
 # It says only what is true and only what is player-facing: the text is machine-translated, the art
 # is not. Code is deliberately absent - Steam's January 2026 wording separates player-facing content

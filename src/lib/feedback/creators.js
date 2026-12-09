@@ -751,13 +751,11 @@ function draw() {
     const mail = sample ? (() => {
       const closest = gameId && sample.g.length
         ? [...sample.g].sort((x, y) => gameMatch(d.games[y[0]], weights) - gameMatch(d.games[x[0]], weights))[0] : sample.g[0];
-      const sampleNote = pitchNote(sample, d);
       const { subject, body } = previewEmail(TEMPLATES[tw ? "streamers" : "creators"], {
         name: sample.t, game: gameId ? shortName(d.games[gameId]?.n || "") : "", theirGame: closest && d.games[closest[0]]?.n,
-        pitch: gameId ? d.games[gameId]?.d : null,
-        // Only the channels whose note asks about generative AI see this line (outreach.py fills it
-        // the same way when the campaign is built); for everyone else it renders away to nothing.
-        disclosure: noteFlags(sampleNote).some((fl) => fl.label === "AI") ? AI_DISCLOSURE : "" });
+        // disclosure is left out: it is not in the default body, so there is nothing to fill. Put
+        // {disclosure} in a campaign's body and outreach.py fills it per recipient from their note.
+        pitch: gameId ? d.games[gameId]?.d : null });
       return h("details.cr-mailprev",
         h("summary", "What the email looks like", h("span.cr-muted", " · filled in for the first creator on this list"),
           (() => {
@@ -1023,12 +1021,14 @@ const TEMPLATES = {
   // that with a long one he finds himself "just scanning for the requisite links/materials" - the
   // trailer and the key art do the selling, so the email's job is to get out of their way.
   //
-  // {disclosure} is empty for almost everyone. It carries one sentence about generative AI, and only
-  // to the channels whose own description asks about it (the AI flag on the row): three of the 347
-  // vetted for Deadstop refuse games made with it and one blacklists developers who hide it. The
-  // store page already declares it, which is what satisfies a "proper disclosure" rule on its own -
-  // this is so the two who said not to contact them at all are not written to blind. Everyone else's
-  // mail is unchanged, because an unasked-for paragraph about AI in a short personal note is noise.
+  // {disclosure} exists but is not in the default, the same way {their_game} is not: a field to type
+  // in where it is genuinely wanted. It carries one sentence about generative AI, filled only for the
+  // channels whose own note asks about it. It is out of the default because the store page already
+  // declares the game's AI use, and a declared store page is what satisfies a "proper disclosure"
+  // rule by itself - so the line changed nothing for the one channel whose rule turns on disclosure,
+  // and the two who said not to contact them at all are better not contacted than written to with a
+  // paragraph they did not ask to read. Left in the default it would also force every translation to
+  // carry a placeholder that renders to nothing for all but a handful of recipients.
   //
   // The sign-off is one name. "Four Games" under it turned a short note into a signature block, and
   // the studio is already in the From line, the address and every link. The key line lost "Free" for
@@ -1036,11 +1036,11 @@ const TEMPLATES = {
   // word carried nothing, while "Steam" at least says which store it opens.
   creators: {
     subject: "Steam key for {game}",
-    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch}\n\n{disclosure}\n\nSteam: {steam}\nPress kit: {press}\n\nSteam key: {key}\n\nThanks,\nDanny",
+    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch}\n\nSteam: {steam}\nPress kit: {press}\n\nSteam key: {key}\n\nThanks,\nDanny",
   },
   streamers: {
     subject: "Steam key for {game}",
-    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch} It could be fun on stream.\n\n{disclosure}\n\nSteam: {steam}\nPress kit: {press}\n\nSteam key: {key}\n\nThanks,\nDanny",
+    body: "Hi {name},\n\nI'm Danny, a 23-year-old solo developer from Sweden. I made {game}: {pitch} It could be fun on stream.\n\nSteam: {steam}\nPress kit: {press}\n\nSteam key: {key}\n\nThanks,\nDanny",
   },
   press: {
     subject: "{game}: [the news, in a few words]",
@@ -1100,11 +1100,6 @@ export function previewEmail(template, { name, game, theirGame, pitch, disclosur
 // @fourgames.se - and a From line that introduces itself reads like a company writing, which is the
 // opposite of what this mail is doing. The name can still be typed over in the form.
 const SENDER = { name: "Danny", email: "danny@fourgames.se" };
-// Mirrors outreach.py AI_DISCLOSURE. Only what is player-facing and only what is true: the text is
-// machine-translated, the art is not. Code is left out on purpose - Steam's January 2026 wording
-// separates player-facing content from AI development tools - and it never says "human-reviewed",
-// because a second model checking the first is still AI.
-const AI_DISCLOSURE = "Generative AI is used only to localize the game, so more people can play it. All art is human-made.";
 const MSG_STATUS = { queued: "Waiting", sent: "Sent", replied: "Replied", opted_out: "Said no", bounced: "Bounced", failed: "Failed", skipped: "Skipped" };
 const CAMPAIGN_STATUS = { draft: "Draft: not approved", approved: "Sending", paused: "Paused", done: "Done" };
 const ot = { data: null, error: null, loading: false, open: null, openData: null, form: null, busy: false, msg: null, shownMsg: null };

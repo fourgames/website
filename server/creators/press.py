@@ -8,7 +8,7 @@ update it from a JSON array (python -m creators.press import < press.json), one 
 
   {"name", "url", "kind": press|aggregator|trailer-channel|event, "country": ISO alpha-2 or INT,
    "language": ISO 639-1, "email" or null, "contact_url" or null, "focus", "reach": big|mid|small,
-   "notes", "source"}
+   "notes", "source", "ai": banned|player-facing|disclose|none}
 
 An outlet is matched by its address (host and path, without www or a trailing slash): importing again
 updates it and keeps when it was added. Entries without an email or a contact page are skipped.
@@ -35,6 +35,13 @@ from .db import Store
 # Which events the studio has entered is a different list (events.py, src/lib/feedback/events-list.js).
 KINDS = {"press", "aggregator", "trailer-channel", "event"}
 REACH = {"big", "mid", "small"}
+# What an outlet or event says about generative AI. Worth a field of its own rather than a line in
+# notes, because for a showcase it decides eligibility before anything else about the pitch matters,
+# and the rules differ in ways that look alike until read: "banned" is any generative AI anywhere in
+# production (crowbar's Demo Derby), "player-facing" is only what ships in the game (Six One Indie's
+# Demo Days), "disclose" is no ban but a declaration on the page (itch.io's festival, and Steam's own
+# store rule). "none" means asked and they have no rule; NULL means nobody has looked it up.
+AI = {"banned", "player-facing", "disclose", "none"}
 EMAIL = re.compile(r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
 
 
@@ -62,6 +69,7 @@ def clean(item: dict) -> dict | None:
         return None
     kind = str(item.get("kind") or "press").strip().lower()
     reach = str(item.get("reach") or "").strip().lower()
+    ai = str(item.get("ai") or "").strip().lower()
     return {
         "key": key(url), "name": str(item["name"]).strip()[:120], "url": url,
         "kind": kind if kind in KINDS else "press",
@@ -72,6 +80,7 @@ def clean(item: dict) -> dict | None:
         "reach": reach if reach in REACH else None,
         "notes": (str(item.get("notes") or "").strip()[:300] or None),
         "source": (str(item.get("source") or "").strip() or None),
+        "ai": ai if ai in AI else None,
     }
 
 
@@ -86,13 +95,14 @@ def import_list(store: Store, items: list, now: float) -> dict[str, int]:
             exists = store.db.execute("SELECT 1 FROM press WHERE key = ?", (row["key"],)).fetchone()
             store.db.execute(
                 """INSERT INTO press (key, name, url, kind, country, language, email, contact_url, focus, reach,
-                                      notes, source, added_at, updated_at)
+                                      notes, source, ai, added_at, updated_at)
                    VALUES (:key, :name, :url, :kind, :country, :language, :email, :contact_url, :focus, :reach,
-                           :notes, :source, :now, :now)
+                           :notes, :source, :ai, :now, :now)
                    ON CONFLICT(key) DO UPDATE SET name = excluded.name, url = excluded.url, kind = excluded.kind,
                        country = excluded.country, language = excluded.language, email = excluded.email,
                        contact_url = excluded.contact_url, focus = excluded.focus, reach = excluded.reach,
-                       notes = excluded.notes, source = excluded.source, updated_at = excluded.updated_at""",
+                       notes = excluded.notes, source = excluded.source, ai = excluded.ai,
+                       updated_at = excluded.updated_at""",
                 {**row, "now": int(now)})
             counts["updated" if exists else "added"] += 1
     return counts
@@ -100,7 +110,7 @@ def import_list(store: Store, items: list, now: float) -> dict[str, int]:
 
 def rows(store: Store) -> list[dict]:
     return [dict(r) for r in store.db.execute(
-        "SELECT name, url, kind, country, language, email, contact_url, focus, reach, notes, source, added_at "
+        "SELECT name, url, kind, country, language, email, contact_url, focus, reach, notes, source, ai, added_at "
         "FROM press ORDER BY country, kind, name")]
 
 
@@ -131,6 +141,10 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  {kind}: {n}")
             print("by country: " + ", ".join(f"{c or '?'} {n}" for c, n in store.db.execute(
                 "SELECT country, COUNT(*) FROM press GROUP BY country ORDER BY 2 DESC")))
+            ai = list(store.db.execute(
+                "SELECT ai, COUNT(*) FROM press WHERE ai IS NOT NULL GROUP BY ai ORDER BY 2 DESC"))
+            if ai:
+                print("generative AI rule: " + ", ".join(f"{a} {n}" for a, n in ai))
     finally:
         store.close()
     return 0

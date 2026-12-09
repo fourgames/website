@@ -872,6 +872,15 @@ function draw() {
 
 // Press, aggregators, trailer channels and event organisers (server/creators/press.py), worldwide.
 const KINDS = { press: "Press", aggregator: "Aggregator", "trailer-channel": "Trailer channel", event: "Event organiser" };
+// What an outlet or event says about generative AI. A column of its own because for a showcase it
+// decides eligibility before anything else about the pitch does, and the rules look alike until read:
+// a ban on everything in production is a different question to a ban on what ships.
+const AI_RULES = {
+  banned: { label: "No AI", cls: "cr-low", title: "All generative AI prohibited, anywhere in production - not only what ships" },
+  "player-facing": { label: "No AI in game", title: "Generative AI that ships in the game is prohibited; use in development is not" },
+  disclose: { label: "Declare AI", title: "No ban: a disclosure of generative AI use is required, as Steam's store pages also require" },
+  none: { label: "No rule", title: "Asked, and they have no rule on generative AI" },
+};
 const COUNTRY_NAMES = { INT: "International", US: "USA", GB: "UK", CA: "Canada", AU: "Australia", JP: "Japan", KR: "Korea", CN: "China", TW: "Taiwan", HK: "Hong Kong", DE: "Germany", AT: "Austria", CH: "Switzerland", FR: "France", BE: "Belgium", ES: "Spain", IT: "Italy", PL: "Poland", NL: "Netherlands", SE: "Sweden", NO: "Norway", DK: "Denmark", FI: "Finland", CZ: "Czechia", PT: "Portugal", BR: "Brazil", MX: "Mexico", AR: "Argentina", CL: "Chile", CO: "Colombia", RU: "Russia", UA: "Ukraine", TR: "Turkey", SA: "Saudi Arabia", AE: "UAE", EG: "Egypt", TH: "Thailand", VN: "Vietnam", ID: "Indonesia", PH: "Philippines", MY: "Malaysia", SG: "Singapore", IN: "India" };
 export function filterPress(list, f) {
   const q = f.q.trim().toLowerCase();
@@ -926,7 +935,7 @@ function pressView(d) {
     const emails = [...new Set(rows.map((p) => p.email).filter(Boolean))];
     const head = h("div.cr-listhead", h("span", `${C.plural(rows.length, "outlet")}${rows.length !== all.length ? ` of ${num(all.length)}` : ""}, ${num(emails.length)} with an email`),
       h("button.btn", { type: "button", disabled: !emails.length, onclick: (e) => C.copy(emails.join("\n"), e.currentTarget) }, `Copy ${C.plural(emails.length, "email")}`));
-    const table = h("table.cr-table", h("thead", h("tr", h("th", "Outlet"), h("th", "Kind"), h("th", "Where"), h("th", "Reach"), h("th.cr-num", { title: "YouTube trailer channels: typical views, the median of their newest videos of 3+ minutes, a week old or more (read every 30 days)" }, "Views"), h("th", "Focus"), h("th", "Contact"), h("th", "Notes"))),
+    const table = h("table.cr-table", h("thead", h("tr", h("th", "Outlet"), h("th", "Kind"), h("th", "Where"), h("th", "Reach"), h("th.cr-num", { title: "YouTube trailer channels: typical views, the median of their newest videos of 3+ minutes, a week old or more (read every 30 days)" }, "Views"), h("th", "Focus"), h("th", { title: "Their rule on generative AI, where they have published one. Blank means nobody has looked it up." }, "AI"), h("th", "Contact"), h("th", "Notes"))),
       h("tbody", ...rows.slice(0, st.pshown).map((p) => h("tr",
         h("td.cr-chan", h("a", { href: p.url, target: "_blank", rel: "noopener" }, p.name), h("div.cr-muted", p.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""))),
         h("td", h("span.cr-type", KINDS[p.kind] || p.kind)),
@@ -934,6 +943,9 @@ function pressView(d) {
         h("td", p.reach || "–"),
         h("td.cr-num", p.mv != null ? { title: `Median of ${C.plural(p.mvn, "video")}${p.s ? ` · ${subs(p.s)} subscribers` : ""}`, class: p.mv < 1000 ? "cr-low" : null } : null, p.mv != null ? subs(p.mv) : h("span.cr-muted", "–")),
         h("td", p.focus || "–"),
+        h("td", AI_RULES[p.ai]
+          ? h("span.cr-type", { title: AI_RULES[p.ai].title, class: AI_RULES[p.ai].cls || null }, AI_RULES[p.ai].label)
+          : h("span.cr-muted", "–")),
         h("td", p.email
           ? h("span.cr-email", h("a", { href: `mailto:${p.email}` }, p.email), h("button.cr-copy", { type: "button", onclick: (e) => C.copy(p.email, e.currentTarget) }, "Copy"),
               p.contact_url ? h("div", h("a.cr-muted", { href: p.contact_url, target: "_blank", rel: "noopener" }, "form ↗")) : null)

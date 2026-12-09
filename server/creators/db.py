@@ -113,6 +113,9 @@ CREATE TABLE IF NOT EXISTS press (
     reach       TEXT,                   -- big, mid, small
     notes       TEXT,
     source      TEXT,                   -- the page the contact was found on
+    ai          TEXT,                   -- their rule on generative AI, for the events that have one:
+                                        -- banned, player-facing, disclose, none (asked, they have none),
+                                        -- NULL: not looked up. See press.py AI.
     added_at    INTEGER NOT NULL,
     updated_at  INTEGER NOT NULL
 );
@@ -151,6 +154,9 @@ class Store:
             self.db.execute("ALTER TABLE youtube_videos ADD COLUMN views_read_at INTEGER")
         if "category" not in video_columns:  # filled in for older rows by creators.prune
             self.db.execute("ALTER TABLE youtube_videos ADD COLUMN category TEXT")
+        press_columns = {r[1] for r in self.db.execute("PRAGMA table_info(press)")}
+        if "ai" not in press_columns:  # added when the February 2027 showcases turned out to differ on it
+            self.db.execute("ALTER TABLE press ADD COLUMN ai TEXT")
 
     def close(self) -> None:
         self.db.close()

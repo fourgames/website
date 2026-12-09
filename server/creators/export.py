@@ -28,7 +28,9 @@ Twitch streamers also get mv, typical viewers: the median of the viewer counts s
 live in a searched game (mvk "live"), or, when never seen live, the median views of their past
 broadcasts a week old (mvk "vod"); mvn how many.
 Also "skips": {appid: {creator_id: {note, at}}}, the creators the owner has ruled out per game
-(skips.py), which the page leaves out of the list and of outreach.
+(skips.py), which the page leaves out of the list and of outreach, and "notes":
+{creator_id: {note, at}}, what a channel says about being pitched (notes.py) - shown on its row and
+in the email preview, because a condition read after the email has gone is read too late.
 Also "press": the press list (press.py), one object per outlet (trailer channels with s subscribers,
 mv typical views and mvn once the collector read them), and "quota": today's YouTube units
 (day, spent, limit, exhausted, reset = when YouTube's quota day ends), so the page can say when
@@ -53,6 +55,7 @@ from .db import Store
 from .games import _json, connect, own_appids
 from .press import key as press_key, rows as press_rows
 from .reveal import limit_status
+from .notes import prepare as prepare_notes, state as notes_state
 from .skips import prepare as prepare_skips, state as skips_state
 from .score import (LONG_VIDEO, LOOK_TAGS, META_TAGS, SETTLED_DAYS, TOP_TAGS, genre_profile,
                     look_of, typical as median_of)
@@ -270,6 +273,7 @@ def build(store: Store, steam_db: str, own: set[int], now: float, daily_units: i
         "searched": db.execute("SELECT COUNT(*) FROM searches").fetchone()[0],
         "press": press,
         **skips_state(prepare_skips(store)),
+        **notes_state(prepare_notes(store)),
         **({"quota": quota(store, daily_units, now)} if daily_units else {}),
         **({"reveal_limit": status} if (status := limit_status(store)) else {}),
     }

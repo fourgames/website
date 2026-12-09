@@ -146,6 +146,24 @@ export function outlet(c, data) {
 export function skipped(c, data, appid) {
   return !!(appid && data?.skips?.[appid]?.[c.id]);
 }
+// What this channel says about being pitched (notes.py). Half of a vetted list says something, and
+// it changes what you send or where you send it, so it belongs on the row rather than in a file.
+export function pitchNote(c, data) {
+  return data?.notes?.[c.id]?.note || null;
+}
+// The conditions worth a word of their own, because getting them wrong costs more than a no: AI
+// bans (one of them blacklists developers who hide it), channels that only take paid placement,
+// ones that answer no requests at all, and a side channel whose main one is somewhere else.
+const NOTE_FLAGS = [
+  [/generativ|\bIA G|100% human|AI generated|AI-generated/i, "AI", "They have a rule about generative AI - read the note before writing"],
+  [/paid (promo|placement|only)|no longer accepts unpaid|sponsor(ship)?s? only|rate card|starts at \$/i, "paid only", "They take paid placement, not keys"],
+  [/no reply|will not reply|does not accept (requests|submissions)|refuses dev|not accepting/i, "no requests", "They say they do not take pitches"],
+  [/second(ary)? channel|main channel|side channel|routes .*(to|channel)|VOD (channel|archive)/i, "other channel", "The channel to pitch may be a different one"],
+  [/agenc|management|mgmt|talent/i, "via agency", "Contact goes through an agency or manager"],
+];
+export function noteFlags(note) {
+  return note ? NOTE_FLAGS.filter(([re]) => re.test(note)).map(([, label, help]) => ({ label, help })) : [];
+}
 const TYPE_HELP = {
   "indie-variety": "Plays lots of different games, mostly small ones",
   variety: "Plays lots of different games, often big ones",
@@ -737,9 +755,21 @@ function draw() {
         name: sample.t, game: gameId ? shortName(d.games[gameId]?.n || "") : "", theirGame: closest && d.games[closest[0]]?.n,
         pitch: gameId ? d.games[gameId]?.d : null });
       return h("details.cr-mailprev",
-        h("summary", "What the email looks like", h("span.cr-muted", " · filled in for the first creator on this list")),
+        h("summary", "What the email looks like", h("span.cr-muted", " · filled in for the first creator on this list"),
+          (() => {
+            const n = rows.filter((c) => pitchNote(c, d)).length;
+            return n ? h("span.cr-muted", ` · ${n} of ${rows.length} say something about how to pitch them`) : null;
+          })()),
         h("div.cr-preview",
           h("div.cr-muted", `To ${greetingName(sample.t)} <${trust.get(sample.id)?.addr || "their address"}> · from ${SENDER.name} <${SENDER.email}>`),
+          // What this one asked for, under the address it changes. The preview is the last thing
+          // read before a campaign is made, so a condition shown anywhere else is shown too late.
+          (() => {
+            const note = pitchNote(sample, d);
+            return note ? h("div.cr-notebox",
+              h("b", "What they ask for: "), note,
+              noteFlags(note).map((fl) => h("span.cr-flag", { title: fl.help }, fl.label))) : null;
+          })(),
           h("div", h("b", subject)),
           h("pre.cr-body", body),
           h("p.cr-muted", "{key} becomes a real Steam key when it is sent, and {pitch} is the game's own Steam description. Each person gets their own copy, in their language where we have the translation. The way to say no is the List-Unsubscribe header every message carries, which is what Gmail and Outlook read - so the body says nothing about it and reads like one person writing to one person.")));
@@ -823,7 +853,14 @@ function draw() {
           ? h("span.cr-type", { title: TYPE_HELP[kind] }, kind === "press" ? "Press outlet" : "Trailer feed")
           : h("span.cr-type", { title: TYPE_HELP[c.cat] }, TYPES[c.cat] || c.cat);
       })()),
-      h("td.cr-genres", c.p.slice(0, 3).map(([t]) => d.tags[t]).filter(Boolean).join(", ")),
+      h("td.cr-genres", c.p.slice(0, 3).map(([t]) => d.tags[t]).filter(Boolean).join(", "),
+        (() => {
+          const note = pitchNote(c, d), flags = noteFlags(note);
+          if (!note) return null;
+          return h("div.cr-pitchnote", { title: note },
+            flags.length ? flags.map((f) => h("span.cr-flag", { title: f.help }, f.label))
+                          : h("span.cr-muted", "note"));
+        })()),
       h("td", email));
     if (!open) return [main];
     const cols = (f ? 1 : 0) + 9;
@@ -1415,6 +1452,11 @@ const CSS = `
 .crv .cr-rhead .cr-muted { font-weight: 400; }
 .crv .cr-ready .hn-k i.is-warn, .crv .cr-ready .hn-fill.is-warn { background: var(--fb-warning); opacity: 1; }
 .crv .cr-genres { color: var(--fb-ink-2); min-width: 10em; }
+.crv .cr-pitchnote { margin-top: .25rem; display: flex; flex-wrap: wrap; gap: .25rem; }
+.crv .cr-flag { font-size: .75rem; padding: .05rem .4rem; border-radius: .6rem; white-space: nowrap;
+  background: var(--fb-warn-bg, rgba(200,140,0,.14)); color: var(--fb-warn, #8a5a00); }
+.crv .cr-notebox { margin: .4rem 0 .6rem; padding: .5rem .6rem; border-radius: .4rem; font-size: .85rem;
+  background: var(--fb-warn-bg, rgba(200,140,0,.1)); display: flex; flex-wrap: wrap; gap: .35rem; align-items: baseline; }
 .crv .cr-badge { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; color: var(--fb-good-text); border: 1px solid var(--fb-positive); vertical-align: 1px; }
 .crv .cr-type { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 600; white-space: nowrap; background: var(--fb-card-2); border: 1px solid var(--fb-line); color: var(--fb-ink-2); }
 .crv .cr-act { white-space: nowrap; font-weight: 600; }

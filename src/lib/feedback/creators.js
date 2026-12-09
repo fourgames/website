@@ -143,6 +143,45 @@ export function outlet(c, data) {
 // that ours lacks is the same for him and Splattercatgaming (0.57). On the numbers they are the same
 // channel, so any cut that moved him moved the ones we want. What rules him out - 3D realistic co-op
 // automobile sims against our solo 2.5D side-scrolling incremental - simply isn't in the tags.
+// Free mail: whatever it is called, the person reads it themselves. Only the custom domains can
+// tell us anything, so these are taken out before the roster test below.
+const FREE_MAIL = new Set(["gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "hotmail.co.uk",
+  "hotmail.fr", "hotmail.de", "live.com", "live.co.uk", "live.de", "yahoo.com", "yahoo.co.jp", "yahoo.fr",
+  "ymail.com", "icloud.com", "me.com", "aol.com", "proton.me", "protonmail.com", "pm.me", "gmx.de",
+  "gmx.net", "gmx.com", "web.de", "t-online.de", "mail.ru", "yandex.ru", "yandex.com", "naver.com",
+  "daum.net", "qq.com", "163.com", "zoho.com", "tutanota.com", "fastmail.com", "mail.com", "orange.fr",
+  "free.fr", "libero.it", "seznam.cz", "wp.pl", "o2.pl", "onet.pl", "abv.bg", "bk.ru", "list.ru", "inbox.ru"]);
+// How many channels in the whole list answer at each custom domain. A creator's own domain is theirs
+// alone; a network, label or management company answers for a roster, so its domain comes back again
+// and again. That count is the whole signal - no list of agency names to keep up to date, and it
+// catches the ones whose name says nothing (screenwavemedia.com answers for 16 channels).
+export function rosterDomains(data) {
+  if (!data._domains) {
+    const m = new Map();
+    for (const c of data?.creators || []) {
+      for (const [addr] of c.e || []) {
+        const dom = String(addr).split("@")[1]?.toLowerCase();
+        if (!dom || FREE_MAIL.has(dom)) continue;
+        if (!m.has(dom)) m.set(dom, new Set());
+        m.get(dom).add(c.id);
+      }
+    }
+    data._domains = new Map([...m].map(([dom, ids]) => [dom, ids.size]));
+  }
+  return data._domains;
+}
+// The address we would use, where it belongs to a company rather than to them. Three channels, not
+// two: a creator with a second channel on their own domain makes two, and two of the 34 this first
+// flagged were exactly that (maxpalaro.com.br, arhn.eu). It is a floor, not a count - an agency with
+// one client on the list looks like a personal domain (7studiosagency.com did).
+export function companyRoute(c, data) {
+  const addr = sureEmail(c, data)?.addr || (c.e || [])[0]?.[0];
+  const dom = addr ? String(addr).split("@")[1]?.toLowerCase() : null;
+  if (!dom || FREE_MAIL.has(dom)) return null;
+  const channels = rosterDomains(data).get(dom) || 1;
+  return channels >= 3 ? { domain: dom, channels } : null;
+}
+
 export function skipped(c, data, appid) {
   return !!(appid && data?.skips?.[appid]?.[c.id]);
 }
@@ -829,7 +868,11 @@ function draw() {
           tr && tr.level !== "sure" ? h("span.cr-badge", { class: tr.level === "doubtful" ? "is-warn" : null, title: tr.why },
             tr.level === "doubtful" ? "may not be theirs" : "unconfirmed") : null,
           c.e.length > 1 ? h("span.cr-muted", ` +${c.e.length - 1}`) : null,
-          h("button.cr-copy", { type: "button", title: "Copy", onclick: (e) => { e.stopPropagation(); C.copy(best[0], e.currentTarget); } }, "Copy"))
+          h("button.cr-copy", { type: "button", title: "Copy", onclick: (e) => { e.stopPropagation(); C.copy(best[0], e.currentTarget); } }, "Copy"),
+          (() => {  // whose address it is, under the address itself
+            const co = companyRoute(c, d);
+            return co ? h("div", h("span.cr-flag", { title: `${co.channels} channels in this list answer at ${co.domain}, so it is a network or management company rather than them. German and Japanese channels are about three times as likely to be represented as the average, and around half of those over 100k subscribers are.` }, "company route")) : null;
+          })())
       : c.b === 1 ? h("span.cr-muted", { title: "Has a business email behind YouTube's View email address button (needs a captcha)" }, "hidden")
       : h("span.cr-muted", "–");
     const main = h("tr.cr-main", { class: open ? "is-open" : null, onclick: toggle },

@@ -802,8 +802,8 @@ function draw() {
             .map(([v, text]) => h("option", { value: v, selected: v === st.f.sort }, text)))),
       h("button.btn", { type: "button", disabled: !emails.length, title: "One email per creator, the surest of theirs; bounced ones and addresses that may not be theirs left out, one per line", onclick: (e) => C.copy(emails.map((c) => trust.get(c.id).addr).join("\n"), e.currentTarget) }, `Copy ${C.plural(emails.length, "email")}`));
     const table = h("table.cr-table",
-      h("thead", h("tr", ...(gameId ? [h("th.cr-num", "Fit")] : []), h("th", "Channel"), h("th.cr-num", tw ? "Followers" : "Subs"), h("th.cr-num", { title: tw ? "Typical viewers: the median viewer count seen while they were live in a searched game, or, if never seen live, their past broadcasts' views (marked vod)" : "Typical views per video: the median of their game videos of 3+ minutes, a week old or more" }, tw ? "Viewers" : "Views"), h("th", "Lang"), h("th", tw ? "Last stream" : "Last upload"),
-        h("th", "Games"), h("th", "Type"), h("th", "Genres"), h("th", "Email"))),
+      h("thead", h("tr", ...(gameId ? [h("th.cr-num", "Fit")] : []), h("th", "Channel"), h("th.cr-num", tw ? "Followers" : "Subs"), h("th.cr-num", { title: tw ? "Typical viewers: the median viewer count seen while they were live in a searched game, or, if never seen live, their past broadcasts' views (marked vod)" : "Typical views per video: the median of their game videos of 3+ minutes, a week old or more" }, tw ? "Viewers" : "Views"), h("th.cr-c-lang", "Lang"), h("th.cr-c-last", tw ? "Last stream" : "Last upload"),
+        h("th.cr-c-games", "Games"), h("th.cr-c-type", "Type"), h("th.cr-genres", "Genres"), h("th", "Email"))),
       h("tbody", ...shown.flatMap((c) => row(c, gameId ? scored.get(c.id) : null, top, today))));
     const more = rows.length > st.shown ? h("button.btn.cr-more", { type: "button", onclick: () => { st.shown += PAGE; drawList(); } }, `Show ${Math.min(PAGE, rows.length - st.shown)} more`) : null;
     // The email itself, filled in with the creator at the top of this list and the picked game, so
@@ -905,30 +905,33 @@ function draw() {
         tierBadge(c),
         c.own ? h("span.cr-badge", { title: tw ? "Streamed one of our games" : "Made a video of one of our games" }, "ours") : null,
         c.pk ? h("span.cr-badge", { title: "Twitch partner or affiliate" }, c.pk) : null,
-        c.h ? h("div.cr-muted", c.h) : null),
+        c.h ? h("div.cr-muted", c.h) : null,
+        // The note's flags live here, not in the Genres cell they started in: that column is the
+        // first to scroll off a narrow window, and a warning you have to scroll sideways to find is
+        // a warning you do not see. Checked on a 1024-wide window, where every flag was off-screen.
+        (() => {
+          const note = pitchNote(c, d), flags = noteFlags(note);
+          if (!note) return null;
+          return h("div.cr-pitchnote", { title: note },
+            flags.length ? flags.map((fl) => h("span.cr-flag", { title: fl.help }, fl.label))
+                         : h("span.cr-muted", "note"));
+        })()),
       h("td.cr-num", subs(c.s)),
       tw ? h("td.cr-num", c.mv != null ? { title: c.mvk === "live" ? `Median viewers in ${C.plural(c.mvn, "live stream")} we saw` : `Never seen live: median views of ${C.plural(c.mvn, "past broadcast")}`, class: c.mv < 20 ? "cr-low" : null } : { title: "Not known yet: never seen live, no past broadcast a week old" },
           c.mv != null ? subs(c.mv) : h("span.cr-muted", "–"), c.mv != null && c.mvk !== "live" ? h("span.cr-muted", " vod") : null)
         : h("td.cr-num", c.mv != null ? { title: `Median of ${C.plural(c.mvn, "long video")}${c.s ? `, ${Math.round(c.mv / c.s * 100)}% of subscribers` : ""}`, class: c.mv < 1000 ? "cr-low" : null } : { title: "Not known yet: no game video of 3+ minutes a week old" }, c.mv != null ? subs(c.mv) : h("span.cr-muted", "–"),
           c.fa != null ? h("span.cr-flag", { title: `Few likes and comments for the views: ${(c.fa * 1000).toFixed(1)} per 1,000 views (most channels get 20+). The audience may be bought or auto-played. Only a flag: it isn't in any score.` }, " ⚠") : null),
 
-      h("td", { title: LANGS[c.l] || "" }, (c.l || "–").toUpperCase(), c.c ? h("span.cr-muted", ` ${c.c}`) : null),
-      h("td", h("span.cr-act", { class: `is-${act}`, title: tw ? "Newest broadcast of a game we searched. We only see those, so after 30 days it says not known, not inactive: they may stream other games." : c.lu ? `Newest upload of any kind${c.u90 != null ? ` · ${c.u90 >= 50 ? "50+" : c.u90} uploads in 90 days` : ""}` : c.lv ? "Newest video of a game we searched (the newest upload isn't read yet)" : "" }, ago(lastActive(c)))),
-      h("td.cr-gamescol", { title: games.join(", ") }, h("b", c.g.length), " ", h("span.cr-muted", games.slice(0, 2).join(", "))),
-      h("td", (() => {
+      h("td.cr-c-lang", { title: LANGS[c.l] || "" }, (c.l || "–").toUpperCase(), c.c ? h("span.cr-muted", ` ${c.c}`) : null),
+      h("td.cr-c-last", h("span.cr-act", { class: `is-${act}`, title: tw ? "Newest broadcast of a game we searched. We only see those, so after 30 days it says not known, not inactive: they may stream other games." : c.lu ? `Newest upload of any kind${c.u90 != null ? ` · ${c.u90 >= 50 ? "50+" : c.u90} uploads in 90 days` : ""}` : c.lv ? "Newest video of a game we searched (the newest upload isn't read yet)" : "" }, ago(lastActive(c)))),
+      h("td.cr-gamescol.cr-c-games", { title: games.join(", ") }, h("b", c.g.length), " ", h("span.cr-muted", games.slice(0, 2).join(", "))),
+      h("td.cr-c-type", (() => {
         const kind = outlet(c, d);
         return kind
           ? h("span.cr-type", { title: TYPE_HELP[kind] }, kind === "press" ? "Press outlet" : "Trailer feed")
           : h("span.cr-type", { title: TYPE_HELP[c.cat] }, TYPES[c.cat] || c.cat);
       })()),
-      h("td.cr-genres", c.p.slice(0, 3).map(([t]) => d.tags[t]).filter(Boolean).join(", "),
-        (() => {
-          const note = pitchNote(c, d), flags = noteFlags(note);
-          if (!note) return null;
-          return h("div.cr-pitchnote", { title: note },
-            flags.length ? flags.map((f) => h("span.cr-flag", { title: f.help }, f.label))
-                          : h("span.cr-muted", "note"));
-        })()),
+      h("td.cr-genres", c.p.slice(0, 3).map(([t]) => d.tags[t]).filter(Boolean).join(", ")),
       h("td", email));
     if (!open) return [main];
     const cols = (f ? 1 : 0) + 9;
@@ -1531,7 +1534,29 @@ const CSS = `
 .crv .cr-rhead img { width: 46px; height: 21px; object-fit: cover; border-radius: 3px; flex: none; }
 .crv .cr-rhead .cr-muted { font-weight: 400; }
 .crv .cr-ready .hn-k i.is-warn, .crv .cr-ready .hn-fill.is-warn { background: var(--fb-warning); opacity: 1; }
-.crv .cr-genres { color: var(--fb-ink-2); min-width: 10em; }
+.crv .cr-genres { color: var(--fb-ink-2); }
+/* The list has to fit the window. Ten columns of creator will not, so the ones that are context
+   rather than decision drop out as it narrows, widest-first: Games and Type, then Genres, then
+   Language and Last upload. What is always there is what you choose by - the fit score, who they
+   are, how big, how many views, and how to reach them - plus the note flags, which moved into the
+   Channel cell for this reason. Everything dropped is still in the row you expand, so nothing is
+   lost, and nobody has to scroll sideways to find a warning. */
+/* Measured against the SPACE THE LIST HAS, not the window: with the dashboard's own chrome around
+   it a 1024-wide window leaves the list 726, so window-width breakpoints fire at the wrong moment
+   and the table still overflowed. cr-scroll keeps overflow-x for the stubborn cases. */
+.crv .cr-scroll { container-type: inline-size; container-name: crlist; }
+@container crlist (max-width: 1150px) { .crv .cr-c-games, .crv .cr-c-type { display: none; } }
+@container crlist (max-width: 900px)  { .crv .cr-genres { display: none; } }
+@container crlist (max-width: 760px)  { .crv .cr-c-last { display: none; } }
+@container crlist (max-width: 640px)  { .crv .cr-c-lang { display: none; } }
+.crv .cr-table { table-layout: auto; }
+/* The email cell was 447px of an 801px table: a long address, the quality badge and the Copy button
+   all on one line, none of them willing to wrap. Wrapping them and capping the cell is what finally
+   made the list fit without a sideways scrollbar. */
+.crv .cr-email { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 3px 6px;
+  max-width: 15em; overflow-wrap: anywhere; }
+.crv .cr-email > a { overflow-wrap: anywhere; min-width: 0; }
+.crv .cr-chan { min-width: 9em; }
 .crv .cr-pitchnote { margin-top: .25rem; display: flex; flex-wrap: wrap; gap: .25rem; }
 .crv .cr-flag { font-size: .75rem; padding: .05rem .4rem; border-radius: .6rem; white-space: nowrap;
   background: var(--fb-warn-bg, rgba(200,140,0,.14)); color: var(--fb-warn, #8a5a00); }

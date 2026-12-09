@@ -1026,7 +1026,10 @@ export function previewEmail(template, { name, game, theirGame, pitch }) {
 
 // Outreach comes from a person, not a game: one address creators get to know across all our games
 // (the game is in the subject). Any alias of the mailbox can still be typed in the form.
-const SENDER = { name: "Danny from Four Games", email: "danny@fourgames.se" };
+// Just the first name. "Danny from Four Games" said the studio twice - the address is already
+// @fourgames.se - and a From line that introduces itself reads like a company writing, which is the
+// opposite of what this mail is doing. The name can still be typed over in the form.
+const SENDER = { name: "Danny", email: "danny@fourgames.se" };
 const MSG_STATUS = { queued: "Waiting", sent: "Sent", replied: "Replied", opted_out: "Said no", bounced: "Bounced", failed: "Failed", skipped: "Skipped" };
 const CAMPAIGN_STATUS = { draft: "Draft: not approved", approved: "Sending", paused: "Paused", done: "Done" };
 const ot = { data: null, error: null, loading: false, open: null, openData: null, form: null, busy: false, msg: null, shownMsg: null };

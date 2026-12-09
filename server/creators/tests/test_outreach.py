@@ -9,7 +9,8 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from creators import outreach
+from creators import notes, outreach
+from creators.db import Store
 from creators.send import Sender, Settings, build, own_words
 
 from .test_creators import steam_db  # noqa: F401 - the fixture
@@ -372,3 +373,30 @@ def test_a_reply_teaches_us_their_name_from_the_same_address_only(store):
     assert outreach.first_name(store, "alpha@mail.com") == ("Anna", "reply")
     assert s.handle(reply("Tom Manager <tom@agency.com>", "shared@mail.com")) == "replied"
     assert outreach.first_name(store, "shared@mail.com") is None
+
+
+def test_disclosure_only_for_channels_that_ask(tmp_path):
+    """The generative-AI line reaches the channels whose note asks about it, and nobody else.
+
+    Three of the 347 vetted for Deadstop refuse games made with generative AI and one blacklists
+    developers who hide it; for everyone else an unasked-for paragraph about AI is noise in a mail
+    meant to read like one person writing to one person. An empty field must also leave no gap.
+    """
+    store = Store(str(tmp_path / "c.db"))
+    store.db.executescript(notes.SCHEMA)
+    notes.put(store, "UCbans", "DO NOT CONTACT ME IF YOUR GAME WAS MADE WITH GENERATIVE AI")
+    notes.put(store, "UCfine", "Send one email with the Steam key included, no embargoes.")
+
+    assert outreach.AI_NOTE.search(outreach.note_for(store, "UCbans"))
+    assert not outreach.AI_NOTE.search(outreach.note_for(store, "UCfine"))
+    assert outreach.note_for(store, "UCunknown") == ""   # no row is simply no note
+
+    body = "Hi {name},\n\nI made {game}.\n\n{disclosure}\n\nSteam: {steam}\n\nThanks"
+    asked = outreach.render(body, {"name": "A", "game": "G", "steam": "s", "disclosure": outreach.AI_DISCLOSURE})
+    quiet = outreach.render(body, {"name": "A", "game": "G", "steam": "s", "disclosure": ""})
+    assert "localize the game" in asked
+    assert "localize" not in quiet
+    assert "\n\n\n" not in quiet and "\n\n\n" not in asked   # the empty field leaves no blank gap
+    # never claims a human read it: a judge model checking a translator model is still AI
+    assert "human-reviewed" not in outreach.AI_DISCLOSURE.lower()
+    store.close()

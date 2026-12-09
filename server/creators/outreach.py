@@ -19,7 +19,9 @@ first_name(); else the channel; for press the outlet), {game}, {steam} (the stor
 link with this campaign's UTM tags, see steam_link()), {press} (the game's press page on
 press.fourgames.se), {their_game} (for a creator: the game they covered that is most like the
 campaign's game, by Steam tags; for press: empty), {pitch} (what you do in the game, in the
-store's own words: its Steam short description), {key} (a Steam key for the game from the key bot's pool, put in when the email is
+store's own words: its Steam short description), {disclosure} (the generative-AI sentence, filled
+only for the channels whose own note asks about it and empty for everyone else, so the line it sits
+on closes up; a translation may give the wording in its language), {key} (a Steam key for the game from the key bot's pool, put in when the email is
 sent; see keys.py). Anything else is written as it is.
 
 This module is the database side, used by send.py and by the game-data server's admin routes
@@ -30,6 +32,7 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 import time
 from typing import Any
 
@@ -46,7 +49,7 @@ MAX_SUBJECT = 150
 MAX_BODY = 5000
 STATUSES = ("draft", "approved", "paused", "done")
 EMAIL = re.compile(r"^[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$")
-FIELD = re.compile(r"\{(name|game|steam|press|their_game|pitch|key)\}")
+FIELD = re.compile(r"\{(name|game|steam|press|their_game|pitch|key|disclosure)\}")
 # How to say no. Mailbox providers read the List-Unsubscribe header (send.py sets it on every
 # message), and that header - with SPF, DKIM and DMARC - is what actually keeps the domain out of the
 # spam folders. A sentence in the body does nothing for them, and it makes an email written to one
@@ -55,6 +58,22 @@ FIELD = re.compile(r"\{(name|game|steam|press|their_game|pitch|key)\}")
 # "opt_out": "..." - SUGGESTED_OPT_OUT is the wording if it is ever wanted back.
 OPT_OUT_LINE = ""
 SUGGESTED_OPT_OUT = "Not for you? Say so and I won't write again."
+
+# The generative-AI line, for the channels that ask about it and only those. Three of the 347 vetted
+# for Deadstop say they will not cover a game made with generative AI, and one of them blacklists
+# developers who hide it - so for those the honest sentence is worth more than the pitch, and for
+# everyone else it is noise in a mail that is trying to read like one person writing to one person.
+#
+# It says only what is true and only what is player-facing: the text is machine-translated, the art
+# is not. Code is deliberately absent - Steam's January 2026 wording separates player-facing content
+# from AI development tools, so it is not disclosable and a claim about it would be untrue anyway.
+# Never widen this to "human-reviewed" or similar unless a fluent person actually reads the output:
+# a second model checking the first is still AI, and an inaccurate disclosure is what the blacklist
+# is for.
+AI_DISCLOSURE = ("Generative AI is used only to localize the game, so more people can play it. "
+                 "All art is human-made.")
+# Whose note asks for it: the same test the dashboard's AI flag uses (creators.js NOTE_FLAGS).
+AI_NOTE = re.compile(r"generativ|\bIA G|100% human|AI[- ]generated", re.I)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS outreach_campaigns (
@@ -264,7 +283,9 @@ def apply_brake(store: Store, now: float) -> list[str]:
 
 
 def render(template: str, fields: dict[str, str]) -> str:
-    return FIELD.sub(lambda m: fields.get(m.group(1), ""), template)
+    # A field that renders empty must not leave the blank line it sat on: {disclosure} is empty for
+    # all but a handful of recipients, and without this every other mail gets a gap in the middle.
+    return re.sub(r"\n{3,}", "\n\n", FIELD.sub(lambda m: fields.get(m.group(1), ""), template))
 
 
 def pitch_for(steam_db: str | None, appid: int | None) -> str:
@@ -332,6 +353,9 @@ def check_translations(spec_translations, subject: str, body: str) -> dict[str, 
             raise OutreachError(f"bad translation for {lang!r}")
         sub, bod, opt = (str(t.get(k) or "").strip() for k in ("subject", "body", "opt_out"))
         game_local = str(t.get("game") or "").strip()[:150]
+        # The generative-AI line in this language. Optional: without it the English sentence goes out,
+        # which is worse than a translation and better than dropping a disclosure a channel asked for.
+        dis_local = str(t.get("disclosure") or "").strip()[:400]
         steam_l = str(t.get("steam_l") or "").strip()
         if steam_l and not re.fullmatch(r"[a-z]{2,12}", steam_l):
             steam_l = ""
@@ -340,8 +364,19 @@ def check_translations(spec_translations, subject: str, body: str) -> dict[str, 
         have = sorted(set(FIELD.findall(sub + bod)) | set(_URL.findall(bod)))
         if have != want:
             raise OutreachError(f"the {lang} translation must keep the same placeholders and links as the English")
-        out[code] = {"subject": sub, "body": bod, "opt_out": opt, "game": game_local, "steam_l": steam_l}
+        out[code] = {"subject": sub, "body": bod, "opt_out": opt, "game": game_local, "steam_l": steam_l,
+                     "disclosure": dis_local}
     return out
+
+
+def note_for(store: Store, creator_id: str) -> str:
+    """What this channel says about being pitched (notes.py), or "" - read to decide whether the
+    email needs the generative-AI line. Missing table or row is simply no note."""
+    try:
+        row = store.db.execute("SELECT note FROM creator_notes WHERE creator_id = ?", (creator_id,)).fetchone()
+    except sqlite3.Error:
+        return ""
+    return (row[0] or "") if row else ""
 
 
 def blocked(store: Store, email: str, now: float, exclude: int | None = None, sent_only: bool = False) -> str | None:
@@ -608,12 +643,15 @@ def create_campaign(store: Store, spec: dict[str, Any], game_names: dict[int, st
             their = game if pick is not None and pick == appid else game_names.get(pick, "") if pick is not None else ""
             known = None if audience == "press" else first_name(store, who["email"])  # press: "Hi {name} team"
             fields = {"name": known[0] if known else greeting_name(who["name"]), "game": game, "key": K.PLACEHOLDER, "steam": steam, "their_game": their, "pitch": pitch,
-                      "press": f"https://press.fourgames.se/{re.sub(r'[^a-z0-9]+', '-', game.lower()).strip('-')}"}
+                      "press": f"https://press.fourgames.se/{re.sub(r'[^a-z0-9]+', '-', game.lower()).strip('-')}",
+                      "disclosure": AI_DISCLOSURE if AI_NOTE.search(note_for(store, who["id"])) else ""}
             t = translations.get(who.get("lang") or "")
             lang = who.get("lang") if t else "en"
             sub, bod, opt = (t["subject"], t["body"], t["opt_out"]) if t else (subject, body, OPT_OUT_LINE)
             if t:  # localized: the game's own name in that language (Steam itself opens in the reader's language)
                 fields = {**fields, "game": t.get("game") or game}
+                if fields["disclosure"] and t.get("disclosure"):  # their language if the translation gave one
+                    fields = {**fields, "disclosure": t["disclosure"]}
             store.db.execute(
                 """INSERT INTO outreach_messages (campaign_id, target_kind, target_id, name, email, subject, body,
                                                   status, queued_at, language, game_name, zone)

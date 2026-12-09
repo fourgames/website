@@ -21,6 +21,14 @@ import json
 import sqlite3
 from collections import defaultdict
 
+# Nobody's contact lives at a ratings board. A creator links to USK or PEGI to show their game's or
+# their channel's rating, the crawler follows that link, and the board's own address comes back
+# looking like theirs: HandOfUncut carried one, and for Square Enix DE and Square Enix France it was
+# the address we would have sent to - the pitch would have gone to the German ratings authority.
+# Theirs only by accident, so they are dropped before anything is graded.
+NOT_A_CONTACT = {"usk.de", "pegi.info", "esrb.org", "cero.gr.jp", "grac.or.kr", "globalratings.com",
+                 "classification.gov.au", "cob.org.br", "igac.pt"}
+
 GRADES = ["bronze", "silver", "gold", "platinum", "diamond"]
 BOUNCED = "bounced"
 YEAR = 365 * 86400
@@ -43,6 +51,20 @@ def grade(ev: dict, now: float, replied: bool = False, bounced: bool = False) ->
     if ev.get("site") or (videos and (videos[0] or 0) >= now - YEAR):
         return "silver"
     return "bronze"
+
+
+def not_a_contact(email: str, channel_title: str = "") -> bool:
+    """An address at a ratings board, picked up from a link a creator put in their description.
+
+    Unless the channel IS that board: USK runs a YouTube channel of its own, and there its address is
+    exactly right. Matched on the domain's own name appearing in the channel title, which is as much
+    as this can tell without asking a person.
+    """
+    domain = email.rsplit("@", 1)[-1].lower().strip()
+    if domain not in NOT_A_CONTACT:
+        return False
+    stem = domain.split(".")[0]
+    return stem not in "".join(ch for ch in channel_title.lower() if ch.isalnum())
 
 
 def rank(grade_name: str) -> int:
@@ -73,7 +95,10 @@ def channel_emails(db: sqlite3.Connection, now: float, channel_id: str | None = 
         first[cid].setdefault(email, source)
         return ev[cid].setdefault(email, {"videos": []})
 
-    for cid, emails, revealed in db.execute(f"SELECT channel_id, emails, revealed_email FROM youtube_channels {where}", args):
+    titles: dict[str, str] = {}
+    for cid, title, emails, revealed in db.execute(
+            f"SELECT channel_id, title, emails, revealed_email FROM youtube_channels {where}", args):
+        titles[cid] = title or ""
         for e in json.loads(emails or "[]"):
             add(cid, e, "description")["description"] = True
         if revealed:
@@ -101,6 +126,8 @@ def channel_emails(db: sqlite3.Connection, now: float, channel_id: str | None = 
     for cid, emails in ev.items():
         graded = []
         for e, x in emails.items():
+            if not_a_contact(e, titles.get(cid, "")):
+                continue
             x["videos"].sort(reverse=True)
             graded.append([e, first[cid][e], grade(x, now, e in replied, e in bounced)])
         graded.sort(key=lambda g: (-rank(g[2]), SOURCE_ORDER.index(g[1])))

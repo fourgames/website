@@ -400,3 +400,28 @@ def test_disclosure_only_for_channels_that_ask(tmp_path):
     # never claims a human read it: a judge model checking a translator model is still AI
     assert "human-reviewed" not in outreach.AI_DISCLOSURE.lower()
     store.close()
+
+
+def test_a_ratings_board_is_never_a_contact(tmp_path):
+    """A creator links to USK or PEGI to show a rating, the crawler follows it, and the board's own
+    address comes back looking like theirs. For Square Enix DE and Square Enix France it was the
+    address we would have sent to, so the pitch would have reached the German ratings authority.
+    Unless the channel is the board itself, where the address is exactly right.
+    """
+    from creators import quality
+    assert quality.not_a_contact("x@usk.de", "A Publisher")
+    assert quality.not_a_contact("x@pegi.info", "Some Channel")
+    assert quality.not_a_contact("x@esrb.org", "Some Creator")
+    assert not quality.not_a_contact("x@usk.de", "USK")              # the board's own channel
+    assert not quality.not_a_contact("x@usk.de", "USK.de Offiziell")
+    assert not quality.not_a_contact("x@someagency.example", "Some Channel")  # an agency is not this
+    assert not quality.not_a_contact("a@gmail.com", "Anyone")
+
+    # and it is gone before anything is graded, so it can never be picked
+    store = Store(str(tmp_path / "c.db"))
+    store.db.execute("""INSERT INTO youtube_channels (channel_id, title, emails, first_seen)
+                        VALUES ('UCsq', 'A Publisher', ?, 0)""", ('["x@usk.de", "hello@apublisher.example"]',))
+    store.db.commit()
+    picked = quality.channel_emails(store.db, 0.0, "UCsq")["UCsq"]
+    assert [e[0] for e in picked] == ["hello@apublisher.example"]
+    store.close()

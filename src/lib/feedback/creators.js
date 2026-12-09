@@ -174,6 +174,29 @@ export function rosterDomains(data) {
 // two: a creator with a second channel on their own domain makes two, and two of the 34 this first
 // flagged were exactly that (maxpalaro.com.br, arhn.eu). It is a floor, not a count - an agency with
 // one client on the list looks like a personal domain (7studiosagency.com did).
+// A mailbox that names a function rather than a person or a channel. The distinction that matters is
+// not whether an agency is involved - 23 of the 27 agency addresses on the Deadstop list are a
+// mailbox named after the creator, 20.2M subscribers between them, and someone there is paid to
+// handle that client. It is the general desk that kills a free-key pitch: it arrives beside invoices
+// and sponsorship offers, read by whoever handles everything. So only 4 channels are worth a warning.
+const DESK_MAILBOX = /^(info|business|biz|contact|kontakt|hello|hi|mail|e?mail|press|presse|media|marketing|support|help|admin|office|management|mgmt|booking|bookings|inquiries|enquiries|anfragen|team|sales|partner|partners|partnerships|collab|collabs|sponsor|sponsors|sponsorship|no-?reply|yt|youtube)([._-]?\d+)?$/i;
+const bare = (x) => String(x || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+// Whether this mailbox carries the channel's own name, as handofblood@ does on HandOfUncut: then
+// it is theirs however generic the domain is.
+function namesThem(mailbox, c) {
+  const mb = bare(mailbox);
+  if (mb.length < 4) return false;
+  return bare(c.t).includes(mb) || mb.includes(bare(c.h)) || bare(c.h).includes(mb);
+}
+// The case worth flagging: a company's domain AND a mailbox that names nobody.
+export function companyDesk(c, data) {
+  const co = companyRoute(c, data);
+  if (!co) return null;
+  const addr = sureEmail(c, data)?.addr || (c.e || [])[0]?.[0];
+  const mailbox = addr ? String(addr).split("@")[0] : "";
+  return DESK_MAILBOX.test(mailbox) && !namesThem(mailbox, c) ? { ...co, mailbox } : null;
+}
+
 export function companyRoute(c, data) {
   const addr = sureEmail(c, data)?.addr || (c.e || [])[0]?.[0];
   const dom = addr ? String(addr).split("@")[1]?.toLowerCase() : null;
@@ -870,8 +893,8 @@ function draw() {
           c.e.length > 1 ? h("span.cr-muted", ` +${c.e.length - 1}`) : null,
           h("button.cr-copy", { type: "button", title: "Copy", onclick: (e) => { e.stopPropagation(); C.copy(best[0], e.currentTarget); } }, "Copy"),
           (() => {  // whose address it is, under the address itself
-            const co = companyRoute(c, d);
-            return co ? h("div", h("span.cr-flag", { title: `${co.channels} channels in this list answer at ${co.domain}, so it is a network or management company rather than them. German and Japanese channels are about three times as likely to be represented as the average, and around half of those over 100k subscribers are.` }, "company route")) : null;
+            const desk = companyDesk(c, d);
+            return desk ? h("div", h("span.cr-flag", { title: `${desk.mailbox}@ is a general desk at ${desk.domain}, which answers for ${desk.channels} channels - a free key lands there beside invoices and sponsorship mail. A mailbox named after the creator at the same company is a different matter and is not flagged. If their channel has an unspent "View email address" button, unlocking it is how the named mailbox is usually found: that is how HandOfUncut went from info@ to a named one.` }, "company desk")) : null;
           })())
       : c.b === 1 ? h("span.cr-muted", { title: "Has a business email behind YouTube's View email address button (needs a captcha)" }, "hidden")
       : h("span.cr-muted", "–");

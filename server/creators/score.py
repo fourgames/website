@@ -14,6 +14,7 @@ Expected value of a channel = reach x activity x genre fit:
 from __future__ import annotations
 
 import math
+import re
 import sqlite3
 import statistics
 from collections import Counter
@@ -105,6 +106,40 @@ def press_names(db: sqlite3.Connection) -> set[str]:
     except sqlite3.Error:
         return set()
     return {" ".join((r[0] or "").lower().split()) for r in rows if r[0]}
+
+
+def press_channels(db: sqlite3.Connection) -> set[str]:
+    """The YouTube channel ids the press list points at, resolved through each entry's url.
+
+    press_names matches a channel's title against the press list, which fails the moment the two are
+    spelt differently - and they usually are. "GameSpot (YouTube)" never matched the channel titled
+    "GameSpot", so GameSpot sat at #134 of the creator list for Deadstop, and "Dengeki Online
+    (YouTube)" cannot match a channel titled 電撃オンライン in any spelling at all. Both were being
+    pitched as creators when they are outlets with a newsroom address, already on the press list.
+
+    An entry's url carries the handle or the channel id, so resolve that and the name is free to read
+    however reads best. press_names stays as well: it still catches an outlet whose channel we have
+    not collected, or one on the list by name with no YouTube url.
+    """
+    try:
+        rows = db.execute("SELECT url FROM press WHERE url LIKE '%youtube.com%'").fetchall()
+    except sqlite3.Error:
+        return set()
+    handles, ids = set(), set()
+    for (url,) in rows:
+        if m := re.search(r"youtube\.com/@([^/?&#]+)", url or ""):
+            handles.add(m.group(1).lower())
+        elif m := re.search(r"youtube\.com/channel/([^/?&#]+)", url or ""):
+            ids.add(m.group(1))
+    if handles:
+        marks = ",".join("?" * len(handles))
+        try:
+            ids |= {r[0] for r in db.execute(
+                f"SELECT channel_id FROM youtube_channels WHERE lower(replace(handle, '@', '')) IN ({marks})",
+                sorted(handles))}
+        except sqlite3.Error:
+            pass
+    return ids
 # A game with at most this many Steam reviews counts as indie (a big studio's game has far more).
 INDIE_REVIEWS = 20_000
 
@@ -370,6 +405,7 @@ def channel_details(db: sqlite3.Connection, ids: Iterable[str], own: set[int], n
     columns = {r[1] for r in db.execute("PRAGMA table_info(youtube_channels)")}
     u90 = "uploads_90d" if "uploads_90d" in columns else "NULL"
     outlets = press_names(db)
+    press_ids = press_channels(db)
     titled = "title" if "title" in columns else "NULL"
     out: dict[str, dict] = {}
     for start in range(0, len(ids), 500):
@@ -388,7 +424,7 @@ def channel_details(db: sqlite3.Connection, ids: Iterable[str], own: set[int], n
             indie = sum(reviews[a] <= INDIE_REVIEWS for a in known) / len(known) if known else None
             videos = sum(x[0] for x in g.values())
             feed = (videos >= FEED_VIDEOS and long_count.get(cid, 0) / videos < FEED_LONG_SHARE) \
-                or " ".join((r["title"] or "").lower().split()) in outlets
+                or cid in press_ids or " ".join((r["title"] or "").lower().split()) in outlets
             out[cid] = {"mv": mv, "subscribers": r["subscribers"], "activity": act, "fit": fit,
                         "games": list(g), "indie": indie, "feed": feed}
     return out

@@ -296,3 +296,28 @@ def test_a_channel_that_only_covers_3d_games_is_held_back_from_a_2d_one():
     sizes = {a: 100 for a in range(1, 21)}
     assert score.genre_fit(solid_only, tags, w, sizes, look, "flat") \
         < score.genre_fit(flat_only, tags, w, sizes, look, "flat")
+
+
+def test_press_channels_matches_by_url_not_name(tmp_path):
+    """A press entry excludes its YouTube channel however the two are spelt.
+
+    The names differ in practice and matching on them failed silently: "GameSpot (YouTube)" on the
+    press list against a channel titled "GameSpot", and a romanised "Dengeki Online (YouTube)"
+    against one titled in Japanese. Both were ranked as creators to pitch.
+    """
+    db = sqlite3.connect(":memory:")
+    db.executescript("""
+        CREATE TABLE press (name TEXT, url TEXT);
+        CREATE TABLE youtube_channels (channel_id TEXT, title TEXT, handle TEXT);
+        INSERT INTO press VALUES ('GameSpot (YouTube)', 'https://www.youtube.com/@gamespot');
+        INSERT INTO press VALUES ('Dengeki Online (YouTube)', 'https://www.youtube.com/channel/UCdengeki');
+        INSERT INTO press VALUES ('Some Site', 'https://example.com/news');
+        INSERT INTO youtube_channels VALUES ('UCgamespot', 'GameSpot', '@GameSpot');
+        INSERT INTO youtube_channels VALUES ('UCdengeki', '電撃オンライン', '@dengeki');
+        INSERT INTO youtube_channels VALUES ('UCother', 'Some Creator', '@other');
+    """)
+    ids = score.press_channels(db)
+    assert ids == {"UCgamespot", "UCdengeki"}, ids
+    # the name match alone would have caught neither
+    names = score.press_names(db)
+    assert "gamespot" not in names and "電撃オンライン" not in names

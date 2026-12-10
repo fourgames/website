@@ -74,6 +74,7 @@ class Settings:
     hours: tuple[int, int] = (9, 18)     # local hours to send in: from 9:00 to before 18:00
     timezone: str = "Europe/Stockholm"
     pause: tuple[float, float] = (25.0, 90.0)
+    preview_to: str = ""                 # a campaign sends one copy here and waits before any creator gets it
 
     @classmethod
     def from_env(cls, env=None) -> "Settings":
@@ -90,7 +91,8 @@ class Settings:
         return cls(db_path=get("DB_PATH", DEFAULT_DB_PATH), smtp_host=get("SMTP_HOST", "smtp.strato.com"),
                    smtp_port=int(get("SMTP_PORT", "587")), imap_host=get("IMAP_HOST", "imap.strato.com"),
                    imap_port=int(get("IMAP_PORT", "993")), user=get("MAIL_USER"), password=get("MAIL_PASSWORD"),
-                   daily_max=daily, hours=(int(m[1]), int(m[2])), timezone=get("TIMEZONE", "Europe/Stockholm"))
+                   daily_max=daily, hours=(int(m[1]), int(m[2])), timezone=get("TIMEZONE", "Europe/Stockholm"),
+                   preview_to=get("MAIL_PREVIEW_TO"))
 
 
 def build(msg: dict, campaign: dict, now: float, key: str | None = None) -> EmailMessage:
@@ -335,6 +337,18 @@ class Sender:
         try:
             for c in db.execute("SELECT * FROM outreach_campaigns WHERE status = 'approved' ORDER BY id").fetchall():
                 c = dict(c)
+                if not c.get("preview_at"):   # nothing reaches a creator until the owner has seen one
+                    first = db.execute(
+                        """SELECT * FROM outreach_messages WHERE campaign_id = ? AND status = 'queued' ORDER BY id""",
+                        (c["id"],)).fetchone()
+                    if first:
+                        reason = self.preview(dict(first), c)
+                        with db:
+                            db.execute("""UPDATE outreach_campaigns SET preview_at = ?, status = 'paused',
+                                          paused_reason = ? WHERE id = ?""", (int(self.clock()), reason, c["id"]))
+                        self._set_state("last_error", f"{c['game']}: {reason}")
+                        log.info("campaign %s: %s", c["id"], reason)
+                        continue
                 if budget <= 0:
                     break
                 mine = db.execute("SELECT COUNT(*) FROM outreach_messages WHERE campaign_id = ? AND sent_at >= ?",
@@ -411,6 +425,35 @@ class Sender:
                 except Exception:  # noqa: BLE001
                     pass
         return counts
+
+    def preview(self, msg: dict, campaign: dict) -> str:
+        """Sends the first queued email to the owner instead of the creator, and says why the campaign
+        is now paused. Two copies: one with the List-Unsubscribe header and one without, because
+        whether that header costs you the Primary tab is a thing to look at rather than argue about.
+        The key placeholder is left as it is, so a preview never spends a key.
+        """
+        if not self.s.preview_to:
+            return ("No MAIL_PREVIEW_TO set, so the preview could not be sent. Set it and resume: "
+                    "nothing goes to a creator before you have seen one.")
+        smtp = self.smtp_factory()
+        try:
+            for mark, unsub in (("preview", campaign.get("unsub", 1)), ("preview, no unsubscribe header", 0)):
+                mail = build(msg, {**campaign, "unsub": unsub}, self.clock())
+                del mail["To"], mail["Subject"]
+                mail["To"] = self.s.preview_to
+                mail["Subject"] = f"[{mark}] {msg['subject']}"
+                smtp.send_message(mail)
+                if not campaign.get("unsub", 1):
+                    break   # the campaign has it off anyway: one copy is the whole story
+        finally:
+            try:
+                smtp.quit()
+            except Exception:
+                pass
+        n = self.store.db.execute("SELECT COUNT(*) FROM outreach_messages WHERE campaign_id = ? AND status = 'queued'",
+                                  (campaign["id"],)).fetchone()[0]
+        return (f"Preview sent to {self.s.preview_to} as it would reach {msg['name'] or msg['email']}. "
+                f"Open it, then resume to send the other {max(0, n - 1)}.")
 
     def run(self) -> dict[str, int]:
         result: dict[str, int] = {}

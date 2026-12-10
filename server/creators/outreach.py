@@ -239,6 +239,7 @@ def migrate(store: Store) -> None:
                        ("unsub", "INTEGER NOT NULL DEFAULT 1"), # 0 = no List-Unsubscribe header
                        ("paused_reason", "TEXT"),               # why the safety brake paused it
                        ("resumed_at", "INTEGER"),               # the brake only counts sends after this
+                       ("preview_at", "INTEGER"),               # when the owner's copy went out (send.py's gate)
                        ("label", "TEXT")):                      # the owner's own name for the campaign
         if name not in columns:  # added after the first databases were made
             store.db.execute(f"ALTER TABLE outreach_campaigns ADD COLUMN {name} {kind}")

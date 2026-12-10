@@ -46,7 +46,12 @@ GAMES = {1: "Pomo Valley", 99: "Our Old Game", 5: "Other Game"}
 
 
 def make(store, spec=SPEC, now=NOW):
-    return outreach.create_campaign(store, dict(spec), GAMES, own={1, 99}, now=now)
+    out = outreach.create_campaign(store, dict(spec), GAMES, own={1, 99}, now=now)
+    # Already previewed: the owner's copy is sent before the first creator email (send.py's gate), and
+    # these tests are about what happens after that.
+    store.db.execute("UPDATE outreach_campaigns SET preview_at = 1 WHERE id = ?", (out["id"],))
+    store.db.commit()
+    return out
 
 
 def test_draft_fills_in_each_message_and_skips_the_unusable(store):
@@ -94,7 +99,8 @@ class FakeSMTP:
 
 
 def sender(store, smtp, now=NOW, imap=None, **kw):
-    settings = Settings(user="danny@fourgames.se", password="x", daily_max=kw.pop("daily_max", 40), pause=(0, 0))
+    settings = Settings(user="danny@fourgames.se", password="x", daily_max=kw.pop("daily_max", 40), pause=(0, 0),
+                        preview_to=kw.pop("preview_to", ""))
     return Sender(settings, store, smtp_factory=lambda: smtp, imap_factory=imap, clock=lambda: now, sleep=lambda s: None)
 
 
@@ -462,3 +468,49 @@ def test_one_inbox_is_not_mailed_twice_under_two_spellings(tmp_path):
     store.db.commit()
     assert outreach.blocked(store, "quietperson+yt@googlemail.com", now) == "opted out"
     store.close()
+
+
+def test_the_owner_sees_one_before_any_creator_does(store):
+    """A campaign's first run sends one copy to the owner and pauses. The machinery for the launch
+    that matters had never once delivered an email, and a send is not undoable: this is the dress
+    rehearsal. Two copies go out, with and without the List-Unsubscribe header, so whether that
+    header costs the Primary tab is something to look at rather than argue about.
+    """
+    out = outreach.create_campaign(store, dict(SPEC), GAMES, own={1, 99}, now=NOW)   # not previewed: no stamp
+    outreach.set_status(store, out["id"], "approved", now=NOW)
+    smtp = FakeSMTP()
+    s = sender(store, smtp, preview_to="me@example.com")
+    s.send_due()
+
+    # nothing went to a creator
+    assert [m for m in smtp.sent if "example.com" not in str(m["To"])] == []
+    assert len(smtp.sent) == 2
+    assert all(str(m["To"]) == "me@example.com" for m in smtp.sent)
+    assert str(smtp.sent[0]["Subject"]).startswith("[preview] ")
+    assert "no unsubscribe header" in str(smtp.sent[1]["Subject"])
+    assert smtp.sent[0]["List-Unsubscribe"] and not smtp.sent[1]["List-Unsubscribe"]
+    assert "Pomo Valley" in smtp.sent[0].get_content()   # the real email, not a stub
+
+    c = store.db.execute("SELECT status, paused_reason, preview_at FROM outreach_campaigns WHERE id = ?",
+                         (out["id"],)).fetchone()
+    assert c[0] == "paused" and c[2] and "resume" in c[1]
+    assert store.db.execute("SELECT COUNT(*) FROM outreach_messages WHERE status = 'queued'").fetchone()[0] == 3
+
+    # resumed, it sends for real, and previews no more
+    outreach.set_status(store, out["id"], "approved", now=NOW)
+    smtp2 = FakeSMTP()
+    sender(store, smtp2, preview_to="me@example.com").send_due()
+    assert smtp2.sent and all("example.com" not in str(m["To"]) for m in smtp2.sent)
+
+
+def test_without_a_preview_address_it_waits_rather_than_sending(store):
+    """Failing closed: a missing MAIL_PREVIEW_TO stops the campaign instead of quietly mailing 160
+    creators unseen. The reason says what to do.
+    """
+    out = outreach.create_campaign(store, dict(SPEC), GAMES, own={1, 99}, now=NOW)
+    outreach.set_status(store, out["id"], "approved", now=NOW)
+    smtp = FakeSMTP()
+    sender(store, smtp).send_due()
+    assert smtp.sent == []
+    row = store.db.execute("SELECT status, paused_reason FROM outreach_campaigns WHERE id = ?", (out["id"],)).fetchone()
+    assert row[0] == "paused" and "MAIL_PREVIEW_TO" in row[1]

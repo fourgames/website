@@ -437,7 +437,7 @@ def test_emailed_creators_videos_are_found(tmp_path, steam_db):
     outreach.migrate(store)
     store.db.execute("INSERT INTO youtube_channels (channel_id, title, emails, first_seen) VALUES ('UCd', 'D', '[\"d@x.se\"]', 0)")
     store.db.execute("""INSERT INTO outreach_campaigns (id, appid, game, audience, from_name, from_email, subject, body,
-                        daily_limit, status, created_at) VALUES (1, 1, 'Our Ice Game', 'creators', 'D', 'd@f.se', 's', 'b', 5, 'approved', 0)""")
+                        daily_limit, status, created_at, preview_at) VALUES (1, 1, 'Our Ice Game', 'creators', 'D', 'd@f.se', 's', 'b', 5, 'approved', 0, 1)""")
     sent = int(NOW) - 5 * 86400
     for mid, ch, status, at in ((1, "UCd", "sent", sent), (2, "UCa", "queued", None), (3, "UCb", "sent", int(NOW) - 90 * 86400)):
         store.db.execute("""INSERT INTO outreach_messages (id, campaign_id, target_kind, target_id, email, subject, body,

@@ -28,7 +28,12 @@ def keystore(tmp_path, monkeypatch):
 
 
 def make(store, **over):
-    return outreach.create_campaign(store, {**SPEC, "body": BODY, **over}, GAMES, own={1, 99}, now=NOW)
+    out = outreach.create_campaign(store, {**SPEC, "body": BODY, **over}, GAMES, own={1, 99}, now=NOW)
+    # Already previewed: the owner's copy is sent before the first creator email (send.py's gate), and
+    # these tests are about what happens after that.
+    store.db.execute("UPDATE outreach_campaigns SET preview_at = 1 WHERE id = ?", (out["id"],))
+    store.db.commit()
+    return out
 
 
 def send(store, smtp, path):

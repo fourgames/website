@@ -218,6 +218,9 @@ def test_their_game_utm_and_zone(tmp_path, steam_db):  # noqa: F811
     spec = {"appid": 1, "game": "Our Ice Game", "audience": "creators", "from_name": "Danny", "from_email": "d@fourgames.se",
             "subject": "{game}", "body": "Hi {name}, you played {their_game}. {steam}\nDanny", "recipients": ["UCa"]}
     made = outreach.create_campaign(store, spec, {2: "Frozen Lake Fishing", 3: "Space Shooter Deluxe"}, {1}, NOW, steam_db)
+    # Already previewed: the owner's copy goes out before the first creator email (send.py's gate).
+    store.db.execute("UPDATE outreach_campaigns SET preview_at = 1 WHERE id = ?", (made["id"],))
+    store.db.commit()
     m = outreach.messages(store, made["id"])[0]
     assert "you played Frozen Lake Fishing" in m["body"]  # most like the campaign's game, not most videos
     assert f"https://store.steampowered.com/app/1/?utm_source=creators&utm_campaign=outreach-{made['id']}" in m["body"]
@@ -248,7 +251,7 @@ def test_twitch_coverage_counts(tmp_path):
     ensure(store.db)
     sent = int(NOW) - 5 * DAY
     store.db.execute("""INSERT INTO outreach_campaigns (id, appid, game, audience, from_name, from_email, subject, body,
-                        daily_limit, status, created_at) VALUES (1, 1, 'G', 'streamers', 'D', 'd@f.se', 's', 'b', 5, 'approved', 0)""")
+                        daily_limit, status, created_at, preview_at) VALUES (1, 1, 'G', 'streamers', 'D', 'd@f.se', 's', 'b', 5, 'approved', 0, 1)""")
     for mid, uid in ((1, "u1"), (2, "u2")):
         store.db.execute("""INSERT INTO outreach_messages (id, campaign_id, target_kind, target_id, email, subject, body,
                             status, queued_at, sent_at) VALUES (?, 1, 'twitch', ?, ?, 's', 'b', 'sent', 0, ?)""",

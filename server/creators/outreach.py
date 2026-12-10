@@ -371,6 +371,30 @@ def check_translations(spec_translations, subject: str, body: str) -> dict[str, 
     return out
 
 
+# Google delivers several spellings of one address to one inbox: googlemail.com is the same service
+# as gmail.com (the name Google used in Germany and the UK), everything from a "+" is a label the
+# owner chose, and dots in the name are ignored. Dex publishes one spelling in his description and a
+# "+dex" tagged one behind YouTube's button - one person, two strings, and the recontact rule
+# compares strings. Nobody is double-mailed today (no inbox in the list has two spellings yet), but
+# unlocking addresses by hand is exactly what creates the second spelling, so this is the cheap
+# version of the MaxPalaro fix: there it was two channels, here it would be two ways of writing one
+# address. Only Google's rules are applied - elsewhere a dot can be a different person, and while
+# "+" tagging is widely supported it is not universal, so only the tag is stripped.
+GOOGLE_MAIL = {"gmail.com", "googlemail.com"}
+
+
+def mailbox(email: str) -> str:
+    """The inbox an address lands in, for comparing two addresses. Never for sending: we write to the
+    address as published, so a creator who tagged theirs keeps the label they filter on."""
+    addr = (email or "").strip().lower()
+    if "@" not in addr:
+        return addr
+    local, _, domain = addr.rpartition("@")
+    if domain in GOOGLE_MAIL:
+        return f"{local.split('+')[0].replace('.', '')}@gmail.com"
+    return f"{local.split('+')[0]}@{domain}"
+
+
 def note_for(store: Store, creator_id: str) -> str:
     """What this channel says about being pitched (notes.py), or "" - read to decide whether the
     email needs the generative-AI line. Missing table or row is simply no note."""
@@ -384,13 +408,17 @@ def note_for(store: Store, creator_id: str) -> str:
 def blocked(store: Store, email: str, now: float, exclude: int | None = None, sent_only: bool = False) -> str | None:
     """Why this address can't be emailed now, or None: it opted out or bounced, or another message to
     it was sent (or, unless sent_only, is waiting in a campaign) in the last RECONTACT_DAYS."""
-    row = store.db.execute("SELECT reason FROM outreach_suppress WHERE email = ?", (email,)).fetchone()
+    store.db.create_function("mailbox", 1, mailbox)   # so the rows already stored need no backfill
+    box = mailbox(email)
+    row = store.db.execute(
+        "SELECT reason FROM outreach_suppress WHERE email = ? OR mailbox(email) = ?", (email, box)).fetchone()
     if row:
         return row[0]
     recent = store.db.execute(
-        f"""SELECT 1 FROM outreach_messages WHERE email = ? AND id != ? AND status NOT IN ('skipped', 'failed')
+        f"""SELECT 1 FROM outreach_messages WHERE (email = ? OR mailbox(email) = ?)
+            AND id != ? AND status NOT IN ('skipped', 'failed')
             {"AND sent_at IS NOT NULL" if sent_only else ""} AND COALESCE(sent_at, queued_at) >= ?""",
-        (email, exclude or -1, now - RECONTACT_DAYS * 86400)).fetchone()
+        (email, box, exclude or -1, now - RECONTACT_DAYS * 86400)).fetchone()
     return "contacted recently" if recent else None
 
 
@@ -635,11 +663,11 @@ def create_campaign(store: Store, spec: dict[str, Any], game_names: dict[int, st
             if not who:
                 skipped["no email"] = skipped.get("no email", 0) + 1
                 continue
-            why = "listed twice" if who["email"] in seen else blocked(store, who["email"], now)
+            why = "listed twice" if mailbox(who["email"]) in seen else blocked(store, who["email"], now)
             if why:
                 skipped[why] = skipped.get(why, 0) + 1
                 continue
-            seen.add(who["email"])
+            seen.add(mailbox(who["email"]))
             pick = their_game([(a, n) for a, n in who.get("games", []) if a in game_names or a == appid],
                               appid, own, tags, meta)
             their = game if pick is not None and pick == appid else game_names.get(pick, "") if pick is not None else ""

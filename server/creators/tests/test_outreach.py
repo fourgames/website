@@ -425,3 +425,40 @@ def test_a_ratings_board_is_never_a_contact(tmp_path):
     picked = quality.channel_emails(store.db, 0.0, "UCsq")["UCsq"]
     assert [e[0] for e in picked] == ["hello@apublisher.example"]
     store.close()
+
+
+def test_one_inbox_is_not_mailed_twice_under_two_spellings(tmp_path):
+    """Google delivers several spellings of one address to one inbox, and the recontact rule used to
+    compare strings. One creator publishes one spelling in his description and a "+" tagged one
+    behind YouTube's button: unlocking addresses by hand is what creates the second spelling.
+    """
+    assert outreach.mailbox("Dexy.Contact+dex@googlemail.com") == "dexycontact@gmail.com"
+    assert outreach.mailbox("dexycontact@gmail.com") == "dexycontact@gmail.com"
+    assert outreach.mailbox("DEXYCONTACT@GMAIL.COM") == "dexycontact@gmail.com"
+    # a dot elsewhere can be a different person, so only the tag goes
+    assert outreach.mailbox("first.last+news@studio.de") == "first.last@studio.de"
+    assert outreach.mailbox("first.last@studio.de") == "first.last@studio.de"
+    assert outreach.mailbox("not an address") == "not an address"
+
+    store = outreach.open_store(str(tmp_path / "c.db"))
+    now = 1_700_000_000
+    store.db.execute(
+        """INSERT INTO outreach_messages (campaign_id, target_kind, target_id, name, email, subject, body,
+                                          status, queued_at, sent_at)
+           VALUES (1, 'youtube', 'UC1', 'Dex', 'dexycontact@googlemail.com', 's', 'b', 'sent', ?, ?)""",
+        (now, now))
+    store.db.commit()
+    # the same inbox, written the other way, is seen as the same person
+    assert outreach.blocked(store, "dexycontact+dex@gmail.com", now + 86400) == "contacted recently"
+    assert outreach.blocked(store, "dexy.contact@gmail.com", now + 86400) == "contacted recently"
+    assert outreach.blocked(store, "someoneelse@gmail.com", now + 86400) is None
+    # and once it is old enough, writing again is fine
+    assert outreach.blocked(store, "dexycontact+dex@gmail.com",
+                            now + (outreach.RECONTACT_DAYS + 1) * 86400) is None
+
+    # an opt-out recorded against one spelling holds for every spelling
+    store.db.execute("INSERT INTO outreach_suppress (email, reason, at) VALUES (?, 'opted out', ?)",
+                     ("quiet.person@gmail.com", now))
+    store.db.commit()
+    assert outreach.blocked(store, "quietperson+yt@googlemail.com", now) == "opted out"
+    store.close()

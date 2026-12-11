@@ -11,9 +11,10 @@ and saves what's revealed. This module is its side on the server (from the serve
                                            channels with the button and no email yet, best first (JSON lines)
         --game aims the order at one of our games; without it, TARGET_APPID, or our newest (the
         highest app id) when that is unset. --game 0 turns the aiming off for one run.
-  python -m creators.reveal games          our games, newest first, with how many channels are waiting
-                                           with a hidden email for each (JSON lines); the skill asks
-                                           which one before spending a captcha
+  python -m creators.reveal games          our games, newest first: how many channels are waiting with
+                                           a hidden email for each and the first few that game's queue
+                                           would open (JSON lines); the skill asks which one before
+                                           spending a captcha
   python -m creators.reveal limit [TIME]   YouTube showed "today's access limit" (now, or at unix TIME);
                                            the dashboard counts down LIMIT_HOURS from the latest one
   python -m creators.reveal save           reads JSON lines on stdin and saves them:
@@ -158,19 +159,20 @@ def to_reveal(store: Store, own: set[int], now: float, limit: int, steam_db: str
              "url": f"https://www.youtube.com/{rows[c]['handle'] or 'channel/' + c}/about"} for c in order]
 
 
-def game_choices(store: Store, own: set[int], steam_db: str | None = None) -> list[dict]:
-    """Our games, newest first, with what a reveal run aimed at each one would have to work with.
+def game_choices(store: Store, own: set[int], now: float, steam_db: str | None = None) -> list[dict]:
+    """Our games, newest first, so the skill can ask which one a run is for before spending a captcha.
 
-    The skill asks which game before it spends a captcha, so the answer has to carry the number that
-    decides it: how many channels are waiting with a hidden email for THAT game (the reveal queue's
-    own candidates, minus the ones ruled out for it). "unlock" is that count; it is not the
-    dashboard's "to unlock", which also applies the Recommended preset's fit, look, size and view
-    lines, so the dashboard's number is the smaller one.
+    Per game: queue (channels waiting with a hidden email, minus the ones ruled out for it),
+    ruled_out, and top (the first few the queue would open, by title). The queue size hardly moves
+    between games - almost every channel is a candidate for all of them - so it is the aiming that
+    the answer has to show, and that is what top shows: the same pool, ordered for that game. It is
+    not the dashboard's "to unlock" either, which also applies the Recommended preset's fit, look,
+    size and view lines, so the dashboard's number is much the smaller.
     """
-    waiting = [r[0] for r in store.db.execute(
-        f"""SELECT c.channel_id {CANDIDATES}
+    rows = {r["channel_id"]: r for r in store.db.execute(
+        f"""SELECT c.channel_id, c.title {CANDIDATES}
                 AND c.email_button = 1 AND c.revealed_at IS NULL
-                AND c.channel_id NOT IN (SELECT channel_id FROM site_emails)""")]
+                AND c.channel_id NOT IN (SELECT channel_id FROM site_emails)""")}
     names = {}
     if steam_db:
         try:
@@ -182,9 +184,13 @@ def game_choices(store: Store, own: set[int], steam_db: str | None = None) -> li
                 db.close()
         except sqlite3.Error:
             names = {}
-    return [{"appid": a, "name": names.get(a, str(a)),
-             "unlock": len(set(waiting) - ruled_out(store, a)), "ruled_out": len(ruled_out(store, a))}
-            for a in sorted(own, reverse=True)]
+    out = []
+    for appid in sorted(own, reverse=True):
+        order = rank(store, list(rows), own, now, steam_db, appid)
+        out.append({"appid": appid, "name": names.get(appid, str(appid)), "queue": len(order),
+                    "ruled_out": len(ruled_out(store, appid)),
+                    "top": [rows[c]["title"] for c in order[:3] if rows[c]["title"]]})
+    return out
 
 
 def limit_hit(store: Store, at: float) -> None:
@@ -288,7 +294,7 @@ def main(argv: list[str] | None = None) -> int:
         default = config.target_appid or (max(own) if own else None)
         target = default if game is None else (game or None)
         if argv[0] == "games":
-            for row in game_choices(store, own, config.steam_db):
+            for row in game_choices(store, own, now, config.steam_db):
                 print(json.dumps({**row, "default": row["appid"] == default}, ensure_ascii=False))
         elif argv[0] == "check":
             print("\n".join(to_check(store, own, now, limit, config.steam_db, target)))

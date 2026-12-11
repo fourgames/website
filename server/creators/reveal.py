@@ -9,8 +9,11 @@ and saves what's revealed. This module is its side on the server (from the serve
                                            channel ids to check for the button, best first (one per line)
   python -m creators.reveal reveal [N] [--game APPID]
                                            channels with the button and no email yet, best first (JSON lines)
-        --game aims the order at one of our games; without it, our newest (the highest app id),
-        which is the one a list is normally being built for. --game 0 turns the aiming off.
+        --game aims the order at one of our games; without it, TARGET_APPID, or our newest (the
+        highest app id) when that is unset. --game 0 turns the aiming off for one run.
+  python -m creators.reveal games          our games, newest first, with how many channels are waiting
+                                           with a hidden email for each (JSON lines); the skill asks
+                                           which one before spending a captcha
   python -m creators.reveal limit [TIME]   YouTube showed "today's access limit" (now, or at unix TIME);
                                            the dashboard counts down LIMIT_HOURS from the latest one
   python -m creators.reveal save           reads JSON lines on stdin and saves them:
@@ -155,6 +158,35 @@ def to_reveal(store: Store, own: set[int], now: float, limit: int, steam_db: str
              "url": f"https://www.youtube.com/{rows[c]['handle'] or 'channel/' + c}/about"} for c in order]
 
 
+def game_choices(store: Store, own: set[int], steam_db: str | None = None) -> list[dict]:
+    """Our games, newest first, with what a reveal run aimed at each one would have to work with.
+
+    The skill asks which game before it spends a captcha, so the answer has to carry the number that
+    decides it: how many channels are waiting with a hidden email for THAT game (the reveal queue's
+    own candidates, minus the ones ruled out for it). "unlock" is that count; it is not the
+    dashboard's "to unlock", which also applies the Recommended preset's fit, look, size and view
+    lines, so the dashboard's number is the smaller one.
+    """
+    waiting = [r[0] for r in store.db.execute(
+        f"""SELECT c.channel_id {CANDIDATES}
+                AND c.email_button = 1 AND c.revealed_at IS NULL
+                AND c.channel_id NOT IN (SELECT channel_id FROM site_emails)""")]
+    names = {}
+    if steam_db:
+        try:
+            db = sqlite3.connect(f"file:{steam_db}?mode=ro", uri=True)
+            try:
+                names = {a: n for a, n in db.execute(
+                    f"SELECT appid, name FROM apps WHERE appid IN ({','.join('?' * len(own))})", [*own])}
+            finally:
+                db.close()
+        except sqlite3.Error:
+            names = {}
+    return [{"appid": a, "name": names.get(a, str(a)),
+             "unlock": len(set(waiting) - ruled_out(store, a)), "ruled_out": len(ruled_out(store, a))}
+            for a in sorted(own, reverse=True)]
+
+
 def limit_hit(store: Store, at: float) -> None:
     with store.db:
         store.db.execute("INSERT OR IGNORE INTO reveal_limits (hit_at) VALUES (?)", (int(at),))
@@ -217,7 +249,7 @@ def save(store: Store, lines, now: float) -> dict[str, int]:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if not argv or argv[0] not in ("check", "reveal", "save", "limit"):
+    if not argv or argv[0] not in ("check", "reveal", "save", "limit", "games"):
         print(__doc__, file=sys.stderr)
         return 2
     try:
@@ -250,10 +282,15 @@ def main(argv: list[str] | None = None) -> int:
             print(", ".join(f"{k}: {v}" for k, v in counts.items() if v) or "nothing to save")
             return 0
         own = own_appids(config.steam_db, config.own_appids, config.own_studio)
-        # Our newest game by default: Steam hands out app ids in order, so the highest of ours is the
-        # one being readied, and that is the list anyone is building when they spend a captcha.
-        target = (max(own) if own else None) if game is None else (game or None)
-        if argv[0] == "check":
+        # TARGET_APPID says which game the lists are for. Unset, our newest: Steam hands out app ids
+        # in order, so the highest of ours is the one being readied, and that is the list anyone is
+        # building when they spend a captcha. --game overrides both for one run.
+        default = config.target_appid or (max(own) if own else None)
+        target = default if game is None else (game or None)
+        if argv[0] == "games":
+            for row in game_choices(store, own, config.steam_db):
+                print(json.dumps({**row, "default": row["appid"] == default}, ensure_ascii=False))
+        elif argv[0] == "check":
             print("\n".join(to_check(store, own, now, limit, config.steam_db, target)))
         else:
             status = limit_status(store)

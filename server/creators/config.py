@@ -47,6 +47,9 @@ class Config:
     max_price: int = 3000
     # Games whose developer or publisher is exactly this name count as ours too.
     own_studio: str = "Four Games"
+    # The game the creator lists are aimed at (reveal.py: order and skip list). 0: our newest, the
+    # highest of own_appids. Set it when the game being pitched isn't the newest one.
+    target_appid: int = 0
     # Channel numbers (subscribers, description, emails) are read again after this many days.
     channel_refresh_days: int = 30
     # Twitch's Helix API (twitch.py): the app the key bot uses. Empty: Twitch is skipped.
@@ -89,6 +92,7 @@ class Config:
             max_reviews=number("MAX_REVIEWS", 50_000, 1, 100_000_000),
             lookalike_max_reviews=number("LOOKALIKE_MAX_REVIEWS", 1_000_000, 1, 100_000_000),
             own_studio=get("OWN_STUDIO", "Four Games"),
+            target_appid=number("TARGET_APPID", 0, 0, 100_000_000),
             max_price=number("MAX_PRICE", 3000, 0, 100_000),
             channel_refresh_days=number("CHANNEL_REFRESH_DAYS", 30, 1, 365),
             twitch_client_id=get("TWITCH_CLIENT_ID"),

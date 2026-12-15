@@ -490,7 +490,7 @@ export default {
 			who: {
 				title: "誰負責",
 				body: [
-					"對本頁所述資料負責的是{controller}，瑞典的一家獨資商號（enskild firma）。",
+					"對本頁所述資料負責的是{controller}，瑞典的一家獨資商號。",
 					"有問題可以在 Discord（{discord}）上問我們，或寄信至 {email}。你也可以聯絡瑞典資料保護機關 {imy}。",
 				],
 			},

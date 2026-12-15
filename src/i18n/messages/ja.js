@@ -497,7 +497,7 @@ export default {
 			who: {
 				title: "責任者",
 				body: [
-					"このページのデータについて責任を負うのは、スウェーデンの個人事業主（enskild firma）である{controller}です。",
+					"このページのデータについて責任を負うのは、スウェーデンの個人事業主である{controller}です。",
 					"ご質問はDiscord（{discord}）でどうぞ。メールの場合は {email} まで。スウェーデンのデータ保護機関{imy}に連絡することもできます。",
 				],
 			},

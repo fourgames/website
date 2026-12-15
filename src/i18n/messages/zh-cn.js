@@ -489,7 +489,7 @@ export default {
 			who: {
 				title: "谁负责",
 				body: [
-					"对本页所述数据负责的是{controller}，瑞典的一家个体工商户（enskild firma）。",
+					"对本页所述数据负责的是{controller}，瑞典的一家个体工商户。",
 					"有问题可以在 Discord（{discord}）上问我们，或发邮件至 {email}。你也可以联系瑞典数据保护机构 {imy}。",
 				],
 			},

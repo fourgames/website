@@ -494,7 +494,7 @@ export default {
 			who: {
 				title: "Who's responsible",
 				body: [
-					"{controller}, a sole trader (enskild firma) in Sweden, is responsible for the data on this page.",
+					"{controller}, a sole trader in Sweden, is responsible for the data on this page.",
 					"Questions: ask us on Discord ({discord}), or email {email}. You can also contact {imy}, the Swedish data protection authority.",
 				],
 			},

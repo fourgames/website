@@ -494,7 +494,7 @@ export default {
 			who: {
 				title: "책임자",
 				body: [
-					"이 페이지의 데이터에 대한 책임은 스웨덴의 개인사업자(enskild firma)인 {controller}에게 있습니다.",
+					"이 페이지의 데이터에 대한 책임은 스웨덴의 개인사업자인 {controller}에게 있습니다.",
 					"문의는 Discord({discord})에서 하시거나 {email}(으)로 이메일을 보내 주세요. 스웨덴 개인정보보호 기관인 {imy}에 연락할 수도 있습니다.",
 				],
 			},

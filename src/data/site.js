@@ -56,15 +56,17 @@ export const SITE = {
 	privacy: {
 		emailUser: "privacy",
 		emailDomain: "fourgames.se",
-		// The data controller, as the GDPR (art. 13) and lag om elektronisk handel want it named. Four
-		// Games is an enskild firma, so the legal name is the owner's own. FILL THESE IN before the
-		// next deploy: the privacy policy shows "controller" wherever a translation puts {controller},
-		// and shows the trading name alone while any of these is empty.
-		// Use a box or c/o address, not a home address: this page is public and gets scraped.
+		// The data controller, named in the privacy policy wherever a translation puts {controller}.
+		// All three are deliberately empty, and meant to stay that way: the policy then names the firma
+		// ("Four Games, a sole trader (enskild firma) in Sweden") with the e-mail and Discord as contact,
+		// which is what the GDPR asks for — art. 13(1)(a) wants the controller's identity and contact
+		// details, not a postal address. "Four Games" is a registered firma name, so Bolagsverket's
+		// public register maps it to a person for anyone who needs that.
+		// Only lag om elektronisk handel wants a geographic address and an organisationsnummer, and for
+		// an enskild firma that number IS the owner's personnummer, so neither is published here.
+		// If they ever are: a box or c/o address, never a home address. This page is public and scraped.
 		controller: {
 			legalName: "",
-			// Leave empty to leave it out. For an enskild firma this is the owner's personnummer, so
-			// publishing it is a choice: the GDPR doesn't ask for it, only the e-commerce law does.
 			orgNumber: "",
 			address: "",
 		},

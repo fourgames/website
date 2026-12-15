@@ -318,16 +318,25 @@ class Store:
 
     def start_session(self, pid: str, app_id: int, info: dict[str, Any],
                       hardware: dict[str, Any] | None, settings: dict[str, Any] | None,
-                      now: float | None = None) -> str | None:
+                      now: float | None = None, store_pid: str | None = None) -> str | None:
         """A new session's id, or None if the player has opted out (checked inside the same
-        transaction, so an opt-out at the same moment can't slip past)."""
+        transaction, so an opt-out at the same moment can't slip past).
+
+        store_pid (unlinked collection, Config.linked off): the pid the rows are written under,
+        a fresh random one per session. `pid` is then only the account's real pid, used for the
+        opt-out check and never written: no players row is made for it, so nothing records that
+        the account played, and store_pid goes straight into `anonymised` so the retention pass
+        leaves it alone. None (linked collection): the rows carry `pid` itself, as before."""
         now = int(time.time() if now is None else now)
         session_id = str(uuid.uuid4())
         with self.transaction() as db:
             row = db.execute("SELECT opted_out FROM players WHERE pid = ?", (pid,)).fetchone()
             if row is not None and row["opted_out"]:
                 return None
-            if row is None:
+            if store_pid is not None:
+                db.execute("INSERT OR IGNORE INTO anonymised (pid) VALUES (?)", (store_pid,))
+                pid = store_pid
+            elif row is None:
                 db.execute("INSERT INTO players (pid, opted_out, created, updated) VALUES (?, 0, ?, ?)",
                            (pid, now, now))
             else:

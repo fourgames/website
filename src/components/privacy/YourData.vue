@@ -11,6 +11,10 @@ import { getGames } from "@/lib/games.js";
 // "Your data": the player endpoints of server/gamedata (SPEC.md → Player endpoints). Signing in is
 // a plain link to Steam's OpenID via our server, which sets an HttpOnly cookie on api.fourgames.se
 // (1 h) and sends the player back here; everything else is fetch() with that cookie.
+// /me answers `linked`: with the server collecting unlinked (GAMEDATA_LINKED off, its default) there
+// is nothing stored under the account, so the card shows the opt-out switch and says so, and leaves
+// the games list, the download and anonymise out — /me/export and /me/anonymise refuse anyway
+// (409 collection_unlinked). The opt-out is kept against the account itself, so it works either way.
 // The prerendered HTML (and the first client render, so hydration matches) is the signed-out card
 // with the sign-in button; the real state is asked for after mount.
 const i18n = useI18n();
@@ -29,6 +33,9 @@ const dialogTitleId = useId();
 const dialogTextId = useId();
 const switchId = useId();
 const switchHintId = useId();
+
+// False while the games store each session under a fresh random id (the server decides, not us).
+const linked = computed(() => me.value?.linked !== false);
 
 const names = new Map(getGames(i18n).map((g) => [g.appId, g.name]));
 const games = computed(() =>
@@ -273,48 +280,55 @@ const dangerButton =
 			</div>
 			<p class="mt-2 min-h-5 text-sm text-success" role="status" aria-live="polite">{{ saved }}</p>
 
-			<h3 class="mt-6 text-xl">{{ t("privacy.data.gamesTitle") }}</h3>
-			<p v-if="!games.length" class="mt-3">{{ t("privacy.data.noData") }}</p>
-			<ul v-else class="mt-4 space-y-3">
-				<li v-for="game in games" :key="game.app_id" class="rounded-btn bg-bg p-4">
-					<p class="font-heading font-extrabold">{{ game.name }}</p>
-					<dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-4">
-						<div>
-							<dt class="text-date">{{ t("privacy.data.sessions") }}</dt>
-							<dd class="font-semibold">{{ formatNumber(game.sessions ?? 0, locale.intl) }}</dd>
-						</div>
-						<div>
-							<dt class="text-date">{{ t("privacy.data.playtime") }}</dt>
-							<dd class="font-semibold">{{ playtime(game.playtime_s) }}</dd>
-						</div>
-						<div>
-							<dt class="text-date">{{ t("privacy.data.firstSeen") }}</dt>
-							<dd class="font-semibold">{{ date(game.first_seen) }}</dd>
-						</div>
-						<div>
-							<dt class="text-date">{{ t("privacy.data.lastSeen") }}</dt>
-							<dd class="font-semibold">{{ date(game.last_seen) }}</dd>
-						</div>
-					</dl>
-				</li>
-			</ul>
+			<template v-if="!linked">
+				<h3 class="mt-6 text-xl">{{ t("privacy.data.anonTitle") }}</h3>
+				<p class="mt-3">{{ t("privacy.data.anonText") }}</p>
+			</template>
 
-			<div class="mt-8 flex flex-wrap gap-3">
-				<Button variant="blue" :disabled="busy !== null" :icon="busy === 'export' ? undefined : 'download'" @click="download">
-					<Icon v-if="busy === 'export'" name="loader" class="size-4 motion-safe:animate-spin" />
-					{{ busy === "export" ? t("privacy.data.downloading") : t("privacy.data.download") }}
-				</Button>
-				<button
-					type="button"
-					:class="[dangerButton, 'border border-danger/60 text-danger hover:bg-danger/10']"
-					:disabled="busy !== null"
-					@click="askAnonymise"
-				>
-					<Icon name="user-x" class="size-[1.15em]" />
-					{{ t("privacy.data.anonymise") }}
-				</button>
-			</div>
-			<p class="mt-3 text-sm text-date">{{ t("privacy.data.downloadNote") }}</p>
+			<template v-else>
+				<h3 class="mt-6 text-xl">{{ t("privacy.data.gamesTitle") }}</h3>
+				<p v-if="!games.length" class="mt-3">{{ t("privacy.data.noData") }}</p>
+				<ul v-else class="mt-4 space-y-3">
+					<li v-for="game in games" :key="game.app_id" class="rounded-btn bg-bg p-4">
+						<p class="font-heading font-extrabold">{{ game.name }}</p>
+						<dl class="mt-3 grid grid-cols-2 gap-x-4 gap-y-3 text-sm sm:grid-cols-4">
+							<div>
+								<dt class="text-date">{{ t("privacy.data.sessions") }}</dt>
+								<dd class="font-semibold">{{ formatNumber(game.sessions ?? 0, locale.intl) }}</dd>
+							</div>
+							<div>
+								<dt class="text-date">{{ t("privacy.data.playtime") }}</dt>
+								<dd class="font-semibold">{{ playtime(game.playtime_s) }}</dd>
+							</div>
+							<div>
+								<dt class="text-date">{{ t("privacy.data.firstSeen") }}</dt>
+								<dd class="font-semibold">{{ date(game.first_seen) }}</dd>
+							</div>
+							<div>
+								<dt class="text-date">{{ t("privacy.data.lastSeen") }}</dt>
+								<dd class="font-semibold">{{ date(game.last_seen) }}</dd>
+							</div>
+						</dl>
+					</li>
+				</ul>
+
+				<div class="mt-8 flex flex-wrap gap-3">
+					<Button variant="blue" :disabled="busy !== null" :icon="busy === 'export' ? undefined : 'download'" @click="download">
+						<Icon v-if="busy === 'export'" name="loader" class="size-4 motion-safe:animate-spin" />
+						{{ busy === "export" ? t("privacy.data.downloading") : t("privacy.data.download") }}
+					</Button>
+					<button
+						type="button"
+						:class="[dangerButton, 'border border-danger/60 text-danger hover:bg-danger/10']"
+						:disabled="busy !== null"
+						@click="askAnonymise"
+					>
+						<Icon name="user-x" class="size-[1.15em]" />
+						{{ t("privacy.data.anonymise") }}
+					</button>
+				</div>
+				<p class="mt-3 text-sm text-date">{{ t("privacy.data.downloadNote") }}</p>
+			</template>
 		</template>
 
 		<p v-if="actionError" role="alert" class="mt-5 flex items-start gap-2 text-sm text-danger">

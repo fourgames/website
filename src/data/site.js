@@ -53,7 +53,22 @@ export const SITE = {
 	// The address is kept in two parts and only joined in the browser (PolicyText.vue), so it's never
 	// whole in the prerendered HTML or the bundle, where scrapers look. Everything else goes through
 	// the contact form, so no other address is shown anywhere.
-	privacy: { emailUser: "privacy", emailDomain: "fourgames.se" },
+	privacy: {
+		emailUser: "privacy",
+		emailDomain: "fourgames.se",
+		// The data controller, as the GDPR (art. 13) and lag om elektronisk handel want it named. Four
+		// Games is an enskild firma, so the legal name is the owner's own. FILL THESE IN before the
+		// next deploy: the privacy policy shows "controller" wherever a translation puts {controller},
+		// and shows the trading name alone while any of these is empty.
+		// Use a box or c/o address, not a home address: this page is public and gets scraped.
+		controller: {
+			legalName: "",
+			// Leave empty to leave it out. For an enskild firma this is the owner's personnummer, so
+			// publishing it is a choice: the GDPR doesn't ask for it, only the e-commerce law does.
+			orgNumber: "",
+			address: "",
+		},
+	},
 	gamedata: "https://api.fourgames.se/gamedata/v1",
 	// The server's public status page; the privacy page links it when the API doesn't answer.
 	status: "https://status.fourgames.se",

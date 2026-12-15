@@ -58,7 +58,7 @@ def test_sign_in_round_trip(tmp_path, back, caplog):
         # The cookie holds the pid, signed; never the steamid.
         assert STEAMID not in cookie.value
         response = await w.client.get("/gamedata/v1/me", headers=w.page(cookie.value))
-        assert await response.json() == {"ok": True, "signed_in": True, "opted_out": False, "games": []}
+        assert await response.json() == {"ok": True, "signed_in": True, "linked": True, "opted_out": False, "games": []}
     run(tmp_path, steps)
     text = "\n".join(r.getMessage() for r in caplog.records if r.name.startswith("gamedata"))
     assert STEAMID not in text and f"signed in {PID[:8]}" in text
@@ -141,7 +141,7 @@ def test_me_without_cookie_and_with_a_forged_one(tmp_path):
                        sign(w.cfg.cookie_secret, "cookie", {"p": PID}, -1),
                        sign(w.cfg.cookie_secret, "session", {"p": PID}, 60)):
             response = await w.client.get("/gamedata/v1/me", headers=w.page(cookie))
-            assert await response.json() == {"ok": True, "signed_in": False}
+            assert await response.json() == {"ok": True, "signed_in": False, "linked": True}
     run(tmp_path, steps)
 
 
@@ -289,7 +289,7 @@ def test_anonymise(tmp_path):
 
         # The page shows nothing, the download has nothing, the game is told to stop.
         response = await w.client.get("/gamedata/v1/me", headers=w.page(cookie))
-        assert await response.json() == {"ok": True, "signed_in": True, "opted_out": True, "games": []}
+        assert await response.json() == {"ok": True, "signed_in": True, "linked": True, "opted_out": True, "games": []}
         files = unzip(await (await w.client.get("/gamedata/v1/me/export", headers=w.page(cookie))).read())
         assert json.loads(files["sessions.json"]) == [] and not any(n.startswith("events/") for n in files)
         status, body = await w.upload(old["token"], old["session_id"], 5)

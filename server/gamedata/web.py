@@ -33,7 +33,7 @@ from . import admin, export, retention, validate
 from .config import Config
 from .geo import Geo, open_mmdb
 from .limits import RateLimiter, Refused, read_json
-from .signing import PID, TokenError, make_pid, short, sign, valid_steamid, verify
+from .signing import PID, TokenError, make_pid, random_pid, short, sign, valid_steamid, verify
 from .steam import OPENID_LOGIN, PARTNER_API, SignInFailed, Steam, SteamError, TicketRejected
 from .store import Session, Store, month, write_gzip_json
 
@@ -267,7 +267,10 @@ async def session_start(request: web.Request) -> web.Response:
     if not test and not open_app:
         log.info("session start for app %s: not a test account", start.app_id)
         raise unknown_app()
+    # The account's own pid: with cfg.linked off it is never stored, only used here to honour an
+    # earlier opt-out and to rate-limit per account. store_pid is then what the rows carry.
     pid = make_pid(cfg.pepper, steamid)
+    store_pid = None if cfg.linked else random_pid()
     if not owns:
         log.info("session start %s app %s: doesn't own the game", short(pid), start.app_id)
         raise Refused(403, "not_owned", "this Steam account doesn't have the game")
@@ -293,12 +296,14 @@ async def session_start(request: web.Request) -> web.Response:
     session_id = store.start_session(
         pid, start.app_id, info,
         start.hardware if start.hardware_consent else None,
-        start.settings if start.hardware_consent else None)
+        start.settings if start.hardware_consent else None,
+        store_pid=store_pid)
     if session_id is None:
         log.info("session start %s app %s: opted out", short(pid), start.app_id)
         return start_reply(cfg, None, None)
-    token = sign(cfg.token_secret, "session", {"s": session_id, "p": pid, "a": start.app_id}, SESSION_TTL)
-    log.info("session start %s app %s%s%s", short(pid), start.app_id,
+    token = sign(cfg.token_secret, "session", {"s": session_id, "p": store_pid or pid, "a": start.app_id},
+                 SESSION_TTL)
+    log.info("session start %s app %s%s%s", short(store_pid or pid), start.app_id,
              "" if start.hardware_consent else " (no hardware)", " (test)" if test else "")
     return start_reply(cfg, session_id, token)
 
@@ -448,12 +453,27 @@ def clear_cookie(response: web.StreamResponse, cfg: Config) -> None:
     set_cookie(response, cfg, "", 0)
 
 
+def check_linked(request: web.Request) -> None:
+    """Export and anonymise only mean anything while collection is linked: with Config.linked off
+    there is nothing stored under the account's pid to download or anonymise, so they refuse rather
+    than hand back an empty answer. Signing in and the opt-out stay available either way — the
+    opt-out is kept against the account's real pid, so it works whichever mode we're in."""
+    if not request.app[CONFIG].linked:
+        raise Refused(409, "collection_unlinked",
+                      "our games don't collect anything tied to your account, so there's nothing here")
+
+
 async def me(request: web.Request) -> web.Response:
     check_rate(request.app[LIMITS].page_ip, ip_key(request), "page per IP")
+    linked = request.app[CONFIG].linked
     pid = signed_in_pid(request)
     if pid is None:
-        return ok({"signed_in": False})
-    return ok({"signed_in": True, **request.app[STORE].summary(pid, request.app[CONFIG].demo_of)})
+        return ok({"signed_in": False, "linked": linked})
+    if not linked:
+        # No games list: nothing is stored under this pid. The opt-out is, and the page needs it
+        # to draw the switch.
+        return ok({"signed_in": True, "linked": False, "opted_out": request.app[STORE].opted_out(pid)})
+    return ok({"signed_in": True, "linked": True, **request.app[STORE].summary(pid, request.app[CONFIG].demo_of)})
 
 
 async def me_optout(request: web.Request) -> web.Response:
@@ -470,6 +490,7 @@ async def me_optout(request: web.Request) -> web.Response:
 
 async def me_anonymise(request: web.Request) -> web.Response:
     cfg = request.app[CONFIG]
+    check_linked(request)
     check_rate(request.app[LIMITS].page_ip, ip_key(request), "page per IP")
     check_page_post(request)
     pid = require_pid(request)
@@ -485,6 +506,7 @@ async def me_anonymise(request: web.Request) -> web.Response:
 
 
 async def me_export(request: web.Request) -> web.StreamResponse:
+    check_linked(request)
     check_rate(request.app[LIMITS].page_ip, ip_key(request), "page per IP")
     pid = require_pid(request)
     check_rate(request.app[LIMITS].export_pid, pid, f"exports for {short(pid)}")

@@ -1,9 +1,13 @@
 # Player game data
 
 The server side of the games' data collection, built against [SPEC.md](SPEC.md). The games (through the
-`fourgames_data` Godot plugin) send sessions, game actions, hardware, settings and crash reports; players
-see, download, opt out of or anonymise theirs on [fourgames.se/privacy](https://fourgames.se/privacy)
-after signing in with Steam. The owner signs in the same way on the feedback dashboard
+`fourgames_data` Godot plugin) send sessions, game actions, hardware, settings and crash reports.
+
+**Collection is unlinked by default** (`GAMEDATA_LINKED` off, see below): each session is stored under a
+fresh random pid, so nothing ties one session to another or to a Steam account, and the data isn't
+personal data. With `GAMEDATA_LINKED=1` a session is stored under the player's own pid instead, and
+players see, download, opt out of or anonymise theirs on
+[fourgames.se/privacy](https://fourgames.se/privacy) after signing in with Steam. The owner signs in the same way on the feedback dashboard
 ([fourgames.se/fb-dash](https://fourgames.se/fb-dash)), which reads the sessions and reaches GitHub through
 this server (below, "The owner's endpoints"). It runs as `gamedata.service`: one small Python web server (aiohttp) on
 `localhost:8103`, behind Caddy at `https://api.fourgames.se/gamedata/`, with its data in
@@ -22,7 +26,7 @@ work. Errors are JSON, `{"ok": false, "error": "<code>", "message": "…"}`, wit
 | `POST /v1/crash` | the game (Bearer token of the *new* session) | The previous launch's crash. One per session (a retry answers `duplicate`). `crashed_session_id` is only kept if it's the same player's session. |
 | `GET /v1/auth/steam?return=/privacy` | the page | Redirects to Steam's sign-in (OpenID 2.0). `return` is a path on the site (`/privacy`, `/ja/privacy`, …, `/fb-dash` for the dashboard, an optional `?query`; no scheme, no `//`). |
 | `GET /v1/auth/callback` | Steam | Checks Steam's answer (below), sets the `fg_privacy` cookie (1 hour; 30 days for the owner and their team) and redirects to `https://fourgames.se<return>`. On failure it redirects there with `?signin=failed` (or `?signin=cancelled`), without a cookie. |
-| `GET /v1/me` | the page (cookie) | `{"ok": true, "signed_in": false}`, or `signed_in: true` with `opted_out` and `games` (below). |
+| `GET /v1/me` | the page (cookie) | `{"ok": true, "signed_in": false, "linked": …}`, or `signed_in: true` with `opted_out` and `games` (below). With `GAMEDATA_LINKED` off it answers `linked: false` and nothing else: there is nothing stored under the account's pid. |
 | `POST /v1/me/optout` | the page | `{"opted_out": true\|false}`; works before a player's first session too. |
 | `GET /v1/me/export` | the page | `fourgames-data.zip`: everything stored for the player as JSON, plus a README.txt explaining every field. Streamed from a temporary file; one is built at a time. |
 | `POST /v1/me/anonymise` | the page | `{"confirm": true}`: anonymises (below) and clears the cookie. |
@@ -225,6 +229,18 @@ Ideas live in SQLite at `IDEAS_DB` (default `DATA_DIR/ideas.db`, so `/srv/fourga
   new random pid, in one transaction, so the data stays grouped but nothing links it to them. The
   player's own pid keeps only the opt-out, and its row's times are reset so they can't point at the data.
   SQLite's `secure_delete` is on, so the old pid doesn't linger in free pages.
+- **Unlinked collection** (`GAMEDATA_LINKED` off, the default) writes every session under a fresh
+  `random_pid()` that goes straight into the `anonymised` table, and writes no `players` row at all, so
+  nothing records that an account played and the hourly unlinking has nothing to do. The account's real
+  pid is still worked out at session start and used, without ever being stored, for two things: to honour
+  an opt-out made earlier (otherwise someone who opted out would quietly be collected again) and to
+  rate-limit session starts per account. The opt-out is then the only thing held against a real pid.
+  The daily upload cap (`GAMEDATA_MAX_MB_PER_DAY`) counts per session rather than per player, since there
+  is no player to count against; the per-IP limits are unaffected. `/v1/me/*` answer 409
+  `collection_unlinked`, and the privacy page leaves its "Your data" section out (`LINKED` in
+  `src/views/PrivacyView.vue` — flip both together, and put the linked wording back in the policy).
+  Switching to unlinked collection on a server that already holds linked data: run
+  `python -m gamedata.unlink_all` once (it prints what it would do; `--yes` does it).
 - **Nothing is deleted automatically.** Instead, `GAMEDATA_LINK_MONTHS` (24) after a player's last
   session, an hourly job anonymises them the same way, except that their opt-out choice stays as it was:
   if they come back, they start afresh under their own pid. So the disk only grows; `/health` shows how

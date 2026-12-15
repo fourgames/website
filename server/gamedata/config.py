@@ -45,6 +45,13 @@ class Config:
     # The GitHub token the dashboard's proxy sends to api.github.com (GAMEDATA_GITHUB_TOKEN, or the
     # feedback loop's GH_TOKEN). Empty: the proxy answers 503 github_not_configured.
     github_token: str = field(default="", repr=False)
+    # Linked collection (GAMEDATA_LINKED=1). Off by default, and off is what the privacy policy
+    # describes: a session is stored under a fresh random pid, so nothing ties one session to
+    # another or to a Steam account, and the player endpoints (/v1/me/*) have nothing to show.
+    # The real pid is still worked out at session start and used, without ever being stored, to
+    # honour an earlier opt-out and to rate-limit per account. On, everything is linked again and
+    # the privacy page's "Your data" works: the policy text has to be put back with it.
+    linked: bool = False
     # Demo app id -> its full game's app id (GAMEDATA_DEMO_OF), for "played the demo, owns the game".
     demo_of: dict[int, int]
     data_dir: str
@@ -100,6 +107,14 @@ class Config:
             if number < low:
                 raise ConfigError(f"{name} must be at least {low}")
             return number
+
+        def boolean(name: str, default: str = "0") -> bool:
+            value = get(name, default).lower()
+            if value in ("1", "true", "yes", "on"):
+                return True
+            if value in ("0", "false", "no", "off"):
+                return False
+            raise ConfigError(f"{name} must be 1 or 0, not {get(name, default)!r}")
 
         secrets = {
             "GAMEDATA_PEPPER": get("GAMEDATA_PEPPER"),
@@ -180,6 +195,7 @@ class Config:
             test_steamids=frozenset(test_steamids),
             admin_steamids=frozenset(admin_steamids),
             github_token=get("GAMEDATA_GITHUB_TOKEN") or get("GH_TOKEN"),
+            linked=boolean("GAMEDATA_LINKED"),
             demo_of=demo_of,
             data_dir=data_dir,
             geoip_db=get("GEOIP_DB", f"{data_dir}/geo/dbip-city-lite.mmdb"),

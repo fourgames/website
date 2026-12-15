@@ -5,7 +5,9 @@ import { SITE } from "@/data/site.js";
 import { useI18n } from "@/i18n/index.js";
 
 // One sentence of the privacy policy, with its links: {email}, {imy}, {discord}, {dbip} and {yourData}
-// render as links wherever a translation puts them.
+// render as links wherever a translation puts them. {controller} is the one piece that isn't a link:
+// the firma's legal name, organisationsnummer and address from SITE.privacy.controller, so the
+// details are written once instead of in every translation.
 defineProps({ keypath: { type: String, required: true } });
 
 const { t, path } = useI18n();
@@ -13,6 +15,11 @@ const { t, path } = useI18n();
 // plain "our email address" instead, and people see the real link a moment later.
 const email = ref(null);
 onMounted(() => (email.value = `${SITE.privacy.emailUser}@${SITE.privacy.emailDomain}`));
+
+// The trading name alone until the details are filled in, so the page never shows a blank or a
+// half-written address.
+const { legalName, orgNumber, address } = SITE.privacy.controller;
+const controller = [legalName, orgNumber && `org.nr ${orgNumber}`, address].filter(Boolean).join(", ") || SITE.name;
 </script>
 
 <template>
@@ -36,6 +43,7 @@ onMounted(() => (email.value = `${SITE.privacy.emailUser}@${SITE.privacy.emailDo
 				>db-ip.com<span class="sr-only"> {{ t("a11y.newTab") }}</span></a
 			>
 		</template>
+		<template #controller>{{ controller }}</template>
 		<template #yourData>
 			<a :href="path('/privacy#your-data')" class="link">{{ t("privacy.data.title") }}</a>
 		</template>

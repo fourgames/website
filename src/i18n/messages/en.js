@@ -41,7 +41,7 @@ export default {
 		},
 		privacy: {
 			title: "Privacy",
-			description: "How Four Games handles your data: what our games and this website collect, why, and how to see, download, opt out of or anonymise it.",
+			description: "How Four Games handles your data: what our games and this website collect, why, and why the game data can't be tied to you.",
 		},
 		support: {
 			title: "Support",
@@ -432,27 +432,26 @@ export default {
 	},
 	privacy: {
 		title: "Privacy",
-		description: "What our games and this website collect, why, and how you stay in control.",
-		seeData: "See your data",
+		description: "What our games and this website collect, why, and why the game data isn't tied to you.",
+		seeData: "Your data",
 		updated: "Last updated {date}",
 		imy: "IMY",
 		emailHidden: "our email address",
 		policy: {
 			title: "Our privacy policy",
-			intro: "In short: our games tell us how they run so we can make them better. We never sell anything, and you can opt out here at any time.",
+			intro: "In short: our games tell us how they run so we can make them better. None of it is tied to you or your Steam account. We never sell anything, and we don't show ads.",
 			control: {
-				title: "Seeing your data and opting out",
+				title: "Turning collection off",
 				body: [
-					"Sign in with Steam under {yourData} below to see your data, download it, opt out (or back in), or anonymise it right away. Opting out counts for all our games from their next start. Anonymising can't be undone, and afterwards you can't see or download the data. It's on the website so you can always reach it, even from your phone, and the Steam sign-in proves the data is yours.",
+					"Sign in with Steam under {yourData} below to turn collection off (or back on) for your Steam account. It counts for all our games from their next start. It's on the website so you can always reach it, even from your phone, and the Steam sign-in proves the account is yours.",
 				],
 			},
 			games: {
 				title: "What our games collect",
 				body: [
-					"Only our games whose Steam page links to this policy collect data. Most of it is about how the game runs, not about you, but it counts as personal data under the GDPR because it's linked to your Steam account.",
+					"Only our games whose Steam page links to this policy collect anything. Each time you play, the game sends what happened under a fresh random ID that belongs to that one session. We can't tell that two sessions came from the same person, and nothing ties a session to your Steam account, so what we end up with isn't personal data and none of it is about you.",
 				],
 				list: [
-					"Your Steam account, as a scrambled ID, plus Steam details like achievements, language and Family Sharing.",
 					"What you do in the game and how it runs: playtime, which levels you play, which items you use, which menus you open, where you are and where you die, plus frame rate and load times.",
 					"Your hardware, input device and settings. No serial numbers or device IDs.",
 					"Your country and region (we never keep your IP address). Worked out with DB-IP ({dbip}).",
@@ -460,6 +459,8 @@ export default {
 				],
 				after: [
 					"Never your name, email, payment details or messages. We never record what you type, and nothing outside the game.",
+					"When a session starts we ask Steam whether the copy of the game is genuine, so we don't collect made-up data. Steam tells us your account ID for that check. We use it to see whether you've asked us before not to collect anything, and then drop it: it's never stored with the session.",
+					"Because we can't tell whose data is whose, we can't look yours up, show it to you or delete it on request — there's nothing there with your name on it to find. If you'd rather we collected nothing at all, write to {email} and we'll switch your Steam account off at the next session.",
 				],
 			},
 			website: {
@@ -473,13 +474,15 @@ export default {
 			why: {
 				title: "Why",
 				body: [
-					"To fix bugs and crashes, balance the games, fix problems on certain hardware, choose languages and prices, and act on feedback you give in Steam reviews and posts. It's based on our legitimate interest in improving our games, so it's on by default.",
+					"To fix bugs and crashes, balance the games, fix problems on certain hardware, choose languages and prices, and act on feedback you give in Steam reviews and posts.",
+					"The game data needs no legal basis under the GDPR, because it isn't personal data. For the rest: the mailing list is your consent, which you withdraw by unsubscribing, and the contact form and the Discord bot are our legitimate interest in answering you.",
 				],
 			},
 			storage: {
 				title: "Where it's stored and for how long",
 				body: [
-					"On our server at Strato in Germany (EU). Summaries across many players may also be kept on GitHub (USA). Your data stays linked to your account for up to 24 months after you last play. Then it's anonymised automatically, and we may keep the anonymised data.",
+					"On our server at Strato in Germany (EU). Summaries across many players may also be kept on GitHub (USA). The game data isn't tied to anyone, so we keep it for as long as it's useful.",
+					"Your email address stays until you unsubscribe or ask us to remove it. What the contact form sends us stays as long as we need it to answer you.",
 				],
 			},
 			sharing: {
@@ -491,17 +494,20 @@ export default {
 			who: {
 				title: "Who's responsible",
 				body: [
-					"Four Games (Sweden). Questions: ask us on Discord ({discord}), or email {email}. You can also contact {imy}, the Swedish data protection authority.",
+					"{controller}, a sole trader (enskild firma) in Sweden, is responsible for the data on this page.",
+					"Questions: ask us on Discord ({discord}), or email {email}. You can also contact {imy}, the Swedish data protection authority.",
 				],
 			},
 		},
 		data: {
 			title: "Your data",
-			description: "Sign in with Steam to see what our games have sent us, download it, opt out or anonymise it.",
-			signInTitle: "See and control your data",
-			signInText: "Sign in with the Steam account you play on. You'll see a summary for each of our games, and you can download your data, opt out or anonymise it.",
+			description: "Sign in with Steam to see what we hold for your account, and to turn collection off.",
+			signInTitle: "Control what we collect",
+			signInText: "Sign in with the Steam account you play on. You'll see what we hold for your account, and you can turn collection off for all our games.",
 			signIn: "Sign in through Steam",
 			signInNote: "You sign in on Steam's own website. Steam only tells us your account ID, never your password.",
+			anonTitle: "Nothing is tied to your account",
+			anonText: "Our games store each session under a fresh random ID, so there's nothing here with your account on it — nothing for us to look up, show you or delete. The switch above is the one thing we keep against your Steam account, so that we can honour it: it tells our games to collect nothing at all from you.",
 			checking: "Checking whether you're signed in…",
 			notice: {
 				expired: "Your sign-in has run out (it lasts 1 hour). Sign in again to continue.",

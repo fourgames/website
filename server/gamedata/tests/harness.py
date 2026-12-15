@@ -37,6 +37,9 @@ ENV = {
     "GAMEDATA_APP_IDS": f"{APP_ID},3958210",
     # The test machine's disk may have less than the default free.
     "GAMEDATA_MIN_FREE_MB": "0",
+    # Linked collection, which most of these tests are about. The server's own default is off
+    # (unlinked); test_unlinked.py covers that, with config(tmp_path, GAMEDATA_LINKED="0").
+    "GAMEDATA_LINKED": "1",
 }
 
 HARDWARE = {"os": "Windows 11", "cpu": "AMD Ryzen 7 5800X", "cpu_cores": 8, "ram_mb": 16384,

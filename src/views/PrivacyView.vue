@@ -7,10 +7,12 @@ import YourData from "@/components/privacy/YourData.vue";
 import { useI18n } from "@/i18n/index.js";
 import { formatDate } from "@/lib/format.js";
 
-// The privacy policy in plain language, then "Your data": sign in with Steam to see, download, opt
-// out of or anonymise what the games sent (server/gamedata/SPEC.md). The games' "Privacy" link
-// opens this page. Change UPDATED whenever the policy text changes.
-const UPDATED = "2026-11-07";
+// The privacy policy in plain language, then "Your data": sign in with Steam to turn collection off
+// for your account, and (while the server runs with GAMEDATA_LINKED on) to see and download what the
+// games sent (server/gamedata/SPEC.md). YourData.vue asks the server which of the two it is, so this
+// page needs no flag of its own. The games' "Privacy" link opens this page. Change UPDATED whenever
+// the policy text changes.
+const UPDATED = "2026-12-15";
 
 const { t, raw, locale } = useI18n();
 
@@ -49,7 +51,12 @@ const topics = TOPICS.map((id) => {
 		</div>
 	</Section>
 
-	<Section id="your-data" tone="surface" :title="t('privacy.data.title')" :description="t('privacy.data.description')">
+	<Section
+		id="your-data"
+		tone="surface"
+		:title="t('privacy.data.title')"
+		:description="t('privacy.data.description')"
+	>
 		<YourData />
 	</Section>
 </template>

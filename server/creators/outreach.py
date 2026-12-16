@@ -655,7 +655,8 @@ def create_campaign(store: Store, spec: dict[str, Any], game_names: dict[int, st
         if audience != "press":
             tags, meta, _, _, _ = load_steam(db_path, set(game_names) | ({appid} if appid else set()))
         pitch = pitch_for(db_path, appid)
-        if "pitch" in set(FIELD.findall(subject + body)) and not pitch:
+        used = set(FIELD.findall(subject + body))
+        if "pitch" in used and not pitch:
             raise OutreachError("no Steam short description for this game: write the sentence instead of {pitch}")
         seen: set[str] = set()
         for target in dict.fromkeys(ids):
@@ -668,10 +669,16 @@ def create_campaign(store: Store, spec: dict[str, Any], game_names: dict[int, st
             if why:
                 skipped[why] = skipped.get(why, 0) + 1
                 continue
-            seen.add(mailbox(who["email"]))
             pick = their_game([(a, n) for a, n in who.get("games", []) if a in game_names or a == appid],
                               appid, own, tags, meta)
             their = game if pick is not None and pick == appid else game_names.get(pick, "") if pick is not None else ""
+            # "You played , so..." reads worse than no email at all, and a made-up stand-in ("one of your
+            # videos") is the fake familiarity the template exists to avoid. A text that names a game of
+            # theirs only fits someone we know covered one; streamers often have none matched. Leave them out.
+            if "their_game" in used and not their:
+                skipped["no game of theirs to name"] = skipped.get("no game of theirs to name", 0) + 1
+                continue
+            seen.add(mailbox(who["email"]))
             known = None if audience == "press" else first_name(store, who["email"])  # press: "Hi {name} team"
             fields = {"name": known[0] if known else greeting_name(who["name"]), "game": game, "key": K.PLACEHOLDER, "steam": steam, "their_game": their, "pitch": pitch,
                       "press": f"https://press.fourgames.se/{re.sub(r'[^a-z0-9]+', '-', game.lower()).strip('-')}",

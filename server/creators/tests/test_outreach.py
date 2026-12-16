@@ -24,11 +24,16 @@ NOW = datetime(2026, 11, 10, 10, tzinfo=STOCKHOLM).timestamp()
 def store(tmp_path):
     s = outreach.open_store(str(tmp_path / "c.db"))
     rows = [("UCa", "Alpha Plays", '["alpha@mail.com"]'), ("UCb", "Beta", "[]"), ("UCc", "Gamma", '["shared@mail.com"]'),
-            ("UCd", "Delta", '["shared@mail.com"]'), ("UCe", "Eps", "[]")]
+            ("UCd", "Delta", '["shared@mail.com"]'), ("UCe", "Eps", "[]"), ("UCz", "Zeta", '["zeta@mail.com"]')]
     for cid, title, emails in rows:
         s.db.execute("INSERT INTO youtube_channels (channel_id, title, emails, first_seen) VALUES (?, ?, ?, 0)", (cid, title, emails))
     s.db.execute("INSERT INTO youtube_videos (video_id, appid, channel_id, found_at) VALUES ('v1', 99, 'UCa', 0)")
     s.db.execute("INSERT INTO youtube_videos (video_id, appid, channel_id, found_at) VALUES ('v2', 5, 'UCa', 0)")
+    # A template that says "I saw your {their_game} video" only goes to someone we know covered a game,
+    # so everyone meant to receive one here has a video; UCz above is the one who hasn't.
+    s.db.execute("INSERT INTO youtube_videos (video_id, appid, channel_id, found_at) VALUES ('v3', 5, 'UCc', 0)")
+    s.db.execute("INSERT INTO youtube_videos (video_id, appid, channel_id, found_at) VALUES ('v4', 5, 'UCd', 0)")
+    s.db.execute("INSERT INTO youtube_videos (video_id, appid, channel_id, found_at) VALUES ('v5', 99, 'UCe', 0)")
     s.db.execute("INSERT INTO channel_links VALUES ('UCe', 'https://e.com', 'about')")
     s.db.execute("INSERT INTO sites VALUES ('https://e.com', 0, 'ok', '[\"eps@e.com\"]')")
     s.db.execute("INSERT INTO press (key, name, url, kind, email, added_at, updated_at) VALUES "
@@ -257,6 +262,8 @@ def test_safety_brake(store):
     for i in range(12):
         store.db.execute("INSERT INTO youtube_channels (channel_id, title, emails, first_seen) VALUES (?, ?, ?, 0)",
                          (f"UCx{i}", f"X{i}", f'["x{i}@mail.com"]'))
+        store.db.execute("INSERT INTO youtube_videos (video_id, appid, channel_id, found_at) VALUES (?, 5, ?, 0)",
+                         (f"vx{i}", f"UCx{i}"))  # SPEC's body names a game of theirs, so they need one
     store.db.commit()
     out = make(store, {**SPEC, "recipients": [f"UCx{i}" for i in range(12)]})
     outreach.set_status(store, out["id"], "approved", NOW)
@@ -348,6 +355,7 @@ def test_first_name_only_when_sure():
 def test_greeting_uses_a_sure_first_name_else_the_channel(store):
     store.db.execute("INSERT INTO youtube_channels (channel_id, title, emails, first_seen) VALUES "
                      "('UCf', 'Foxy Plays', '[\"mark.jensen@gmail.com\"]', 0)")
+    store.db.execute("INSERT INTO youtube_videos (video_id, appid, channel_id, found_at) VALUES ('vf', 5, 'UCf', 0)")
     store.db.commit()
     outreach.save_name(store, "alpha@mail.com", "Anna", "reply", NOW)
     out = make(store, {**SPEC, "recipients": ["UCa", "UCc", "UCf"]})

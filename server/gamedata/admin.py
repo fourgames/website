@@ -29,6 +29,8 @@ request, GET included, must come from the site (Origin: SITE_ORIGIN); a PUT or P
 - GET /v1/admin/creators: the creator list (server/creators/export.py, hourly), gzipped.
 - GET/POST /v1/admin/creator-skips: the creators ruled out per game (server/creators/skips.py).
 - GET /v1/admin/news: the fan mailing list's numbers (server/news writes stats.json), no addresses.
+- GET /v1/admin/keys: the key bot's stock per game (server/keybot's SQLite, read-only): how many
+  keys are left, how many went out and why. Never a key value.
 - /v1/admin/ideas*: the owner's game ideas, scored by Claude against the market files (ideas.py).
 - /v1/admin/outreach*: the creator and press emails: drafts, approvals, status (outreach.py).
 - /v1/admin/tagcheck: Claude says which of a game's tags (and suggested ones) really fit it (tagcheck.py).
@@ -48,7 +50,9 @@ import logging
 import os
 import re
 import secrets
+import sqlite3
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
@@ -144,7 +148,7 @@ def area_of(path: str) -> str | None:
         return "gamedata"
     if first in ("market", "ideas", "tagcheck"):
         return "market"
-    if first in ("creators", "creator-skips", "outreach", "news", "launch", "events"):
+    if first in ("creators", "creator-skips", "outreach", "news", "launch", "events", "keys"):
         return "creators"
     if first == "github-check" or path == "github/feedback-data/contents/credit.json":
         return "status"
@@ -884,6 +888,68 @@ async def news(request: web.Request) -> web.Response:
     return web.Response(body=body, content_type="application/json", headers={"Cache-Control": "private, max-age=60"})
 
 
+# The key bot's stock (server/keybot keeps it in its own SQLite file; both services run as the same
+# user). Read-only, counts only: no key value is ever read here, let alone sent.
+KEYBOT_DB = "/srv/fourgames/keybot/keys.db"
+KEY_REASONS = ("member", "creator", "press", "manual")
+STOCK_SQL = """SELECT g.id, g.name, g.steam_app_id, g.public, g.per_user_limit,
+                      COUNT(k.id) AS total,
+                      SUM(k.status = 'available') AS available,
+                      SUM(k.reason = 'member') AS member,
+                      SUM(k.reason = 'creator') AS creator,
+                      SUM(k.reason = 'press') AS press,
+                      SUM(k.reason = 'manual') AS manual,
+                      MAX(k.added_at) AS last_added,
+                      (SELECT COUNT(*) FROM requests r WHERE r.game_id = g.id
+                          AND r.status IN ('open', 'processing')) AS open_requests
+               FROM games g LEFT JOIN keys k ON k.game_id = g.id
+               GROUP BY g.id ORDER BY g.name"""
+
+
+def epoch(stamp: str | None) -> int | None:
+    """The bot keeps times as ISO strings; the dashboard reads unix seconds."""
+    try:
+        return int(datetime.fromisoformat(stamp).timestamp())
+    except (TypeError, ValueError):
+        return None
+
+
+def read_key_stock(path: str) -> list[dict[str, Any]]:
+    db = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    try:
+        db.row_factory = sqlite3.Row
+        rows = db.execute(STOCK_SQL).fetchall()
+    finally:
+        db.close()
+    games = []
+    for r in rows:
+        given = {reason: int(r[reason] or 0) for reason in KEY_REASONS}
+        games.append({
+            "name": r["name"],
+            "appId": r["steam_app_id"],
+            "total": int(r["total"] or 0),
+            "available": int(r["available"] or 0),
+            "given": given,
+            "givenTotal": sum(given.values()),
+            "openRequests": int(r["open_requests"] or 0),
+            "public": bool(r["public"]),
+            "perUserLimit": int(r["per_user_limit"] or 0),
+            "lastAdded": epoch(r["last_added"]),
+        })
+    return games
+
+
+async def keys(request: web.Request) -> web.Response:
+    require_admin(request)
+    path = os.environ.get("KEYBOT_DB", "").strip() or KEYBOT_DB
+    try:
+        games = await asyncio.to_thread(read_key_stock, path)
+    except sqlite3.OperationalError:
+        raise Refused(404, "not_built", "the key bot has no database yet (keybot.service)") from None
+    return web.json_response({"generated": int(time.time()), "games": games},
+                             headers={"Cache-Control": "private, max-age=30"})
+
+
 def add_routes(app: web.Application, prefix: str) -> None:
     v1 = f"{prefix}/v1/admin"
     add = app.router.add_route
@@ -902,6 +968,7 @@ def add_routes(app: web.Application, prefix: str) -> None:
     add("GET", f"{v1}/market/{{name}}", market)
     add("GET", f"{v1}/creators", creators)
     add("GET", f"{v1}/news", news)
+    add("GET", f"{v1}/keys", keys)
     ideas.add_routes(app, v1)
     tagcheck.add_routes(app, v1)
     outreach.add_routes(app, v1)

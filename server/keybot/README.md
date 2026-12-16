@@ -172,6 +172,7 @@ and `curl https://verify.fourgames.se/health` (or `https://api.fourgames.se/keyb
    answer (only you see it) says how many were added and skipped. Delete the downloaded file
    afterwards; the bot has the keys now.
 
+The dashboard's *Creators → Keys* tab shows what's left of each batch (counts only, never a key).
 Adding the same file twice adds nothing the second time. On the server, `python -m keybot.admin
 import-keys` does the same from the command line (see below).
 

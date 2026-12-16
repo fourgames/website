@@ -210,6 +210,17 @@ researched list is `src/lib/feedback/events-list.js` (dates marked est. are last
 keeps only each game's status and note per event, and events added by hand on the tab (`events.py`,
 tables `event_entries` and `event_custom`), through `GET/POST /gamedata/v1/admin/events`.
 
+## Key supply
+
+The Creators page's Keys tab: how many Steam keys are left for each game, how many went out and why
+(members, creators, press, by hand), how many requests are waiting, and when the last batch was
+added. The counts come from the key bot's own database (`server/keybot`, a separate SQLite file)
+through `GET /gamedata/v1/admin/keys`, which reads it read-only and counts rows: no key value
+reaches the browser. Games that are out of keys come first, then the ones at 10% or less of
+everything imported (the same cut as the bot's own low-stock warning). Adding keys is still
+Steamworks (*Request Steam Product Keys*) and `/keys add` on Discord; the tab only shows the stock.
+The view is `src/lib/feedback/keys.js`.
+
 ## The tables
 
 One SQLite file, `/srv/fourgames/creators/creators.db`:

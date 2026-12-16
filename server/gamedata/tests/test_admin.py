@@ -7,6 +7,7 @@ import base64
 import io
 import json
 import logging
+import sys
 import time
 import zipfile
 from pathlib import Path
@@ -199,7 +200,7 @@ def test_what_a_team_member_may_open(tmp_path):
         assert (await status("GET", "github/feedback-data/contents/index.json?ref=main"))[0] == 200
         assert (await status("GET", "github/feedback-data/contents/games/123.json?ref=main"))[0] == 200
         for path in ("github/feedback-data/contents/sales.json?ref=main", "github/feedback-data/contents/wishlists.json?ref=main",
-                     "sessions", "market/overview", "ideas", "creators", "outreach", "news", "events"):
+                     "sessions", "market/overview", "ideas", "creators", "outreach", "news", "events", "keys"):
             assert await status("GET", path) == (403, "not_allowed"), path
         assert await status("PUT", "github/feedback-data/contents/cleared.json") == (403, "not_allowed")
         # The owner gives sales and game data, still no edit.
@@ -1028,6 +1029,36 @@ def test_creators_file(tmp_path, monkeypatch):
         response = await w.client.get("/gamedata/v1/admin/creators", headers=w.page(cookie))
         assert response.status == 200 and await response.json() == {"creators": []}
         response = await w.client.get("/gamedata/v1/admin/creators", headers=w.page())
+        assert response.status == 401
+    run(tmp_path, steps, **ADMIN)
+
+
+def test_key_stock(tmp_path, monkeypatch):
+    import sqlite3
+    path = tmp_path / "keys.db"
+    monkeypatch.setenv("KEYBOT_DB", str(path))
+
+    async def steps(w):
+        cookie = await w.sign_in(back="/fb-dash")
+        response = await w.client.get("/gamedata/v1/admin/keys", headers=w.page(cookie))
+        assert response.status == 404 and (await response.json())["error"] == "not_built"
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from keybot.db import Store
+        store = Store(str(path))
+        game, _ = store.add_game("Pomo Valley", 1234560)
+        store.add_keys(game["id"], ["AAAAA-BBBBB-CCCCC", "DDDDD-EEEEE-FFFFF"], added_by="import")
+        store.give_key(game["id"], "42", "creator")
+        response = await w.client.get("/gamedata/v1/admin/keys", headers=w.page(cookie))
+        assert response.status == 200
+        body = await response.json()
+        assert body["games"] == [{"name": "Pomo Valley", "appId": 1234560, "total": 2, "available": 1,
+                                  "given": {"member": 0, "creator": 1, "press": 0, "manual": 0},
+                                  "givenTotal": 1, "openRequests": 0, "public": True, "perUserLimit": 1,
+                                  "lastAdded": body["games"][0]["lastAdded"]}]
+        assert isinstance(body["games"][0]["lastAdded"], int)
+        # Never a key value.
+        assert "AAAAA" not in await (await w.client.get("/gamedata/v1/admin/keys", headers=w.page(cookie))).text()
+        response = await w.client.get("/gamedata/v1/admin/keys", headers=w.page())
         assert response.status == 401
     run(tmp_path, steps, **ADMIN)
 

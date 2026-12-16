@@ -242,6 +242,7 @@ import { huntStrip, HUNT_CSS } from "./creators-hunt.js";
 import { addressCounts, emailTrust, trustedEmail } from "./creators-trust.js";
 import { launchView } from "./launch.js";
 import { eventsView } from "./events.js";
+import { keysView } from "./keys.js";
 import { newsBadge } from "./news.js";
 
 let C = null;
@@ -552,7 +553,7 @@ function draw() {
     return;
   }
   const d = st.data;
-  const switcher = h("div.cr-row.cr-switch", C.chips([["creators", `YouTube creators (${num(d.creators.length)})`], ["twitch", `Twitch streamers (${num(d.streamers.length)})`], ["press", `Press & trailers (${num((d.press || []).length)})`], ["outreach", "Outreach"], ["launch", "Launch checklist"], ["events", "Events & awards"]],
+  const switcher = h("div.cr-row.cr-switch", C.chips([["creators", `YouTube creators (${num(d.creators.length)})`], ["twitch", `Twitch streamers (${num(d.streamers.length)})`], ["press", `Press & trailers (${num((d.press || []).length)})`], ["outreach", "Outreach"], ["launch", "Launch checklist"], ["events", "Events & awards"], ["keys", "Keys"]],
     st.view, (v) => { st.view = v; draw(); }, "Show"), newsBadge(C));
   if (st.view === "press") {
     root.replaceChildren(switcher, pressView(d));
@@ -568,6 +569,10 @@ function draw() {
   }
   if (st.view === "launch") {
     root.replaceChildren(switcher, launchView(C, d, draw));
+    return;
+  }
+  if (st.view === "keys") {
+    root.replaceChildren(switcher, keysView(C, d, draw));
     return;
   }
   const today = now();

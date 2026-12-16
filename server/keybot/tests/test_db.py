@@ -4,7 +4,7 @@ import threading
 
 import pytest
 
-from keybot.db import Store
+from keybot.db import ROLE_GRANT_KINDS, STOCK_LOW, STOCK_OUT, Store
 
 
 @pytest.fixture
@@ -286,3 +286,62 @@ def test_the_status_summary_splits_the_stock_by_kind(store):
     store.add_keys(game["id"], ["OVER1-AAAAA-BBBBB", "OVER2-AAAAA-BBBBB"], kind="override")
     row = next(r for r in store.status_summary() if r["id"] == game["id"])
     assert (row["available"], row["release_left"], row["override_left"], row["dev_left"]) == (3, 1, 2, 0)
+
+
+def test_games_count_what_members_and_creators_may_take(store):
+    # The /claim overview reads claimable, /request's game list requestable: neither counts dev keys,
+    # and only claimable leaves out the override ones.
+    game, _ = store.add_game("Deadstop", 5629700)
+    store.add_keys(game["id"], ["REL01-AAAAA-BBBBB"])
+    store.add_keys(game["id"], ["OVER1-AAAAA-BBBBB", "OVER2-AAAAA-BBBBB"], kind="override")
+    store.add_keys(game["id"], ["DEV01-AAAAA-BBBBB"], kind="dev")
+    only_override, _ = store.add_game("Unreleased", 1)
+    store.add_keys(only_override["id"], ["OVER3-AAAAA-BBBBB"], kind="override")
+    rows = {r["name"]: r for r in store.games()}
+    assert (rows["Deadstop"]["available"], rows["Deadstop"]["claimable"], rows["Deadstop"]["requestable"]) == (4, 1, 3)
+    assert (rows["Unreleased"]["available"], rows["Unreleased"]["claimable"]) == (1, 0)
+
+
+def test_stock_warning_fires_when_the_claimable_keys_run_out(store):
+    # Override keys on the shelf must not hide that /claim has nothing left.
+    game, _ = store.add_game("Deadstop", 5629700)
+    store.add_keys(game["id"], [f"REL{i:02d}-AAAAA-BBBBB" for i in range(10)])
+    store.add_keys(game["id"], [f"OVR{i:02d}-AAAAA-BBBBB" for i in range(50)], kind="override")
+    assert store.stock_counts(game["id"]) == (10, 10)
+    levels = [store.next_stock_warning(game["id"])]
+    for user in range(10):
+        assert store.give_key(game["id"], user, "member").status == "given"
+        levels.append(store.next_stock_warning(game["id"]))
+    assert STOCK_LOW in levels and levels[-1] == STOCK_OUT
+    assert store.stock_counts(game["id"]) == (0, 10)
+    assert store.available_count(game["id"]) == 50  # all override, none of them claimable
+
+
+def test_a_creators_only_game_is_watched_by_what_creators_take(store):
+    game, _ = store.add_game("Unreleased", 1)
+    store.add_keys(game["id"], ["OVER1-AAAAA-BBBBB"], kind="override")
+    store.add_keys(game["id"], ["DEV01-AAAAA-BBBBB"], kind="dev")
+    assert store.stock_kinds(game["id"]) == ("override", "release")
+    assert store.stock_counts(game["id"]) == (1, 1)
+    store.give_key(game["id"], 1, "creator")
+    assert store.next_stock_warning(game["id"]) == STOCK_OUT  # the dev key left doesn't count
+
+
+def test_a_role_grant_takes_release_keys_only(store):
+    game, _ = store.add_game("Deadstop", 5629700)
+    store.add_keys(game["id"], ["REL01-AAAAA-BBBBB"])
+    store.add_keys(game["id"], ["OVER1-AAAAA-BBBBB"], kind="override")
+    store.add_keys(game["id"], ["DEV01-AAAAA-BBBBB"], kind="dev")
+    assert store.available_count(game["id"], "manual", kinds=ROLE_GRANT_KINDS) == 1
+    assert store.give_key(game["id"], 1, "manual", kinds=ROLE_GRANT_KINDS).value == "REL01-AAAAA-BBBBB"
+    assert store.give_key(game["id"], 2, "manual", kinds=ROLE_GRANT_KINDS).status == "none"
+    # One person granted by hand may still get the others.
+    assert store.give_key(game["id"], 2, "manual").value == "OVER1-AAAAA-BBBBB"
+
+
+def test_kinds_must_be_within_the_reasons_own(store):
+    game = make_game(store, keys=1)
+    with pytest.raises(ValueError):
+        store.give_key(game["id"], 1, "member", kinds=("override",))
+    with pytest.raises(ValueError):
+        store.available_count(game["id"], "member", kinds=("dev",))

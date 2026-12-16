@@ -242,7 +242,7 @@ import { huntStrip, HUNT_CSS } from "./creators-hunt.js";
 import { addressCounts, emailTrust, trustedEmail } from "./creators-trust.js";
 import { launchView } from "./launch.js";
 import { eventsView } from "./events.js";
-import { keysView } from "./keys.js";
+import { keysOpened, keysView } from "./keys.js";
 import { newsBadge } from "./news.js";
 
 let C = null;
@@ -540,6 +540,7 @@ export function creatorsView(ctx) {
   injectCss();
   st.root ??= C.h("div.crv");
   if (!st.data && !st.loading && !st.error) load();
+  if (st.view === "keys") keysOpened();  // back on the page: a failed key load is tried again
   draw();
   return st.root;
 }
@@ -554,7 +555,7 @@ function draw() {
   }
   const d = st.data;
   const switcher = h("div.cr-row.cr-switch", C.chips([["creators", `YouTube creators (${num(d.creators.length)})`], ["twitch", `Twitch streamers (${num(d.streamers.length)})`], ["press", `Press & trailers (${num((d.press || []).length)})`], ["outreach", "Outreach"], ["launch", "Launch checklist"], ["events", "Events & awards"], ["keys", "Keys"]],
-    st.view, (v) => { st.view = v; draw(); }, "Show"), newsBadge(C));
+    st.view, (v) => { if (v === "keys") keysOpened(); st.view = v; draw(); }, "Show"), newsBadge(C));
   if (st.view === "press") {
     root.replaceChildren(switcher, pressView(d));
     return;
@@ -814,17 +815,28 @@ function draw() {
     // The email itself, filled in with the creator at the top of this list and the picked game, so
     // you can read what goes out without making a draft first. Shut by default; it is a reference,
     // not something to look at every time.
-    const sample = rows.find((c) => trust.get(c.id) && trust.get(c.id).level !== "doubtful") || rows[0];
+    // A text that names a game of theirs ({their_game}) leaves out anyone with no game of theirs we
+    // know (outreach.py create_campaign), so the sample is someone it would really go to, and the
+    // summary says how many on this list it would leave out.
+    const template = TEMPLATES[tw ? "streamers" : "creators"];
+    const namesTheirs = usesTheirGame(template);
+    const theirGameOf = (c) => {
+      const closest = gameId && c.g.length
+        ? [...c.g].sort((x, y) => gameMatch(d.games[y[0]], weights) - gameMatch(d.games[x[0]], weights))[0] : c.g[0];
+      return closest && d.games[closest[0]]?.n;
+    };
+    const sure = (c) => trust.get(c.id) && trust.get(c.id).level !== "doubtful";
+    const sample = rows.find((c) => sure(c) && (!namesTheirs || theirGameOf(c))) || rows.find(sure) || rows[0];
+    const noGame = namesTheirs ? rows.filter((c) => !theirGameOf(c)).length : 0;
     const mail = sample ? (() => {
-      const closest = gameId && sample.g.length
-        ? [...sample.g].sort((x, y) => gameMatch(d.games[y[0]], weights) - gameMatch(d.games[x[0]], weights))[0] : sample.g[0];
-      const { subject, body } = previewEmail(TEMPLATES[tw ? "streamers" : "creators"], {
-        name: sample.t, game: gameId ? shortName(d.games[gameId]?.n || "") : "", theirGame: closest && d.games[closest[0]]?.n,
+      const { subject, body, skip } = previewEmail(template, {
+        name: sample.t, game: gameId ? shortName(d.games[gameId]?.n || "") : "", theirGame: theirGameOf(sample),
         // disclosure is left out: it is not in the default body, so there is nothing to fill. Put
         // {disclosure} in a campaign's body and outreach.py fills it per recipient from their note.
         pitch: gameId ? d.games[gameId]?.d : null });
       return h("details.cr-mailprev",
         h("summary", "What the email looks like", h("span.cr-muted", " · filled in for the first creator on this list"),
+          noGame ? h("span.cr-muted", ` · ${noGame} of ${rows.length} have no game of theirs to name and would be left out`) : null,
           (() => {
             const n = rows.filter((c) => pitchNote(c, d)).length;
             return n ? h("span.cr-muted", ` · ${n} of ${rows.length} say something about how to pitch them`) : null;
@@ -839,8 +851,9 @@ function draw() {
               h("b", "What they ask for: "), note,
               noteFlags(note).map((fl) => h("span.cr-flag", { title: fl.help }, fl.label))) : null;
           })(),
-          h("div", h("b", subject)),
-          h("pre.cr-body", body),
+          skip ? h("p.cr-note", `No email for ${greetingName(sample.t)}: there is no game of theirs to name, so a campaign with this text leaves them out.`) : null,
+          skip ? null : h("div", h("b", subject)),
+          skip ? null : h("pre.cr-body", body),
           h("p.cr-muted", "{key} becomes a real Steam key when it is sent, and {pitch} is the game's own Steam description. Each person gets their own copy, in their language where we have the translation. The way to say no is the List-Unsubscribe header every message carries, which is what Gmail and Outlook read - so the body says nothing about it and reads like one person writing to one person.")));
     })() : null;
     list.replaceChildren(...[head, mail, rows.length ? h("div.cr-scroll", table) : h("p.empty", `No ${who}s match these filters.`), more].filter(Boolean));
@@ -1151,11 +1164,18 @@ export function withOptOut(body, line = OPT_OUT_LINE) {
   }
   return `${text}\n\n${line}`;
 }
+// {their_game} in the subject or body: the server leaves out anyone with no game of theirs to name.
+export function usesTheirGame(template) {
+  return /\{their_game\}/.test(`${template.subject || ""}\n${template.body || ""}`);
+}
+// skip: why the server would leave this person out of a campaign (outreach.py create_campaign), or
+// null. A text that names a game of theirs is never sent with a stand-in for it, so neither is the preview.
 export function previewEmail(template, { name, game, theirGame, pitch, disclosure }) {
+  const skip = usesTheirGame(template) && !theirGame ? "no game of theirs to name" : null;
   const fields = {
     name: greetingName(name) || "there",
     game: game || "the game",
-    their_game: theirGame || "one of their games",
+    their_game: theirGame || "",
     pitch: pitch || "[what you do in it, in one simple sentence]",
     key: "{key}",
     steam: "https://store.steampowered.com/app/...",
@@ -1165,7 +1185,7 @@ export function previewEmail(template, { name, game, theirGame, pitch, disclosur
   // An empty field must not leave the blank line it sat on, or every mail that needs no disclosure
   // gets a gap in the middle of it. The server's render() collapses the same way.
   const fill = (t) => t.replace(/\{(\w+)\}/g, (m, k) => (k in fields ? fields[k] : m)).replace(/\n{3,}/g, "\n\n");
-  return { subject: fill(template.subject), body: withOptOut(fill(template.body)) };
+  return { subject: fill(template.subject), body: withOptOut(fill(template.body)), skip };
 }
 
 // Outreach comes from a person, not a game: one address creators get to know across all our games
@@ -1348,7 +1368,16 @@ function formView(d, contacted) {
     outreachSend("outreach", { appid: f.appid, game: f.game, label: f.label, audience: f.audience, from_name: f.from_name, from_email: f.from_email,
       subject: f.subject, body: f.body, daily_limit: f.daily_limit, gif: f.gif, unsub: f.unsub ? 1 : 0, recipients: people.map((p) => p.id),
       translations: f.translations || undefined },
-      (out) => { ot.form = null; ot.open = out.id; });
+      (out) => {
+        ot.form = null; ot.open = out.id;
+        // Who the server left out, and why: above all those with no game of theirs to name when the
+        // text has {their_game} (outreach.py create_campaign), so the count of drafts isn't a surprise.
+        const left = Object.entries(out.skipped || {}).filter(([, n]) => n);
+        if (left.length) {
+          const total = left.reduce((a, [, n]) => a + n, 0);
+          ot.msg = `Left ${num(total)} ${total === 1 ? "person" : "people"} out: ${left.map(([why, n]) => `${num(n)} ${why}`).join(", ")}.`;
+        }
+      });
   };
   return h("div.cr-filters.cr-form",
     h("div.cr-row", h("span.cr-label", "Game"), C.chips(own, String(f.appid), (v) => { const g = d.games[v]?.n || ""; set({ appid: Number(v), game: g, label: f.label === suggestLabel(f) ? suggestLabel({ ...f, game: g }) : f.label }); }, "Game")),

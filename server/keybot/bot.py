@@ -19,7 +19,8 @@ from discord import app_commands
 from discord.utils import escape_markdown
 
 from .config import Config
-from .db import DEFAULT_KIND, KINDS, MAX_PER_USER_LIMIT, STOCK_LOW, STOCK_OUT, Store, role_ids
+from .db import (DEFAULT_KIND, KINDS, MAX_PER_USER_LIMIT, ROLE_GRANT_KINDS, STOCK_LOW, STOCK_OUT,
+                 Store, role_ids)
 from .eligibility import Channel, evaluate
 from .keyfile import KeyFileError, read_keys
 from .lookups import TwitchAuth
@@ -196,14 +197,16 @@ class KeyBot(discord.Client):
     # Handing out
 
     async def hand_out(self, user: discord.abc.User, game: sqlite3.Row, reason: str,
-                       request_id: int | None = None, *, dm_required: bool = True) -> Outcome:
+                       request_id: int | None = None, *, dm_required: bool = True,
+                       kinds: tuple[str, ...] | None = None) -> Outcome:
         """Takes a key and DMs it.
 
         dm_required (admin approvals, /keys grant to a user or a role, creator auto-approval: the DM is the only
         way the key reaches them): if the DM doesn't arrive, the key goes back. Without it (/claim,
         which shows the key in its reply), the DM is a receipt and a failed one changes nothing.
+        kinds: fewer kinds than the reason may take (ROLE_GRANT_KINDS for /keys grant role:).
         """
-        given = self.store.give_key(game["id"], user.id, reason, request_id)
+        given = self.store.give_key(game["id"], user.id, reason, request_id, kinds=kinds)
         if given.status != "given":
             return Outcome(given.status, given.key_id)
         try:
@@ -219,25 +222,32 @@ class KeyBot(discord.Client):
                      given.key_id, game["name"], type(error).__name__)
             dm_sent = False
         log.info("gave key #%s for %s to %s (%s)", given.key_id, game["name"], user.id, reason)
-        await self.low_stock_alert(game)
+        await self.low_stock_alert(game, given.key_id)
         return Outcome("given", given.key_id, given.value, dm_sent)
 
-    async def low_stock_alert(self, game: sqlite3.Row) -> None:
+    async def low_stock_alert(self, game: sqlite3.Row, key_id: int | None = None) -> None:
         """After a handout: the LOW_STOCK line (once, as it drops below), the 10% warning and the
-        out-of-keys warning (each once until the game is restocked), in one message."""
+        out-of-keys warning (each once until the game is restocked), in one message.
+
+        Counted over the kinds members can claim (Store.stock_counts), not every key: when the
+        release keys run out /claim is dry, however many override or dev keys are left."""
         store = self.store
-        left = store.available_count(game["id"])
+        left, total = store.stock_counts(game["id"])
         name = escape_markdown(game["name"])
         level = store.next_stock_warning(game["id"])
+        others = sum(store.available_by_kind(game["id"]).values()) - left
+        rest = f" ({plural(others, 'other key')} left, which `/claim` doesn't hand out)" if others else ""
+        # The "running low" line is for the handout that took the pool below the mark; one of a kind
+        # it doesn't count (an override key to a creator) didn't move it.
+        moved = key_id is None or store.key_kind(key_id) in store.stock_kinds(game["id"])
         lines = []
         if level == STOCK_OUT:
-            lines.append(f"Out of keys for **{name}**. Add more with `/keys add`.")
+            lines.append(f"Out of keys for **{name}**{rest}. Add more with `/keys add`.")
         else:
-            if left == self.config.low_stock - 1:
-                lines.append(f"Running low on keys for **{name}**: {left} left. Add more with `/keys add`.")
+            if moved and left == self.config.low_stock - 1:
+                lines.append(f"Running low on keys for **{name}**: {left} left{rest}. Add more with `/keys add`.")
             if level == STOCK_LOW:
-                lines.append(f"**{name}** is down to 10% of its keys: {left} of {store.total_count(game['id'])} "
-                             "left.")
+                lines.append(f"**{name}** is down to 10% of its keys: {left} of {total} left{rest}.")
         if not lines:
             return
         try:
@@ -247,7 +257,7 @@ class KeyBot(discord.Client):
 
     async def grant_to_members(self, members: list[discord.abc.User], game: sqlite3.Row) -> GrantReport:
         """/keys grant with role:, one key by DM to each of them (bots left out), skipping the banned
-        and those at the limit. Stops handing out once the keys run out."""
+        and those at the limit. Release keys only (ROLE_GRANT_KINDS). Stops handing out once they run out."""
         report = GrantReport()
         for member in members:
             if getattr(member, "bot", False):
@@ -255,7 +265,8 @@ class KeyBot(discord.Client):
             if report.out_of_keys:
                 report.out_of_keys += 1
                 continue
-            outcome = await self.hand_out(member, game, "manual")
+            # A whole role is a crowd, not someone the team picked: release keys only (ROLE_GRANT_KINDS).
+            outcome = await self.hand_out(member, game, "manual", kinds=ROLE_GRANT_KINDS)
             if outcome.status == "given":
                 report.given += 1
             elif outcome.status == "already":
@@ -578,9 +589,10 @@ def nothing_to_claim_text(bot: "KeyBot", user: discord.abc.User) -> str:
 
 
 def pool_line(game: sqlite3.Row, config: Config, guild: discord.Guild | None) -> str:
-    """A public game in the /claim overview: keys per person, keys left, who can claim it."""
+    """A public game in the /claim overview: keys per person, keys left, who can claim it. The keys
+    left are the ones /claim may hand out (Store.games claimable), not the override or dev ones."""
     return (f"**{escape_markdown(game['name'])}** · {limit_text(game['per_user_limit'])} · "
-            f"{plural(game['available'], 'key')} left · for {roles_text(game, config, guild)}")
+            f"{plural(game['claimable'], 'key')} left · for {roles_text(game, config, guild)}")
 
 
 def own_key_lines(store: Store, user_id: int) -> list[str]:
@@ -596,7 +608,8 @@ def own_key_lines(store: Store, user_id: int) -> list[str]:
 def overview_lines(bot: "KeyBot", user: discord.abc.User, guild: discord.Guild | None,
                    menu: list[sqlite3.Row]) -> list[str]:
     """/claim without a game: the public games with keys left, their own keys, and what to do next."""
-    games = [g for g in bot.store.games() if g["public"] and g["available"]]
+    # Only keys a member may claim count: a game holding override or dev keys alone has none for them.
+    games = [g for g in bot.store.games() if g["public"] and g["claimable"]]
     lines = ["**Games with keys to claim**"]
     lines += [pool_line(g, bot.config, guild) for g in games] or ["No games have keys to claim right now."]
     lines.append("**Your keys**")
@@ -719,7 +732,8 @@ class ClaimSelect(discord.ui.Select):
 
 
 async def stocked_autocomplete(interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
-    return choices([g for g in interaction.client.store.games() if g["available"]], current)
+    # What creators and press may be given (override, release), not dev keys.
+    return choices([g for g in interaction.client.store.games() if g["requestable"]], current)
 
 
 async def request_precheck(interaction: discord.Interaction, game_name: str,
@@ -1285,11 +1299,16 @@ def grantrole_prompt(members: list[discord.abc.User], store: Store, game: sqlite
     """The confirmation: members with the role against the keys in stock."""
     eligible = sum(1 for m in members
                    if not store.is_banned(m.id, game["id"]) and not store.at_limit(game["id"], m.id))
-    stock = store.available_count(game["id"], "manual")
+    # Release keys only (ROLE_GRANT_KINDS): override and dev keys never go out to a whole role.
+    stock = store.available_count(game["id"], "manual", kinds=ROLE_GRANT_KINDS)
+    held = store.available_count(game["id"], "manual") - stock
     name = escape_markdown(game["name"])
     lines = [f"Send one **{name}** key by DM to everyone with {role_mention}?",
              f"{len(members)} member(s) with the role, {eligible} of them can get one "
-             f"(the others are banned or at the limit). {plural(stock, 'key')} in stock."]
+             f"(the others are banned or at the limit). {plural(stock, 'release key')} in stock."]
+    if held:
+        lines.append(f"The {plural(held, 'override or dev key')} left aren't sent to a role: "
+                     "`/keys grant user:` for those.")
     if eligible > stock:
         lines.append(f"Not enough keys for everyone: it stops after {stock}.")
     return "\n".join(lines)

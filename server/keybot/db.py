@@ -31,6 +31,46 @@ KIND_ORDER = {
     "press": ("override", "release"),
     "manual": ("release", "override", "dev"),
 }
+# /keys grant role: sends a key to everyone with a role, which is a crowd, not one person the team
+# picked: only ordinary release keys, never an override or dev key. (reason stays "manual".)
+ROLE_GRANT_KINDS = ("release",)
+
+
+def _kinds_for(reason: str | None, kinds: tuple[str, ...] | None) -> tuple[str, ...] | None:
+    """The kinds to count or take: kinds if given (it must be within the reason's own), else the
+    reason's KIND_ORDER, else None (every kind)."""
+    if kinds is None:
+        return KIND_ORDER[reason] if reason is not None else None
+    allowed = KIND_ORDER[reason] if reason is not None else KINDS
+    if not kinds or not set(kinds) <= set(allowed):
+        raise ValueError(f"kinds {kinds!r} aren't allowed for {reason!r}")
+    return tuple(kinds)
+
+
+def _marks(kinds: tuple[str, ...]) -> str:
+    """The "?, ?" for an IN (...) of these kinds."""
+    return ",".join("?" * len(kinds))
+
+
+def _stock_kinds(db: sqlite3.Connection, game_id: int) -> tuple[str, ...]:
+    """The kinds the stock warnings watch: the ones a member's /claim may take, so the team hears
+    when /claim runs dry even while override or dev keys are still on the shelf. A game that never
+    had any (override keys for creators and press only) is watched by what creators and press take
+    instead. Dev keys are never watched."""
+    member = KIND_ORDER["member"]
+    had = db.execute(f"SELECT 1 FROM keys WHERE game_id = ? AND kind IN ({_marks(member)}) LIMIT 1",
+                     (game_id, *member)).fetchone()
+    return member if had else KIND_ORDER["creator"]
+
+
+def _stock_counts(db: sqlite3.Connection, game_id: int) -> tuple[int, int]:
+    """(left, imported) of the kinds the stock warnings watch (_stock_kinds)."""
+    kinds = _stock_kinds(db, game_id)
+    left, total = db.execute(
+        f"SELECT SUM(status = 'available'), COUNT(*) FROM keys WHERE game_id = ? AND kind IN ({_marks(kinds)})",
+        (game_id, *kinds)).fetchone()
+    return left or 0, total or 0
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -244,10 +284,17 @@ class Store:
             return db.execute("SELECT * FROM games WHERE name = ?", (name,)).fetchone(), created
 
     def games(self) -> list[sqlite3.Row]:
+        """Every game, with its keys left: available (every kind), claimable (what a member's /claim
+        may take) and requestable (what creators and press may be given; see KIND_ORDER)."""
         return self.db.execute(
-            """SELECT g.*, (SELECT COUNT(*) FROM keys k WHERE k.game_id = g.id AND k.status = 'available')
-                      AS available
-               FROM games g ORDER BY g.name"""
+            f"""SELECT g.*, (SELECT COUNT(*) FROM keys k WHERE k.game_id = g.id AND k.status = 'available')
+                      AS available,
+                      (SELECT COUNT(*) FROM keys k WHERE k.game_id = g.id AND k.status = 'available'
+                       AND k.kind IN ({_marks(KIND_ORDER["member"])})) AS claimable,
+                      (SELECT COUNT(*) FROM keys k WHERE k.game_id = g.id AND k.status = 'available'
+                       AND k.kind IN ({_marks(KIND_ORDER["creator"])})) AS requestable
+               FROM games g ORDER BY g.name""",
+            (*KIND_ORDER["member"], *KIND_ORDER["creator"]),
         ).fetchall()
 
     def game(self, game_id: int) -> sqlite3.Row | None:
@@ -299,19 +346,31 @@ class Store:
                 db.execute("UPDATE games SET stock_warning = ? WHERE id = ?", (STOCK_OK, game_id))
         return added, len(values) - added
 
-    def available_count(self, game_id: int, reason: str | None = None) -> int:
+    def available_count(self, game_id: int, reason: str | None = None,
+                        kinds: tuple[str, ...] | None = None) -> int:
         """Keys left for the game; with a reason, only the kinds that reason may take (KIND_ORDER),
-        so a game stocked only with override keys counts as none left for a member's /claim."""
-        if reason is None:
+        so a game stocked only with override keys counts as none left for a member's /claim. kinds
+        narrows it further (ROLE_GRANT_KINDS)."""
+        kinds = _kinds_for(reason, kinds)
+        if kinds is None:
             return self.db.execute(
                 "SELECT COUNT(*) FROM keys WHERE game_id = ? AND status = 'available'", (game_id,)
             ).fetchone()[0]
-        kinds = KIND_ORDER[reason]
-        marks = ",".join("?" * len(kinds))
         return self.db.execute(
-            f"SELECT COUNT(*) FROM keys WHERE game_id = ? AND status = 'available' AND kind IN ({marks})",
+            f"SELECT COUNT(*) FROM keys WHERE game_id = ? AND status = 'available' AND kind IN ({_marks(kinds)})",
             (game_id, *kinds),
         ).fetchone()[0]
+
+    def stock_counts(self, game_id: int) -> tuple[int, int]:
+        """(left, imported) of the kinds the stock warnings watch (see _stock_kinds)."""
+        return _stock_counts(self.db, game_id)
+
+    def stock_kinds(self, game_id: int) -> tuple[str, ...]:
+        return _stock_kinds(self.db, game_id)
+
+    def key_kind(self, key_id: int) -> str | None:
+        row = self.db.execute("SELECT kind FROM keys WHERE id = ?", (key_id,)).fetchone()
+        return row[0] if row else None
 
     def available_by_kind(self, game_id: int) -> dict[str, int]:
         """How many keys are left of each kind (KINDS), zeros included."""
@@ -340,10 +399,9 @@ class Store:
             row = db.execute("SELECT stock_warning FROM games WHERE id = ?", (game_id,)).fetchone()
             if row is None:
                 return None
-            available, total = db.execute(
-                "SELECT SUM(status = 'available'), COUNT(*) FROM keys WHERE game_id = ?", (game_id,)
-            ).fetchone()
-            level = stock_level(available or 0, total or 0)
+            # The claimable kinds, not every key: a game whose release keys are gone is out for
+            # /claim even with override keys left (_stock_counts).
+            level = stock_level(*_stock_counts(db, game_id))
             if level <= row["stock_warning"]:
                 return None
             db.execute("UPDATE games SET stock_warning = ? WHERE id = ?", (level, game_id))
@@ -396,7 +454,8 @@ class Store:
         limit = game["per_user_limit"]
         return bool(limit) and self.user_count(game_id, user_id) >= limit
 
-    def give_key(self, game_id: int, user_id: int, reason: str, request_id: int | None = None) -> Given:
+    def give_key(self, game_id: int, user_id: int, reason: str, request_id: int | None = None,
+                 kinds: tuple[str, ...] | None = None) -> Given:
         """Marks one available key as theirs, all in one transaction: the ban check, the per-user
         limit and taking the key happen under one write lock, so concurrent claims can't go over it.
 
@@ -405,6 +464,9 @@ class Store:
         """
         if reason not in REASONS:
             raise ValueError(f"unknown reason {reason!r}")
+        # The kinds this reason may take, best first (KIND_ORDER), or fewer (ROLE_GRANT_KINDS): a
+        # member never gets an override key, a creator or outlet gets one before an ordinary key.
+        kinds = _kinds_for(reason, kinds)
         user = str(user_id)
         with self.transaction() as db:
             game = db.execute("SELECT per_user_limit FROM games WHERE id = ?", (game_id,)).fetchone()
@@ -419,10 +481,7 @@ class Store:
                     (game_id, user),
                 ).fetchone()
                 return Given("already", mine["id"] if mine else None, mine["value"] if mine else None)
-            # The kinds this reason may take, best first (KIND_ORDER): a member never gets an
-            # override key, a creator or outlet gets one before an ordinary key.
-            kinds = KIND_ORDER[reason]
-            marks = ",".join("?" * len(kinds))
+            marks = _marks(kinds)
             rank = " ".join(f"WHEN ? THEN {i}" for i, _ in enumerate(kinds))
             key = db.execute(
                 f"""SELECT id, value FROM keys WHERE game_id = ? AND status = 'available'

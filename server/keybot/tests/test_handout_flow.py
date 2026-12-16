@@ -314,7 +314,7 @@ def test_grant_to_members_counts(bot):
     members = [FakeMember(1), FakeMember(2), FakeMember(3), FakeMember(4, dms_open=False),
                FakeMember(5), FakeMember(6), FakeMember(7), FakeMember(99, bot=True)]
     prompt = grantrole_prompt([m for m in members if not m.bot], bot.store, game, "<@&700>")
-    assert "7 member(s) with the role, 5 of them can get one" in prompt and "3 keys in stock" in prompt
+    assert "7 member(s) with the role, 5 of them can get one" in prompt and "3 release keys in stock" in prompt
     assert "it stops after 3" in prompt
     report = asyncio.run(bot.grant_to_members(members, game))
     assert (report.given, report.banned, report.at_limit, report.dm_failed, report.out_of_keys) == (3, 1, 1, 1, 1)
@@ -323,7 +323,33 @@ def test_grant_to_members_counts(bot):
     assert "**3 keys** sent" in report.summary()
 
 
+def test_a_role_grant_sends_release_keys_only(bot):
+    from keybot.bot import grantrole_prompt
+    game = stock(bot, keys=1)
+    bot.store.add_keys(game["id"], ["OVER1-AAAAA-BBBBB", "OVER2-AAAAA-BBBBB"], kind="override")
+    bot.store.add_keys(game["id"], ["DEV01-AAAAA-BBBBB"], kind="dev")
+    members = [FakeMember(1), FakeMember(2), FakeMember(3)]
+    prompt = grantrole_prompt(members, bot.store, game, "<@&700>")
+    assert "1 release key in stock" in prompt and "3 override or dev keys left aren't sent" in prompt
+    report = asyncio.run(bot.grant_to_members(members, game))
+    assert (report.given, report.out_of_keys) == (1, 2)
+    assert bot.store.available_by_kind(game["id"]) == {"release": 0, "override": 2, "dev": 1}
+
+
 # Stock warnings
+
+
+def test_out_of_claimable_keys_is_reported_with_override_keys_left(bot):
+    game = stock(bot, keys=3)  # LOW_STOCK=2
+    bot.store.add_keys(game["id"], [f"OVR{i:02d}-AAAAA-BBBBB" for i in range(5)], kind="override")
+    for user_id in (1, 2, 3):
+        asyncio.run(bot.hand_out(FakeUser(user_id), game, "member"))
+    texts = [content for content, _ in bot.channel.sent]
+    assert len(texts) == 2 and "1 left" in texts[0] and "Out of keys" in texts[1]
+    assert "5 other keys left" in texts[1]
+    # A creator taking an override key doesn't repeat the warnings.
+    asyncio.run(bot.hand_out(FakeUser(4), game, "creator"))
+    assert len(bot.channel.sent) == 2
 
 
 def test_stock_warnings_at_ten_percent_and_out(bot):
@@ -365,6 +391,10 @@ def test_pool_lines_and_pages(bot):
     assert "no limit per person" in pool_line(store.games()[0], bot.config, None)
     store.update_game_settings(game["id"], required_role_ids=[600, 601])
     assert "for <@&600> or <@&601>" in pool_line(store.games()[0], bot.config, None)
+    # Override and dev keys aren't counted: /claim can't hand them out.
+    store.add_keys(game["id"], ["OVER1-AAAAA-BBBBB"], kind="override")
+    store.add_keys(game["id"], ["DEV01-AAAAA-BBBBB"], kind="dev")
+    assert "3 keys left" in pool_line(store.games()[0], bot.config, None)
     pages = pool_pages([f"line {i}" for i in range(23)])
     assert len(pages) == 3 and pages[0].endswith("Page 1 of 3") and "line 22" in pages[2]
     assert pool_pages(["only"]) == ["only"]

@@ -47,10 +47,12 @@ async function load(redraw) {
   redraw();
 }
 
-// Out of keys first, then low stock, then the rest by name: the games that need more come first.
+// Out of keys or nothing left to claim first, then low stock, then the rest by name: the games
+// that need more come first. A public game with override keys only looks stocked, but /claim says no.
 export function order(games) {
   const share = (g) => (g.total > 0 ? g.available / g.total : 1);
-  const rank = (g) => (g.available === 0 ? 0 : share(g) <= LOW_SHARE ? 1 : 2);
+  const dry = (g) => g.available === 0 || (g.public && g.left && !g.left.release);
+  const rank = (g) => (dry(g) ? 0 : share(g) <= LOW_SHARE ? 1 : 2);
   return [...games].sort((a, b) => rank(a) - rank(b) || share(a) - share(b) || a.name.localeCompare(b.name));
 }
 
@@ -70,6 +72,12 @@ export function kindParts(g, h) {
   if (there.length < 2 && !left.override && !left.dev) return null;
   return there.map(([key, label, about]) =>
     h("span", { class: `kv-kind kv-kind-${key}`, title: about }, h("b", C.fmtNum(left[key])), " ", label));
+}
+
+// Opening the tab again tries again after a failed load: an error is kept only while the tab stays
+// open, so a redraw can't loop on it, but a server that was down a minute ago is asked once more.
+export function keysOpened() {
+  if (ks.error) ks.error = null;
 }
 
 export function keysView(ctx, d, redraw) {

@@ -7,6 +7,10 @@ channel or outlet ("yt:<channel id>", "tw:<Twitch user id>", "press:<key>"), rea
 channel, the bot hands them that key again instead of a new one (keybot/bot.py creator_verified).
 A channel that already got a key for the game by email gets the same key in a later email.
 
+Which keys an email may carry follows the key bot's own rules for its reason (keybot/db.py
+KIND_ORDER): a release state override key first, because a creator or outlet needs to play the game
+to cover it, then an ordinary release key. Never a dev (Developer Autogrant) key.
+
 If the email can't be sent (refused, or it bounces), the key goes back to the pool, unless someone
 has claimed it on Discord since.
 
@@ -55,10 +59,26 @@ def game_for(keys, appid: int | None):
     return keys.db.execute("SELECT * FROM games WHERE steam_app_id = ? ORDER BY id LIMIT 1", (appid,)).fetchone()
 
 
-def available(keys, appid: int | None) -> int | None:
-    """Keys left for the game, or None when the key bot has no game with this app id."""
+# The key bot's reasons an emailed key is given for; send.py picks press for an outlet.
+REASONS = ("creator", "press")
+
+
+def reason_for(target_kind: str) -> str:
+    """The key bot reason an email to this kind of target is recorded under."""
+    return "press" if target_kind == "press" else "creator"
+
+
+def _check(reason: str) -> None:
+    if reason not in REASONS:
+        raise ValueError(f"emailed keys are for creators or press, not {reason!r}")
+
+
+def available(keys, appid: int | None, reason: str = "creator") -> int | None:
+    """Keys an email for this reason may carry (no dev keys), or None when the key bot has no game
+    with this app id."""
+    _check(reason)
     game = game_for(keys, appid)
-    return None if game is None else keys.available_count(game["id"])
+    return None if game is None else keys.available_count(game["id"], reason)
 
 
 def already_has(keys, appid: int | None, who: str) -> bool:
@@ -69,8 +89,13 @@ def already_has(keys, appid: int | None, who: str) -> bool:
 
 def take(keys, appid: int | None, who: str, reason: str) -> tuple[int, str, bool]:
     """(key id, value, new) for this channel or outlet: the key it already got for the game by email,
-    else a new one marked as given to it. Raises NoKeys."""
-    from keybot.db import now_iso
+    else a new one marked as given to it: of the kinds the key bot gives this reason, best first
+    (KIND_ORDER: an override key before a release key, never a dev key). Raises NoKeys."""
+    from keybot.db import KIND_ORDER, now_iso
+    _check(reason)
+    kinds = KIND_ORDER[reason]
+    marks = ",".join("?" * len(kinds))
+    rank = " ".join(f"WHEN ? THEN {i}" for i, _ in enumerate(kinds))
     game = game_for(keys, appid)
     if game is None:
         raise NoKeys("the key bot has no game with this Steam app id")
@@ -79,10 +104,12 @@ def take(keys, appid: int | None, who: str, reason: str) -> tuple[int, str, bool
                          (game["id"], who)).fetchone()
         if row:
             return row["id"], row["value"], False
-        row = db.execute("SELECT id, value FROM keys WHERE game_id = ? AND status = 'available' ORDER BY id LIMIT 1",
-                         (game["id"],)).fetchone()
+        row = db.execute(f"""SELECT id, value FROM keys WHERE game_id = ? AND status = 'available'
+                               AND kind IN ({marks}) ORDER BY CASE kind {rank} END, id LIMIT 1""",
+                         (game["id"], *kinds, *kinds)).fetchone()
         if row is None:
-            raise NoKeys(f"no keys left for {game['name']} in the key bot")
+            raise NoKeys(f"no keys left for {game['name']} in the key bot that an email may carry "
+                         "(override or release; dev keys never go out)")
         db.execute("""UPDATE keys SET status = 'given', given_to = ?, given_at = ?, reason = ?, request_id = NULL
                       WHERE id = ? AND status = 'available'""", (who, now_iso(), reason, row["id"]))
     return row["id"], row["value"], True

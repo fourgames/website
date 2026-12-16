@@ -79,6 +79,16 @@ def test_draft_fills_in_each_message_and_skips_the_unusable(store):
         make(store, {**SPEC, "recipients": []})
 
 
+
+def test_no_game_of_theirs_to_name_is_skipped(store):
+    # UCz has an email but no video of a game we know: "I saw your  video" must not go out to them.
+    out = make(store, {**SPEC, "recipients": ["UCa", "UCz"]})
+    assert out["skipped"] == {"no game of theirs to name": 1}
+    assert [m["target_id"] for m in outreach.messages(store, out["id"])] == ["UCa"]
+    # Without {their_game} in the text there is nothing to fill, so they get one.
+    plain = make(store, {**SPEC, "body": "Hi {name},\n{game}: {steam}\nDanny", "recipients": ["UCz"]})
+    assert plain["skipped"] == {} and [m["target_id"] for m in outreach.messages(store, plain["id"])] == ["UCz"]
+
 def test_never_twice_and_never_after_an_opt_out(store):
     make(store)
     again = make(store, {**SPEC, "recipients": ["UCa"]})

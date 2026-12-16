@@ -589,14 +589,16 @@ def check_enough_keys(store: Store, campaign: dict) -> None:
     except Exception:  # noqa: BLE001
         raise OutreachError("{key} needs the key bot's database, and it couldn't be opened") from None
     try:
-        left = K.available(keys, campaign["appid"])
+        # Only the kinds an email may carry (override, then release; never dev): keybot KIND_ORDER.
+        left = K.available(keys, campaign["appid"], "press" if campaign.get("audience") == "press" else "creator")
         if left is None:
             raise OutreachError(f"the key bot has no game with {campaign['game']}'s Steam app id")
         need = sum(not K.already_has(keys, campaign["appid"], K.holder(t["target_kind"], t["target_id"])) for t in targets)
     finally:
         keys.close()
     if need > left:
-        raise OutreachError(f"this campaign needs {need} keys for {campaign['game']} and the key bot has {left} left: "
+        raise OutreachError(f"this campaign needs {need} keys for {campaign['game']} and the key bot has {left} left that "
+                            "can go in an email (override or release; dev keys never do): "
                             "add keys with /keys add, or leave some emails out")
 
 

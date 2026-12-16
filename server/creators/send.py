@@ -377,7 +377,7 @@ class Sender:
                     if K.uses_key(msg["subject"] + msg["body"]):
                         who = K.holder(msg["target_kind"], msg["target_id"])
                         try:
-                            key_id, key, new = K.take(self.keys, c["appid"], who, "press" if msg["target_kind"] == "press" else "creator")
+                            key_id, key, new = K.take(self.keys, c["appid"], who, K.reason_for(msg["target_kind"]))
                         except K.NoKeys as error:
                             reason = f"Out of keys: {error}. Add keys with /keys add, then resume."
                             with db:

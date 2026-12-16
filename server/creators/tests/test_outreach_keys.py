@@ -114,6 +114,45 @@ def test_out_of_keys_pauses_the_campaign(store, keystore, tmp_path):
     assert c["status"] == "paused" and "Out of keys" in c["paused_reason"]
 
 
+# Key kinds: an email follows the key bot's rules for creators and press (keybot/db.py KIND_ORDER).
+
+
+def test_an_email_never_carries_a_dev_key(store, keystore):
+    keystore.add_keys(1, ["DEVKY-AAAAA-00001", "DEVKY-AAAAA-00002"], kind="dev")
+    assert K.available(keystore, 1) == 3  # the three release keys, not the dev ones
+    assert K.available(keystore, 1, "press") == 3
+    for i in range(3):
+        _, value, _ = K.take(keystore, 1, f"yt:UC{i}", "creator")
+        assert not value.startswith("DEVKY")
+    assert K.available(keystore, 1) == 0
+    with pytest.raises(K.NoKeys):
+        K.take(keystore, 1, "press:outlet", "press")
+    assert keystore.available_by_kind(1)["dev"] == 2
+
+
+def test_an_email_carries_an_override_key_first(store, keystore):
+    keystore.add_keys(1, ["OVERR-AAAAA-00001"], kind="override")
+    assert K.take(keystore, 1, "press:outlet", "press")[1] == "OVERR-AAAAA-00001"
+    assert K.take(keystore, 1, "yt:UCa", "creator")[1] == "AAAAA-BBBBB-CCCC1"  # then release keys
+
+
+def test_emailed_keys_are_for_creators_and_press_only(keystore):
+    with pytest.raises(ValueError):
+        K.take(keystore, 1, "yt:UCa", "manual")
+    with pytest.raises(ValueError):
+        K.available(keystore, 1, "member")
+
+
+def test_approving_counts_only_keys_an_email_may_carry(store, keystore):
+    out = make(store)  # 3 emails, 3 release keys
+    keystore.give_key(1, 42, "member")  # 2 release keys left...
+    keystore.add_keys(1, ["DEVKY-AAAAA-00001", "DEVKY-AAAAA-00002"], kind="dev")  # ...and dev keys don't make up for it
+    with pytest.raises(outreach.OutreachError, match="needs 3 keys"):
+        outreach.set_status(store, out["id"], "approved", NOW)
+    keystore.add_keys(1, ["OVERR-AAAAA-00001"], kind="override")  # an override key does
+    outreach.set_status(store, out["id"], "approved", NOW)
+
+
 def test_translations_keep_the_key(store, keystore):
     good = {"de": {"subject": "{game}", "body": "Hallo {name}, {game}. Schlüssel: {key}", "opt_out": "x"}}
     outreach.check_translations(good, "{game}", "Hi {name}, {game}. Key: {key}")

@@ -165,16 +165,35 @@ and `curl https://verify.fourgames.se/health` (or `https://api.fourgames.se/keyb
 
 1. On [partner.steamgames.com](https://partner.steamgames.com), open the game → *Request Steam
    Product Keys*, ask for a batch (for streamers and press), and wait for Valve to approve it.
+   Note which **type** you asked for: it decides who the bot may give those keys to (below).
 2. Download the batch from the same page. The .csv or .txt is fine as it is: the bot finds the key
    column (a header with "Key" in it, or the column that looks like `XXXXX-XXXXX-XXXXX`).
 3. In Discord, the first batch of a game: `/keys add file: name:Game Name steam_app_id:1234560` and
-   attach the download; that adds the game too. Later batches: `/keys add file: game:Game Name`. The
+   attach the download; that adds the game too. Later batches: `/keys add file: game:Game Name`. Set
+   `type:` to what you asked Steam for (it defaults to *release*). The
    answer (only you see it) says how many were added and skipped. Delete the downloaded file
    afterwards; the bot has the keys now.
 
 The dashboard's *Creators → Keys* tab shows what's left of each batch (counts only, never a key).
 Adding the same file twice adds nothing the second time. On the server, `python -m keybot.admin
 import-keys` does the same from the command line (see below).
+
+### What a key does, and who may be given it
+
+Steam has three kinds of keys, and they can't be treated the same way, so each batch is stored with
+its kind (`keys.kind`, set by `/keys add type:` or `import-keys --kind`; keys from before this are
+ordinary release keys):
+
+| Kind | What it does | Who the bot gives it to |
+| --- | --- | --- |
+| **release** (default) | An ordinary Steam key. It sits in the account and unlocks the game when it comes out. | Anyone: `/claim`, creators, press, `/keys grant`. |
+| **override** | A *Release State Override* key: it plays the game **before** release. Valve approves these in small numbers, for press and influencers. | Creators and press first (a key they can't play is no use for a video), then `/keys grant`. **Never** a member's `/claim`. |
+| **dev** | A *Developer Autogrant* key, for our own machines and an external dev team. | Only `/keys grant` by the team. |
+
+So a public game whose stock is override keys alone is not offered in `/claim` at all, and
+`/keys status` shows the split ("1000 left (950 release, 50 override)") whenever there is more than
+one kind. This is what lets us hand pre-release keys to creators for an unreleased game while the
+same game's ordinary keys stay claimable in Discord.
 
 ### The command line
 

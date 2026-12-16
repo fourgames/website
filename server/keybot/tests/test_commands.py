@@ -248,7 +248,7 @@ def test_request_creator_sends_the_verify_link(bot):
 
 KEYS_OPTIONS = {
     "status": [("game", False), ("count", False)],
-    "add": [("file", True), ("game", False), ("steam_app_id", False), ("name", False)],
+    "add": [("file", True), ("game", False), ("steam_app_id", False), ("name", False), ("type", False)],
     "grant": [("game", True), ("user", False), ("role", False)],
     "find": [("user", False), ("key", False)],
     "ban": [("action", True), ("user", False), ("game", False)],

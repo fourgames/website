@@ -14,6 +14,23 @@ from pathlib import Path
 from typing import Iterator
 
 REASONS = ("member", "creator", "press", "manual")
+# What a key does when it is activated, which decides who may be given it (KIND_ORDER):
+#   release  an ordinary Steam key: it sits in the account and unlocks the game when it comes out.
+#   override a Release State Override key: it plays the game before release. Scarce and valuable,
+#            so it is kept for creators and press, who need to play it to cover it.
+#   dev      a Developer Autogrant key, for our own machines and an external dev team. Never handed
+#            out by the bot on its own.
+KINDS = ("release", "override", "dev")
+DEFAULT_KIND = "release"
+# Which kinds each reason may take, best first. A member claiming on Discord never gets an override
+# key: a public /claim must not hand someone a playable copy of an unreleased game. Creators and
+# press get one first if there is one, because a key they can't play is no use for a video.
+KIND_ORDER = {
+    "member": ("release",),
+    "creator": ("override", "release"),
+    "press": ("override", "release"),
+    "manual": ("release", "override", "dev"),
+}
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS games (
@@ -43,13 +60,15 @@ CREATE TABLE IF NOT EXISTS keys (
     reason     TEXT CHECK (reason IN ('member', 'creator', 'press', 'manual')),
     request_id INTEGER REFERENCES requests(id),
     added_at   TEXT NOT NULL,
-    added_by   TEXT
+    added_by   TEXT,
+    -- What the key does when activated; set when the batch is imported. See KINDS.
+    kind       TEXT NOT NULL DEFAULT 'release' CHECK (kind IN ('release', 'override', 'dev'))
 );
 -- How many keys of a game one person may have is the game's per_user_limit, checked inside the
 -- handout's write transaction (give_key). Databases from before limits had a unique index here
 -- instead; Store drops it.
 CREATE INDEX IF NOT EXISTS keys_by_user ON keys(game_id, given_to) WHERE given_to IS NOT NULL;
-CREATE INDEX IF NOT EXISTS keys_by_status ON keys(game_id, status);
+CREATE INDEX IF NOT EXISTS keys_by_status ON keys(game_id, status, kind);
 
 CREATE TABLE IF NOT EXISTS requests (
     id               INTEGER PRIMARY KEY,
@@ -96,7 +115,11 @@ GAME_COLUMNS = {
     "public": "INTEGER NOT NULL DEFAULT 1",
     "stock_warning": "INTEGER NOT NULL DEFAULT 0",
 }
-SCHEMA_VERSION = 3
+# The same, for keys. Keys from before the kinds are ordinary release keys, which is the default.
+KEY_COLUMNS = {
+    "kind": "TEXT NOT NULL DEFAULT 'release' CHECK (kind IN ('release', 'override', 'dev'))",
+}
+SCHEMA_VERSION = 4
 MAX_PER_USER_LIMIT = 300
 
 # Stock warning levels (games.stock_warning).
@@ -162,6 +185,12 @@ class Store:
             for name, definition in GAME_COLUMNS.items():
                 if name not in columns:
                     db.execute(f"ALTER TABLE games ADD COLUMN {name} {definition}")
+            key_columns = {row["name"] for row in db.execute("PRAGMA table_info(keys)")}
+            for name, definition in KEY_COLUMNS.items():
+                if name not in key_columns:
+                    db.execute(f"ALTER TABLE keys ADD COLUMN {name} {definition}")
+                    db.execute("DROP INDEX IF EXISTS keys_by_status")
+                    db.execute("CREATE INDEX IF NOT EXISTS keys_by_status ON keys(game_id, status, kind)")
             # One key per game per person was a unique index; it's the per_user_limit now.
             db.execute("DROP INDEX IF EXISTS keys_one_per_user")
             # Claims recorded from a previous bot, without keys; they don't count any more.
@@ -172,6 +201,8 @@ class Store:
     def _needs_migration(self) -> bool:
         columns = {row["name"] for row in self.db.execute("PRAGMA table_info(games)")}
         if not set(GAME_COLUMNS) <= columns:
+            return True
+        if not set(KEY_COLUMNS) <= {row["name"] for row in self.db.execute("PRAGMA table_info(keys)")}:
             return True
         if self.db.execute("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'keys_one_per_user'"
                            ).fetchone():
@@ -249,15 +280,18 @@ class Store:
 
     # Keys
 
-    def add_keys(self, game_id: int, values: list[str], added_by: str | None = None) -> tuple[int, int]:
-        """(added, skipped as already in the database)."""
+    def add_keys(self, game_id: int, values: list[str], added_by: str | None = None,
+                 kind: str = DEFAULT_KIND) -> tuple[int, int]:
+        """(added, skipped as already in the database). kind is what the whole batch is (KINDS)."""
+        if kind not in KINDS:
+            raise ValueError(f"unknown key kind {kind!r}")
         added = 0
         at = now_iso()
         with self.transaction() as db:
             for value in values:
                 cursor = db.execute(
-                    "INSERT OR IGNORE INTO keys (game_id, value, added_at, added_by) VALUES (?, ?, ?, ?)",
-                    (game_id, value, at, added_by),
+                    "INSERT OR IGNORE INTO keys (game_id, value, added_at, added_by, kind) VALUES (?, ?, ?, ?, ?)",
+                    (game_id, value, at, added_by, kind),
                 )
                 added += cursor.rowcount
             if added:
@@ -265,10 +299,30 @@ class Store:
                 db.execute("UPDATE games SET stock_warning = ? WHERE id = ?", (STOCK_OK, game_id))
         return added, len(values) - added
 
-    def available_count(self, game_id: int) -> int:
+    def available_count(self, game_id: int, reason: str | None = None) -> int:
+        """Keys left for the game; with a reason, only the kinds that reason may take (KIND_ORDER),
+        so a game stocked only with override keys counts as none left for a member's /claim."""
+        if reason is None:
+            return self.db.execute(
+                "SELECT COUNT(*) FROM keys WHERE game_id = ? AND status = 'available'", (game_id,)
+            ).fetchone()[0]
+        kinds = KIND_ORDER[reason]
+        marks = ",".join("?" * len(kinds))
         return self.db.execute(
-            "SELECT COUNT(*) FROM keys WHERE game_id = ? AND status = 'available'", (game_id,)
+            f"SELECT COUNT(*) FROM keys WHERE game_id = ? AND status = 'available' AND kind IN ({marks})",
+            (game_id, *kinds),
         ).fetchone()[0]
+
+    def available_by_kind(self, game_id: int) -> dict[str, int]:
+        """How many keys are left of each kind (KINDS), zeros included."""
+        rows = self.db.execute(
+            "SELECT kind, COUNT(*) FROM keys WHERE game_id = ? AND status = 'available' GROUP BY kind",
+            (game_id,)).fetchall()
+        counts = dict.fromkeys(KINDS, 0)
+        for kind, n in rows:
+            if kind in counts:
+                counts[kind] = n
+        return counts
 
     def total_count(self, game_id: int) -> int:
         """Every key ever imported for the game, given out or not."""
@@ -299,9 +353,13 @@ class Store:
         """Public games with keys left, where this person isn't banned or at the per-user limit.
         Roles aren't checked here (the bot does that)."""
         user = str(user_id)
+        # Only the kinds a member's /claim may take (KIND_ORDER): a game left with override keys
+        # alone is not offered, because those are kept for creators and press.
+        kinds = KIND_ORDER["member"]
+        marks = ",".join("?" * len(kinds))
         return self.db.execute(
-            """SELECT g.*, COUNT(k.id) AS available FROM games g
-               JOIN keys k ON k.game_id = g.id AND k.status = 'available'
+            f"""SELECT g.*, COUNT(k.id) AS available FROM games g
+               JOIN keys k ON k.game_id = g.id AND k.status = 'available' AND k.kind IN ({marks})
                WHERE g.public = 1
                  AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.user_id = ?
                                  AND (b.game_id IS NULL OR b.game_id = g.id))
@@ -309,7 +367,7 @@ class Store:
                       (SELECT COUNT(*) FROM keys mine WHERE mine.game_id = g.id AND mine.given_to = ?)
                       < g.per_user_limit)
                GROUP BY g.id ORDER BY g.name""",
-            (user, user),
+            (*kinds, user, user),
         ).fetchall()
 
     def user_key(self, game_id: int, user_id: int) -> sqlite3.Row | None:
@@ -361,9 +419,15 @@ class Store:
                     (game_id, user),
                 ).fetchone()
                 return Given("already", mine["id"] if mine else None, mine["value"] if mine else None)
+            # The kinds this reason may take, best first (KIND_ORDER): a member never gets an
+            # override key, a creator or outlet gets one before an ordinary key.
+            kinds = KIND_ORDER[reason]
+            marks = ",".join("?" * len(kinds))
+            rank = " ".join(f"WHEN ? THEN {i}" for i, _ in enumerate(kinds))
             key = db.execute(
-                "SELECT id, value FROM keys WHERE game_id = ? AND status = 'available' ORDER BY id LIMIT 1",
-                (game_id,),
+                f"""SELECT id, value FROM keys WHERE game_id = ? AND status = 'available'
+                    AND kind IN ({marks}) ORDER BY CASE kind {rank} END, id LIMIT 1""",
+                (game_id, *kinds, *kinds),
             ).fetchone()
             if key is None:
                 return Given("none")
@@ -419,6 +483,9 @@ class Store:
         return self.db.execute(
             """SELECT g.id, g.name, g.steam_app_id, g.public, g.per_user_limit,
                       SUM(k.status = 'available') AS available,
+                      SUM(k.status = 'available' AND k.kind = 'release') AS release_left,
+                      SUM(k.status = 'available' AND k.kind = 'override') AS override_left,
+                      SUM(k.status = 'available' AND k.kind = 'dev') AS dev_left,
                       SUM(k.reason = 'member') AS member,
                       SUM(k.reason = 'creator') AS creator,
                       SUM(k.reason = 'press') AS press,

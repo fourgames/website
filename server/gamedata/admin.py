@@ -892,9 +892,15 @@ async def news(request: web.Request) -> web.Response:
 # user). Read-only, counts only: no key value is ever read here, let alone sent.
 KEYBOT_DB = "/srv/fourgames/keybot/keys.db"
 KEY_REASONS = ("member", "creator", "press", "manual")
+# What a key does when it is activated (keybot/db.py KINDS): an ordinary release key, a release
+# state override key (plays before release, kept for creators and press), or a developer autogrant.
+KEY_KINDS = ("release", "override", "dev")
 STOCK_SQL = """SELECT g.id, g.name, g.steam_app_id, g.public, g.per_user_limit,
                       COUNT(k.id) AS total,
                       SUM(k.status = 'available') AS available,
+                      SUM(k.status = 'available' AND k.kind = 'release') AS release_left,
+                      SUM(k.status = 'available' AND k.kind = 'override') AS override_left,
+                      SUM(k.status = 'available' AND k.kind = 'dev') AS dev_left,
                       SUM(k.reason = 'member') AS member,
                       SUM(k.reason = 'creator') AS creator,
                       SUM(k.reason = 'press') AS press,
@@ -931,6 +937,7 @@ def read_key_stock(path: str) -> list[dict[str, Any]]:
             "available": int(r["available"] or 0),
             "given": given,
             "givenTotal": sum(given.values()),
+            "left": {kind: int(r[f"{kind}_left"] or 0) for kind in KEY_KINDS},
             "openRequests": int(r["open_requests"] or 0),
             "public": bool(r["public"]),
             "perUserLimit": int(r["per_user_limit"] or 0),
@@ -944,7 +951,12 @@ async def keys(request: web.Request) -> web.Response:
     path = os.environ.get("KEYBOT_DB", "").strip() or KEYBOT_DB
     try:
         games = await asyncio.to_thread(read_key_stock, path)
-    except sqlite3.OperationalError:
+    except sqlite3.OperationalError as error:
+        # A database from before the key kinds is brought up to date by the bot itself, at its next
+        # start; say so rather than claiming there is no database at all.
+        if "no such column" in str(error) or "no such table" in str(error):
+            raise Refused(503, "old_db", "the key bot's database is older than this page; "
+                                         "restart keybot.service") from None
         raise Refused(404, "not_built", "the key bot has no database yet (keybot.service)") from None
     return web.json_response({"generated": int(time.time()), "games": games},
                              headers={"Cache-Control": "private, max-age=30"})

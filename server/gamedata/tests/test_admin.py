@@ -1047,13 +1047,16 @@ def test_key_stock(tmp_path, monkeypatch):
         store = Store(str(path))
         game, _ = store.add_game("Pomo Valley", 1234560)
         store.add_keys(game["id"], ["AAAAA-BBBBB-CCCCC", "DDDDD-EEEEE-FFFFF"], added_by="import")
+        store.add_keys(game["id"], ["GGGGG-HHHHH-IIIII"], added_by="import", kind="override")
         store.give_key(game["id"], "42", "creator")
         response = await w.client.get("/gamedata/v1/admin/keys", headers=w.page(cookie))
         assert response.status == 200
         body = await response.json()
-        assert body["games"] == [{"name": "Pomo Valley", "appId": 1234560, "total": 2, "available": 1,
+        assert body["games"] == [{"name": "Pomo Valley", "appId": 1234560, "total": 3, "available": 2,
                                   "given": {"member": 0, "creator": 1, "press": 0, "manual": 0},
-                                  "givenTotal": 1, "openRequests": 0, "public": True, "perUserLimit": 1,
+                                  # The creator took the override key, which is the rule (KIND_ORDER).
+                                  "givenTotal": 1, "left": {"release": 2, "override": 0, "dev": 0},
+                                  "openRequests": 0, "public": True, "perUserLimit": 1,
                                   "lastAdded": body["games"][0]["lastAdded"]}]
         assert isinstance(body["games"][0]["lastAdded"], int)
         # Never a key value.

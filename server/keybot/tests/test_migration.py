@@ -135,3 +135,27 @@ def test_prior_claims_table_is_dropped(tmp_path):
         assert store.give_key(game["id"], 364, "member").status == "given"
     finally:
         store.close()
+
+
+def test_old_keys_become_ordinary_release_keys(tmp_path):
+    """A database from before the key kinds: every key in it is an ordinary release key, and the
+    stock index is rebuilt so handouts can pick by kind."""
+    path = str(tmp_path / "keys.db")
+    old = sqlite3.connect(path)
+    old.executescript(OLD_SCHEMA)
+    old.execute("INSERT INTO games (name, created_at) VALUES ('Pomo Valley', '2026-01-01T00:00:00+00:00')")
+    old.execute("INSERT INTO keys (game_id, value, added_at) VALUES (1, 'OLD01-AAAAA-BBBBB', "
+                "'2026-01-01T00:00:00+00:00')")
+    old.commit()
+    old.close()
+
+    store = Store(path)
+    try:
+        assert store.db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+        assert store.available_by_kind(1) == {"release": 1, "override": 0, "dev": 0}
+        # A member may have it, which is what it was before the kinds existed.
+        assert store.give_key(1, 5, "member").value == "OLD01-AAAAA-BBBBB"
+        index = store.db.execute("SELECT sql FROM sqlite_master WHERE name = 'keys_by_status'").fetchone()[0]
+        assert "kind" in index
+    finally:
+        store.close()

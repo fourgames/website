@@ -19,7 +19,7 @@ from discord import app_commands
 from discord.utils import escape_markdown
 
 from .config import Config
-from .db import MAX_PER_USER_LIMIT, STOCK_LOW, STOCK_OUT, Store, role_ids
+from .db import DEFAULT_KIND, KINDS, MAX_PER_USER_LIMIT, STOCK_LOW, STOCK_OUT, Store, role_ids
 from .eligibility import Channel, evaluate
 from .keyfile import KeyFileError, read_keys
 from .lookups import TwitchAuth
@@ -722,7 +722,8 @@ async def stocked_autocomplete(interaction: discord.Interaction, current: str) -
     return choices([g for g in interaction.client.store.games() if g["available"]], current)
 
 
-async def request_precheck(interaction: discord.Interaction, game_name: str) -> sqlite3.Row | None:
+async def request_precheck(interaction: discord.Interaction, game_name: str,
+                           reason: str = "creator") -> sqlite3.Row | None:
     """The checks creator and press requests share. The game, or None after answering."""
     bot: KeyBot = interaction.client
     store, user_id = bot.store, interaction.user.id
@@ -737,7 +738,7 @@ async def request_precheck(interaction: discord.Interaction, game_name: str) -> 
         text = "Your request for this game is already with the team."
     elif store.open_request_count(user_id) >= MAX_OPEN_REQUESTS:
         text = f"You have {MAX_OPEN_REQUESTS} requests waiting already. Wait until the team has answered one."
-    elif store.available_count(game["id"]) == 0:
+    elif store.available_count(game["id"], reason) == 0:
         text = f"There are no keys for **{escape_markdown(game['name'])}** right now. Try again later."
     else:
         return game
@@ -801,7 +802,7 @@ class PressForm(discord.ui.Modal):
 
 async def request_press(interaction: discord.Interaction, game: str) -> None:
     """/request type:press: checks first, then the form, so nobody fills it in for nothing."""
-    row = await request_precheck(interaction, game)
+    row = await request_precheck(interaction, game, "press")
     if row is None:
         return
     await interaction.response.send_modal(PressForm(row["name"]))
@@ -820,7 +821,7 @@ async def submit_press(interaction: discord.Interaction, game: str, outlet: str,
             ephemeral=True)
         return
     # Checked again: things may have changed while the form was open.
-    row = await request_precheck(interaction, game)
+    row = await request_precheck(interaction, game, "press")
     if row is None:
         return
     # Always reviewed by hand. Once the company mail exists, the email could be verified first.
@@ -986,7 +987,10 @@ def status_line(row: sqlite3.Row) -> str:
     given = ", ".join(f"{row[r]} {r}" for r in ("member", "creator", "press", "manual") if row[r])
     given = f"given {given}" if given else "none given yet"
     waiting = f" · **{plural(row['open_requests'], 'open request')}**" if row["open_requests"] else ""
-    return (f"**{escape_markdown(row['name'])}**: {row['available'] or 0} left · {given}{waiting} · "
+    # The kinds only when there is more than one: "release" alone is the ordinary case and says nothing.
+    split = [(k, row[f"{k}_left"] or 0) for k in KINDS]
+    kinds = f" ({', '.join(f'{n} {k}' for k, n in split if n)})" if sum(1 for _, n in split if n) > 1 else ""
+    return (f"**{escape_markdown(row['name'])}**: {row['available'] or 0} left{kinds} · {given}{waiting} · "
             f"{'public' if row['public'] else 'private'}, {limit_text(row['per_user_limit'])} · {app}")
 
 
@@ -1038,11 +1042,20 @@ async def keys_status(interaction: discord.Interaction, game: str | None = None,
 @app_commands.describe(file="The key file (one per line, or a Steamworks export)",
                        game="A game the bot has",
                        steam_app_id="Its Steam app id (for a new game, or to set it)",
-                       name="A new game to add with these keys (instead of game:)")
+                       name="A new game to add with these keys (instead of game:)",
+                       kind="What these keys do (default release). Steamworks says which you asked for.")
+@app_commands.rename(kind="type")
+@app_commands.choices(kind=[
+    app_commands.Choice(name="release - ordinary keys; they play once the game is out", value="release"),
+    app_commands.Choice(name="override - release state override; plays before release (creators and press)",
+                        value="override"),
+    app_commands.Choice(name="dev - developer autogrant; the team only", value="dev"),
+])
 @app_commands.autocomplete(game=all_games_autocomplete)
 async def keys_add(interaction: discord.Interaction, file: discord.Attachment, game: str | None = None,
                    steam_app_id: app_commands.Range[int, 1] | None = None,
-                   name: app_commands.Range[str, 1, 100] | None = None) -> None:
+                   name: app_commands.Range[str, 1, 100] | None = None,
+                   kind: app_commands.Choice[str] | None = None) -> None:
     if not await require_admin(interaction):
         return
     bot: KeyBot = interaction.client
@@ -1079,13 +1092,20 @@ async def keys_add(interaction: discord.Interaction, file: discord.Attachment, g
             log.info("%s added the game %s", interaction.user.id, row["name"])
         elif steam_app_id is not None:
             head = f"Set the Steam app id of **{escape_markdown(row['name'])}**{app}.\n"
-    added, known = bot.store.add_keys(row["id"], values, added_by=str(interaction.user.id))
-    log.info("%s added %d key(s) to %s (%d known, %d repeated in the file)", interaction.user.id, added,
-             row["name"], known, repeats)
+    key_kind = kind.value if kind else DEFAULT_KIND
+    added, known = bot.store.add_keys(row["id"], values, added_by=str(interaction.user.id), kind=key_kind)
+    log.info("%s added %d %s key(s) to %s (%d known, %d repeated in the file)", interaction.user.id, added,
+             key_kind, row["name"], known, repeats)
+    left = bot.store.available_by_kind(row["id"])
+    there = [(k, n) for k, n in left.items() if n]
+    split = str(there[0][1]) if len(there) == 1 else ", ".join(f"{n} {k}" for k, n in there) or "none"
+    note = ("\nOverride keys play before release, so they're kept for creators and press: `/claim` "
+            "never hands one out.") if key_kind == "override" else ""
+    what = "key" if key_kind == DEFAULT_KIND else f"{key_kind} key"
     await interaction.followup.send(
-        f"{head}Added **{plural(added, 'key')}** to **{escape_markdown(row['name'])}**.\n"
+        f"{head}Added **{plural(added, what)}** to **{escape_markdown(row['name'])}**.\n"
         f"Skipped {known} already in the database and {repeats} repeated in the file.\n"
-        f"Available now: {bot.store.available_count(row['id'])}.", ephemeral=True)
+        f"Available now: {split}.{note}", ephemeral=True)
 
 
 # /keys game: a game's settings, and its unclaimed keys
@@ -1265,7 +1285,7 @@ def grantrole_prompt(members: list[discord.abc.User], store: Store, game: sqlite
     """The confirmation: members with the role against the keys in stock."""
     eligible = sum(1 for m in members
                    if not store.is_banned(m.id, game["id"]) and not store.at_limit(game["id"], m.id))
-    stock = store.available_count(game["id"])
+    stock = store.available_count(game["id"], "manual")
     name = escape_markdown(game["name"])
     lines = [f"Send one **{name}** key by DM to everyone with {role_mention}?",
              f"{len(members)} member(s) with the role, {eligible} of them can get one "

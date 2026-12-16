@@ -214,7 +214,9 @@ tables `event_entries` and `event_custom`), through `GET/POST /gamedata/v1/admin
 
 The Creators page's Keys tab: how many Steam keys are left for each game, how many went out and why
 (members, creators, press, by hand), how many requests are waiting, and when the last batch was
-added. The counts come from the key bot's own database (`server/keybot`, a separate SQLite file)
+added, and a chip per key type when a game holds more than one kind (release, press-ready
+override, dev). A public game left with no release keys is flagged *Nothing left to claim*, because
+`/claim` won't hand out the override ones. The counts come from the key bot's own database (`server/keybot`, a separate SQLite file)
 through `GET /gamedata/v1/admin/keys`, which reads it read-only and counts rows: no key value
 reaches the browser. Games that are out of keys come first, then the ones at 10% or less of
 everything imported (the same cut as the bot's own low-stock warning). Adding keys is still

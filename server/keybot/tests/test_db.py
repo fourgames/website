@@ -232,3 +232,57 @@ def test_old_open_requests_expire(store):
     assert store.request(fresh)["status"] == "open"
     assert store.open_request_count(5) == 0  # the slot is free again
     assert store.expire_requests("2026-02-01T00:00:00+00:00") == []
+
+
+# Key kinds: what a key does when it is activated, and who may be given it (KIND_ORDER).
+
+
+def test_keys_are_ordinary_release_keys_unless_told_otherwise(store):
+    game = make_game(store, keys=2)
+    assert store.available_by_kind(game["id"]) == {"release": 2, "override": 0, "dev": 0}
+
+
+def test_a_member_never_gets_an_override_key(store):
+    game, _ = store.add_game("Deadstop", 5629700)
+    store.add_keys(game["id"], ["OVER1-AAAAA-BBBBB"], kind="override")
+    # Nothing a /claim may take, though the game has a key left.
+    assert store.available_count(game["id"]) == 1
+    assert store.available_count(game["id"], "member") == 0
+    assert store.give_key(game["id"], 7, "member").status == "none"
+    assert store.claimable_games(7) == []
+    # A creator gets exactly that key.
+    given = store.give_key(game["id"], 8, "creator")
+    assert given.status == "given" and given.value == "OVER1-AAAAA-BBBBB"
+
+
+def test_creators_get_an_override_key_before_an_ordinary_one(store):
+    game, _ = store.add_game("Deadstop", 5629700)
+    store.add_keys(game["id"], ["REL01-AAAAA-BBBBB", "REL02-AAAAA-BBBBB"])
+    store.add_keys(game["id"], ["OVER1-AAAAA-BBBBB"], kind="override")
+    assert store.give_key(game["id"], 1, "creator").value == "OVER1-AAAAA-BBBBB"
+    # None left, so the next one falls back to an ordinary key.
+    assert store.give_key(game["id"], 2, "press").value == "REL01-AAAAA-BBBBB"
+    # A member is left the ordinary keys only.
+    assert store.give_key(game["id"], 3, "member").value == "REL02-AAAAA-BBBBB"
+
+
+def test_dev_keys_are_only_handed_out_by_the_team(store):
+    game, _ = store.add_game("Deadstop", 5629700)
+    store.add_keys(game["id"], ["DEV01-AAAAA-BBBBB"], kind="dev")
+    for reason in ("member", "creator", "press"):
+        assert store.give_key(game["id"], 10 + len(reason), reason).status == "none"
+    assert store.give_key(game["id"], 99, "manual").value == "DEV01-AAAAA-BBBBB"
+
+
+def test_an_unknown_kind_is_refused(store):
+    game = make_game(store, keys=1)
+    with pytest.raises(ValueError):
+        store.add_keys(game["id"], ["NOPE1-AAAAA-BBBBB"], kind="retail")
+
+
+def test_the_status_summary_splits_the_stock_by_kind(store):
+    game, _ = store.add_game("Deadstop", 5629700)
+    store.add_keys(game["id"], ["REL01-AAAAA-BBBBB"])
+    store.add_keys(game["id"], ["OVER1-AAAAA-BBBBB", "OVER2-AAAAA-BBBBB"], kind="override")
+    row = next(r for r in store.status_summary() if r["id"] == game["id"])
+    assert (row["available"], row["release_left"], row["override_left"], row["dev_left"]) == (3, 1, 2, 0)

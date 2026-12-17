@@ -327,6 +327,32 @@ def test_a_creators_only_game_is_watched_by_what_creators_take(store):
     assert store.next_stock_warning(game["id"]) == STOCK_OUT  # the dev key left doesn't count
 
 
+def test_only_a_watched_kind_restocks_the_warnings(store):
+    # Override or dev keys added after the release keys ran out leave /claim empty: no second
+    # "Out of keys" on the next handout. Release keys restock it.
+    game, _ = store.add_game("Deadstop", 5629700)
+    store.add_keys(game["id"], ["REL01-AAAAA-BBBBB"])
+    store.give_key(game["id"], 1, "member")
+    assert store.next_stock_warning(game["id"]) == STOCK_OUT
+    store.add_keys(game["id"], ["OVER1-AAAAA-BBBBB"], kind="override")
+    store.add_keys(game["id"], ["DEV01-AAAAA-BBBBB"], kind="dev")
+    assert store.next_stock_warning(game["id"]) is None
+    store.add_keys(game["id"], ["REL02-AAAAA-BBBBB"])
+    store.give_key(game["id"], 2, "member")
+    assert store.next_stock_warning(game["id"]) == STOCK_OUT
+
+    # A game that never had release keys is watched by override keys, so those restock it.
+    game, _ = store.add_game("Unreleased", 1)
+    store.add_keys(game["id"], ["OVER2-AAAAA-BBBBB"], kind="override")
+    store.give_key(game["id"], 1, "creator")
+    assert store.next_stock_warning(game["id"]) == STOCK_OUT
+    store.add_keys(game["id"], ["DEV02-AAAAA-BBBBB"], kind="dev")
+    assert store.next_stock_warning(game["id"]) is None
+    store.add_keys(game["id"], ["OVER3-AAAAA-BBBBB"], kind="override")
+    store.give_key(game["id"], 2, "creator")
+    assert store.next_stock_warning(game["id"]) == STOCK_OUT
+
+
 def test_a_role_grant_takes_release_keys_only(store):
     game, _ = store.add_game("Deadstop", 5629700)
     store.add_keys(game["id"], ["REL01-AAAAA-BBBBB"])

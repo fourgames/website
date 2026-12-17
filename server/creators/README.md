@@ -222,6 +222,8 @@ reaches the browser. Games that are out of keys come first, then the ones at 10%
 everything imported (the same cut as the bot's own low-stock warning). Adding keys is still
 Steamworks (*Request Steam Product Keys*) and `/keys add` on Discord; the tab only shows the stock.
 The view is `src/lib/feedback/keys.js`.
+Which kind goes where: `/keys grant role:` hands out release keys only; emailed keys (creators,
+press) are override first, then release, never dev; `/claim` counts release keys only.
 
 ## The tables
 

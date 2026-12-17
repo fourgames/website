@@ -341,8 +341,11 @@ class Store:
                     (game_id, value, at, added_by, kind),
                 )
                 added += cursor.rowcount
-            if added:
-                # Restocked: the stock warnings can go out again when it runs low next time.
+            # Restocked: the stock warnings can go out again when it runs low next time. Only a batch
+            # of a kind the warnings watch (_stock_kinds, after this batch) restocks: override keys
+            # added after the release keys ran out leave /claim as empty as it was, so resetting
+            # would post "Out of keys" again on the next handout.
+            if added and kind in _stock_kinds(db, game_id):
                 db.execute("UPDATE games SET stock_warning = ? WHERE id = ?", (STOCK_OK, game_id))
         return added, len(values) - added
 

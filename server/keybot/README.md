@@ -195,6 +195,11 @@ So a public game whose stock is override keys alone is not offered in `/claim` a
 one kind. This is what lets us hand pre-release keys to creators for an unreleased game while the
 same game's ordinary keys stay claimable in Discord.
 
+In short: `/keys grant role:` hands out release keys only; keys emailed to creators and press are
+override first, then release, never dev; `/claim` counts release keys only. The stock warnings
+watch those same claimable keys, so only a batch of release keys (or override keys, for a game
+that never had release keys) lets them go out again.
+
 ### The command line
 
 On the server, as the bot's user, from the checkout (it uses `DB_PATH`, by default

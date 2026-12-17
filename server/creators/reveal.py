@@ -23,11 +23,13 @@ and saves what's revealed. This module is its side on the server (from the serve
         {"channel_id": "UC...", "email": null}               the button was there but showed nothing
         {"channel_id": "UC...", "links": ["throne.com/x"]}   the About panel's links (with or without the above)
 
-Best first: channels with a video of one of our games, then by priority (see priority()): size
-(subscribers and typical views, the bigger the better) x proof it's a gaming channel (how many
-different games we've seen them cover; one video is weak proof) x how indie those games are x how
-active they are x how well they fit the game we are aiming at. Only channels without an email in
-their description.
+Best first, for the game aimed at: the dashboard's preset chips in their order (Tight, Recommended,
+Generous, Wide, then the rest; worked out by the dashboard's own code in recommended.mjs, see
+rank()), and inside each, channels with a video of one of our games first, then the dashboard's Fit
+or, outside the presets, priority() (see priority()): size (subscribers and typical views, the
+bigger the better) x proof it's a gaming channel (how many different games we've seen them cover;
+one video is weak proof) x how indie those games are x how active they are x how well they fit the
+game we are aiming at. Only channels without an email in their description.
 
 The aiming matters more than anything else here, because a reveal costs one of about five captchas
 a day. Unaimed, fit was only a small lift and size decided the order, so the queue led with the
@@ -40,8 +42,10 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import re
 import sqlite3
+import subprocess
 import sys
 import time
 
@@ -55,6 +59,9 @@ RECHECK_DAYS = 180
 # How long YouTube's reveal limit seems to last: on 2026-11-08 it still held 23 hours after it hit
 # (past midnight Pacific), so it looks like a rolling day, not a calendar one.
 LIMIT_HOURS = 24
+# The dashboard's preset chips, tightest first (PRESET_LINES in src/lib/feedback/creators.js).
+PRESETS = ("tight", "recommended", "generous", "wide")
+TIERS_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "recommended.mjs")
 EMAIL = re.compile(r"^[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z]{2,}$")
 
 
@@ -72,10 +79,42 @@ def ruled_out(store: Store, appid: int) -> set[str]:
         return set()
 
 
+def preset_tiers(appids) -> dict[int, dict[str, tuple[int, float]]]:
+    """Per game, the dashboard preset each creator first makes: {appid: {channel_id: (tier, score)}},
+    tier 0 Tight, 1 Recommended, 2 Generous, 3 Wide, score the dashboard's Fit. Worked out by the
+    dashboard's own code (recommended.mjs on the latest export), so the queue and the list the owner
+    looks at can never disagree about who is in Recommended. No export or no node: {} and a warning,
+    and the queue falls back to priority() alone."""
+    appids = [a for a in appids if a]
+    if not appids:
+        return {}
+    from .export import DEFAULT_DIR  # export imports this module
+    path = os.path.join(os.environ.get("EXPORT_DIR", "").strip() or DEFAULT_DIR, "creators.json.gz")
+    if not os.path.exists(path):
+        print(f"creators: no export at {path}, so the queue ignores the dashboard's presets", file=sys.stderr)
+        return {}
+    try:
+        out = subprocess.run(["node", TIERS_SCRIPT, path, *map(str, appids)], capture_output=True, text=True,
+                             timeout=300, check=True).stdout
+        return {int(a): {c: (int(t), float(sc)) for c, (t, sc) in v.items()} for a, v in json.loads(out).items()}
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        print(f"creators: the dashboard's presets couldn't be read ({error}), so the queue ignores them",
+              file=sys.stderr)
+        return {}
+
+
 def rank(store: Store, ids: list[str], own: set[int], now: float, steam_db: str | None = None,
-         target: int | None = None) -> list[str]:
-    """Best first: a video of one of our games, then priority() (size x gaming x indie x fit x
-    activity).
+         target: int | None = None, tiers: dict[str, tuple[int, float]] | None = None) -> list[str]:
+    """Best first. With a target game: the dashboard's preset chips in their order (Tight, then
+    Recommended, Generous, Wide, then everyone else), and inside each a video of one of our games
+    first, then the dashboard's Fit (in a preset) or priority() (size x gaming x indie x fit x
+    activity, outside them). Without one: a video of ours, then priority().
+
+    The presets lead because they are the owner's own cut of the list: the dashboard's "to unlock"
+    counts the Recommended ones, and on 2026-12-17 a run of 6 reveals moved it by only 3, because
+    priority() never sees the look line the presets draw (how much of what a channel covers looks
+    like the game), and it put AndyFy (714k subscribers, 44% look) and Pisty (371k, 50%) ahead of
+    channels in Tight. tiers: {channel_id: (tier, score)} for the target (preset_tiers() when None).
 
     target: the game the list is being built for. The few reveals a day are worth spending on the
     creators who would cover THAT game, not on whoever is biggest. Without it the queue offered
@@ -95,13 +134,21 @@ def rank(store: Store, ids: list[str], own: set[int], now: float, steam_db: str 
         ids = [c for c in ids if c not in ruled_out(store, target)]
     if not ids:
         return []
+    if not target:
+        tiers = {}
+    elif tiers is None:
+        tiers = preset_tiers([target]).get(target, {})
     ours: set[str] = set()
     if own:  # a video of any of our games, whichever game this list is for
         ours = {r[0] for r in store.db.execute(
             f"SELECT DISTINCT channel_id FROM youtube_videos WHERE appid IN ({','.join('?' * len(own))})", [*own])}
     details = channel_details(store.db, ids, {target} if target else own, now, steam_db)
     values = {c: priority(d, bool(target)) for c, d in details.items()}
-    return sorted(ids, key=lambda c: (c not in ours, -values.get(c, 0.0)))
+
+    def key(c):
+        tier, score = tiers.get(c, (len(PRESETS), values.get(c, 0.0)))
+        return (tier, c not in ours, -score)
+    return sorted(ids, key=key)
 
 
 def _scale(v: float | None, lo: float, hi: float) -> float | None:
@@ -165,9 +212,10 @@ def game_choices(store: Store, own: set[int], now: float, steam_db: str | None =
     Per game: queue (channels waiting with a hidden email, minus the ones ruled out for it),
     ruled_out, and top (the first few the queue would open, by title). The queue size hardly moves
     between games - almost every channel is a candidate for all of them - so it is the aiming that
-    the answer has to show, and that is what top shows: the same pool, ordered for that game. It is
-    not the dashboard's "to unlock" either, which also applies the Recommended preset's fit, look,
-    size and view lines, so the dashboard's number is much the smaller.
+    the answer has to show, and that is what top shows: the same pool, ordered for that game. Also
+    how many of the queue are in each dashboard preset (tight, recommended, generous, wide: each
+    counts the ones it adds to the tighter ones), which the queue opens in that order; tight plus
+    recommended is about the dashboard's "to unlock" with Recommended picked.
     """
     rows = {r["channel_id"]: r for r in store.db.execute(
         f"""SELECT c.channel_id, c.title {CANDIDATES}
@@ -185,10 +233,13 @@ def game_choices(store: Store, own: set[int], now: float, steam_db: str | None =
         except sqlite3.Error:
             names = {}
     out = []
+    every = preset_tiers(sorted(own, reverse=True))
     for appid in sorted(own, reverse=True):
-        order = rank(store, list(rows), own, now, steam_db, appid)
+        tiers = every.get(appid, {})
+        order = rank(store, list(rows), own, now, steam_db, appid, tiers)
+        counts = [sum(1 for c in order if c in tiers and tiers[c][0] == i) for i in range(len(PRESETS))]
         out.append({"appid": appid, "name": names.get(appid, str(appid)), "queue": len(order),
-                    "ruled_out": len(ruled_out(store, appid)),
+                    **dict(zip(PRESETS, counts)), "ruled_out": len(ruled_out(store, appid)),
                     "top": [rows[c]["title"] for c in order[:3] if rows[c]["title"]]})
     return out
 

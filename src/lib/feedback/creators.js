@@ -69,6 +69,29 @@ const viewStops = (tw) => VIEW_STOPS[tw ? "tw" : "yt"];
 // Fit and Look are percentages, so their slider steps 1% at a time: the useful cuts are not round
 // (12% fit, 75% look), and a 5% step cannot express them.
 const FIT_STOPS = [...Array.from({ length: 101 }, (_, i) => i), Infinity];
+
+// The ready-made cuts of a game's list, tightest first, in real numbers. The numbers are the ones
+// the owner's review of the Deadstop list settled on: look 75 is where his verdicts split (everyone
+// he kept scored 80-100, everyone he ruled out 32-68), and the genre fit moves with how long a list
+// he wants. Each says what it is for rather than how strict it sounds. The order is also the reveal
+// queue's (server/creators/recommended.mjs): a channel in Tight is unlocked before one only in Wide.
+export const PRESET_LINES = [
+  ["tight", "Tight", "The surest few: genre fit 30%+, look 80%+, 5k+ subscribers, 1k+ views",
+    { fit: 30, look: 80, subs: 5000, views: 1000 }],
+  ["good", "Recommended", "Genre fit 20%+, look 75%+, 5k+ subscribers, 1k+ views",
+    { fit: 20, look: 75, subs: 5000, views: 1000 }],
+  ["generous", "Generous", "Half again as long, same look line: genre fit 15%+, look 75%+",
+    { fit: 15, look: 75, subs: 5000, views: 1000 }],
+  ["wide", "Wide", "Everything worth a glance: genre fit 12%+, look 65%+, 1k+ subscribers",
+    { fit: 12, look: 65, subs: 1000, views: 1000 }],
+];
+// A preset's lines as slider handle pairs (each from its line to no limit).
+function presetRanges(x, vstops = VIEW_STOPS.yt) {
+  const at = (stops, v) => Math.max(0, stops.indexOf(v));
+  const top = (stops) => stops.length - 1;
+  return { fit: [x.fit, top(FIT_STOPS)], look: [x.look, top(FIT_STOPS)],
+    subs: [at(SUBS_STOPS, x.subs), top(SUBS_STOPS)], views: [at(vstops, x.views), top(vstops)] };
+}
 // Views tiers: typical views per video (YouTube) or typical live viewers (Twitch), lowest first.
 export const TIERS = ["bronze", "silver", "gold", "diamond"];
 const TIER_NAME = { bronze: "Bronze", silver: "Silver", gold: "Gold", diamond: "Diamond" };
@@ -452,6 +475,36 @@ export function fit(c, appid, weights, games, today = now(), look = null) {
            hits: sims.filter((s) => s >= MATCH_HIT).length, played };
 }
 
+// Genre fit and look cut a game's list after the other filters: scores every row with fit() into
+// scored, and gives each its gshare (genre fit against the best one left, the way the Fit column is
+// a share of the best score: the Fit column counts reach too, so a tiny channel with a perfect genre
+// match shows a low Fit but a high gshare). Look is how much of what they cover looks like this game
+// (2D here, 3D for a 3D one): the one number that reproduced the owner's own read of the list.
+export function cutByFit(rows, appid, f, data, today = now(), scored = new Map()) {
+  const look = lookSets(data), weights = gameWeights(data.games[appid], data.metaSet || new Set(data.meta || []));
+  for (const c of rows) scored.set(c.id, fit(c, appid, weights, data.games, today, look));
+  const best = Math.max(...rows.map((c) => scored.get(c.id).genre), 1e-9);
+  for (const c of rows) scored.get(c.id).gshare = scored.get(c.id).genre / best * 100;
+  const [fitMin, fitMax] = stopRange(f.fit, FIT_STOPS);
+  if (fitMin > 0 || fitMax < Infinity) rows = rows.filter((c) => { const g = scored.get(c.id).gshare; return g >= fitMin && g <= fitMax; });
+  const [lookMin, lookMax] = stopRange(f.look, FIT_STOPS);
+  if (lookMin > 0 || lookMax < Infinity) rows = rows.filter((c) => { const l = scored.get(c.id).look * 100; return l >= lookMin && l <= lookMax; });
+  return { rows, scored };
+}
+// Which preset each YouTube creator first makes for a game, tightest first: id -> { tier, score },
+// tier the index in PRESET_LINES and score the Fit column's. Exactly the list the dashboard shows
+// with that chip picked and nothing else changed, which is what the reveal queue orders by.
+export function presetTiers(data, appid, today = now()) {
+  const out = new Map();
+  PRESET_LINES.forEach(([, , , x], tier) => {
+    const f = { q: "", email: "any", active: "all", type: "all", lang: "all", genre: "all", game: String(appid),
+      ...presetRanges(x) };
+    const { rows, scored } = cutByFit(filterCreators(data.creators, f, data, today), appid, f, data, today);
+    for (const c of rows) if (!out.has(c.id)) out.set(c.id, { tier, score: scored.get(c.id).score });
+  });
+  return out;
+}
+
 // Where the two handles sit, as real numbers. No pair, or both at the ends, means no limit either way.
 export function stopRange(pair, stops) {
   const [a, b] = pair || anyRange(stops);
@@ -676,25 +729,11 @@ function draw() {
   // One grid: every label in the same column, every control starting at the same place, and the
   // three sliders under one another so their handles can be read against each other. Before this
   // the same eight filters came in four shapes spread over four ragged rows.
-  // Four ready-made cuts, so the sliders can be played with and put back. The numbers are the ones
-  // the owner's review of the Deadstop list settled on: look 75 is where his verdicts split (everyone
-  // he kept scored 80-100, everyone he ruled out 32-68), and the genre fit moves with how long a list
-  // he wants. Each chip says what it is for rather than how strict it sounds.
-  const SUBS_1K = SUBS_STOPS.indexOf(1000), SUBS_5K = SUBS_STOPS.indexOf(5000);
-  const vstops = viewStops(tw), VIEW_1K = vstops.indexOf(1000) >= 0 ? vstops.indexOf(1000) : 0;
-  const FIT_TOP = FIT_STOPS.length - 1, SUBS_TOP = SUBS_STOPS.length - 1, VIEW_TOP = vstops.length - 1;
-  const PRESETS = [
-    ["tight", "Tight", "The surest few: genre fit 30%+, look 80%+, 5k+ subscribers, 1k+ views",
-      { fit: [30, FIT_TOP], look: [80, FIT_TOP], subs: [SUBS_5K, SUBS_TOP], views: [VIEW_1K, VIEW_TOP] }],
-    ["good", "Recommended", "Genre fit 20%+, look 75%+, 5k+ subscribers, 1k+ views",
-      { fit: [20, FIT_TOP], look: [75, FIT_TOP], subs: [SUBS_5K, SUBS_TOP], views: [VIEW_1K, VIEW_TOP] }],
-    ["generous", "Generous", "Half again as long, same look line: genre fit 15%+, look 75%+",
-      { fit: [15, FIT_TOP], look: [75, FIT_TOP], subs: [SUBS_5K, SUBS_TOP], views: [VIEW_1K, VIEW_TOP] }],
-    ["wide", "Wide", "Everything worth a glance: genre fit 12%+, look 65%+, 1k+ subscribers",
-      { fit: [12, FIT_TOP], look: [65, FIT_TOP], subs: [SUBS_1K, SUBS_TOP], views: [VIEW_1K, VIEW_TOP] }],
+  // The ready-made cuts (PRESET_LINES), so the sliders can be played with and put back.
+  const vstops = viewStops(tw);
+  const PRESETS = [...PRESET_LINES.map(([v, t, help, x]) => [v, t, help, presetRanges(x, vstops)]),
     ["none", "No filter", "Clear the genre fit, look, size and views sliders",
-      { fit: null, look: null, subs: null, views: null }],
-  ];
+      { fit: null, look: null, subs: null, views: null }]];
   const samePair = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
   const atPreset = PRESETS.find(([, , , f]) => samePair(st.f.fit, f.fit) && samePair(st.f.look, f.look)
     && samePair(st.f.subs, f.subs) && samePair(st.f.views, f.views));
@@ -728,22 +767,7 @@ function draw() {
     // other filters, the same way the Fit column's number is a share of the best score: the Fit column
     // counts reach too, so a tiny channel with a perfect genre match shows a low Fit but a high gshare,
     // and the row's tooltip says both.
-    if (gameId) {
-      for (const c of rows) scored.set(c.id, fit(c, gameId, weights, d.games, today, lookSets(d)));
-      const best = Math.max(...rows.map((c) => scored.get(c.id).genre), 1e-9);
-      for (const s of scored.values()) s.gshare = s.genre / best * 100;
-      const [fitMin, fitMax] = stopRange(st.f.fit, FIT_STOPS);
-      if (fitMin > 0 || fitMax < Infinity) {
-        rows = rows.filter((c) => { const g = scored.get(c.id).gshare; return g >= fitMin && g <= fitMax; });
-      }
-      // How much of what they cover looks like this game (2D here, 3D for a 3D one). It is the one
-      // number that reproduced the owner's own read of the list: everyone he called a good fit
-      // scored 80-100, everyone he ruled out 32-68.
-      const [lookMin, lookMax] = stopRange(st.f.look, FIT_STOPS);
-      if (lookMin > 0 || lookMax < Infinity) {
-        rows = rows.filter((c) => { const l = scored.get(c.id).look * 100; return l >= lookMin && l <= lookMax; });
-      }
-    }
+    if (gameId) ({ rows } = cutByFit(rows, gameId, st.f, d, today, scored));
     const overall = (c) => (c.own ? 10 : 0) + overallScore(c, today);  // our games' creators first
     const key = {
       fit: (c) => scored.get(c.id)?.score || 0,

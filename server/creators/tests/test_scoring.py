@@ -347,3 +347,24 @@ def test_reveal_queue_skips_the_creators_ruled_out_for_the_game(tmp_path):
     # without a target game there is no per-game verdict to apply, so nothing is dropped
     assert set(reveal.rank(store, ["UCkeep", "UCruled"], {appid}, 0.0, None, None)) == {"UCkeep", "UCruled"}
     store.close()
+
+
+def test_reveal_queue_follows_the_dashboard_presets(tmp_path):
+    """The queue opens the dashboard's preset chips in their order - Tight, Recommended, Generous,
+    Wide, then the rest - whatever their size. On 2026-12-17 half of a 6-reveal run went to big
+    channels outside Recommended (44% and 50% look) while channels in Tight waited.
+    """
+    from creators import reveal
+    store = Store(str(tmp_path / "c.db"))
+    for cid, subs in (("UChuge", 5_000_000), ("UCwide", 50_000), ("UCtight", 10_000), ("UCtight2", 20_000), ("UCrec", 30_000)):
+        store.db.execute(
+            "INSERT INTO youtube_channels (channel_id, title, subscribers, first_seen) VALUES (?, ?, ?, 0)",
+            (cid, cid, subs))
+    store.db.commit()
+    appid = 5629700
+    tiers = {"UCtight": (0, 0.2), "UCtight2": (0, 0.5), "UCrec": (1, 0.9), "UCwide": (3, 0.9)}
+    ids = ["UChuge", "UCwide", "UCrec", "UCtight", "UCtight2"]
+    assert reveal.rank(store, ids, {appid}, 0.0, None, appid, tiers) == ["UCtight2", "UCtight", "UCrec", "UCwide", "UChuge"]
+    # unaimed, there is no game's list to follow
+    assert reveal.rank(store, ids, {appid}, 0.0, None, None, tiers)[0] == "UChuge"
+    store.close()

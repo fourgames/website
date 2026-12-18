@@ -1825,16 +1825,20 @@ function launchDiscounts(d) {
   const okm = d.bands.filter((b) => b.n >= 150 && b.medianGross != null);
   const rich = okm.length ? okm.reduce((a, b) => (b.medianGross > a.medianGross ? b : a)) : null;
   const lowest = rich ? okm.find((b) => b.label !== "No discount" && b.medianGross >= rich.medianGross * 0.9) : null;
+  // Best at both: the money pick is also among the best at reaching the review mark. Said only when true.
+  const both = lowest && near.includes(lowest) ? lowest : null;
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "Which launch discount?"),
     h("p.mm-weak", h("b", "⚠ Too early to trust. "),
       `Only ${num(d.games)} games, launched in the ${weeks} weeks since ${since}, with just their first ${d.days} days of reviews each. `
       + "Games that pick a discount differ in other ways too (price, size, marketing), so this shows what happened, not what a discount does. "
       + "It fills in by itself: check again in spring 2027."),
+    both ? h("p.mm-line", h("b", `★ Best at both: ${both.label}. `),
+      `It reached ${d.hit} reviews about as often as any discount (${pct(both.took)}), and its median game earned ${both === rich ? "the most" : "about the most"} ($${num(both.medianGross)}). Bigger discounts didn't earn more, they gave money away.`) : null,
     best ? h("p.mm-line", near.length > 1
       ? `So far, ${near.map(off).join(", ").replace(/, ([^,]*)$/, " and $1")} did about the same: ${pct(Math.min(...near.map((b) => b.took)))}–${pct(best.took)} reached ${d.hit} reviews in their first week.`
       : `So far, games launched at ${off(best)} most often reached ${d.hit} reviews in their first week (${pct(best.took)}).`) : null,
-    lowest ? h("p.mm-line", h("b", `★ Lowest discount that earns about the most: ${lowest.label}. `),
+    lowest && !both ? h("p.mm-line", h("b", `★ Lowest discount that earns about the most: ${lowest.label}. `),
       `The median game made $${num(lowest.medianGross)} in its first week (best: $${num(rich.medianGross)} at ${off(rich)}). Bigger discounts didn't earn more, they gave money away.`) : null,
     h("div.mm-days", ...d.bands.map((b) => h("div.mm-day", { class: near.includes(b) ? "is-good" : best && b.took != null && b.took <= best.took * 0.6 ? "is-avoid" : null,
       title: `${b.label}: ${num(b.n)} games (${pct(b.share)} of launches). Median list price $${b.medianPrice ?? "–"}. Average estimated first-week gross $${num(b.meanGross)}.` },

@@ -11,6 +11,7 @@ import STEAM_DATA from "@/data/generated/steam.json";
 import CSS from "./dashboard.css?inline";
 import { SITE } from "@/data/site.js";
 import { videoImpact, videoImpactCard } from "./video-impact.js";
+import { saved, clearSaved } from "./saved.js";
 
 // The data is read from its newest commit (see dataBase), so a file never mixes two runs; "main" only
 // when GitHub's API can't say which commit that is.
@@ -120,7 +121,41 @@ async function copy(text, button) {
   if (button) { const old = button.textContent; button.textContent = "Copied ✓"; button.classList.add("done"); setTimeout(() => { button.textContent = old; button.classList.remove("done"); }, 1500); }
 }
 
-async function getJson(path) {
+// Through the browser's saved copies (saved.js): a data commit's file opens with no download, an
+// older copy shows at once while the new one comes in (then freshLater redraws). Not with a test
+// copy of the data, nor while viewing as a team member (their view isn't the owner's).
+function getJson(path) {
+  if (DATA_OVERRIDE || VIEW_AS) return fetchJson(path);
+  return saved(`gh:${path}`, () => fetchJson(path), { version: DATA === "main" ? null : DATA, onFresh: freshLater });
+}
+
+// New files came in behind saved copies: put them in place and redraw once they've all landed
+// (they come in close together), keeping the reader's place; not while they type in a search box.
+let freshTimer = null;
+function freshLater() {
+  clearTimeout(freshTimer);
+  freshTimer = setTimeout(applyFresh, 400);
+}
+async function applyFresh() {
+  if (!document.getElementById("fb-view")) return;
+  if (document.activeElement?.matches?.(".fb input")) { freshTimer = setTimeout(applyFresh, 5000); return; }
+  try {
+    // All from this visit's copies now, so no network.
+    state.index = await getIndex();
+    await loadCleared();
+    await loadSales();
+    for (const id of Object.keys(state.games)) state.games[id] = await getGame(Number(id));
+  } catch { return; }
+  renderStatus();
+  // Market, Creators and the rest don't read these files: only the game views redraw.
+  if (!state.game && !state.home) return;
+  if (state.game && state.games[state.game.appId]) state.game = { ...state.games[state.game.appId], meta: metaOf(state.game.appId) };
+  const y = window.scrollY;
+  render();
+  window.scrollTo(0, y);
+}
+
+async function fetchJson(path) {
   if (DATA_OVERRIDE) {
     const res = await fetch(`${DATA_OVERRIDE}/${path}`, { cache: "no-store", signal: AbortSignal.timeout(20000) });
     if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
@@ -334,6 +369,7 @@ async function signOut() {
     await fetch(`${GAMEDATA}/auth/signout`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}", signal: AbortSignal.timeout(10000) });
   } catch {}
   store.del("api");
+  await clearSaved();  // the saved copies hold what only a signed-in owner may see
   state.signedInUntil = null;
   state.areas = null;
   renderAccount();
@@ -1384,7 +1420,7 @@ function ownSalesDetail() {
   return Object.keys(out).length ? out : null;
 }
 // capsule: the store art the sidebar already shows, by app id, for views that only hold app ids.
-const marketHelpers = () => ({ h, svgEl, chips, about, adminGet, adminSend, fmtNum, fmtDate, fmtDateTime, plural, copy, store, dataOverride: DATA_OVERRIDE, ownSales: ownSales(), ownSalesDetail: ownSalesDetail(),
+const marketHelpers = () => ({ h, svgEl, chips, about, adminGet, adminSend, saved: DATA_OVERRIDE || VIEW_AS ? null : saved, fmtNum, fmtDate, fmtDateTime, plural, copy, store, dataOverride: DATA_OVERRIDE, ownSales: ownSales(), ownSalesDetail: ownSalesDetail(),
   capsule: (appId) => [...(state.index?.games || []), ...researchGames()].find((g) => g.appId === Number(appId))?.capsule
     // Our own unreleased games have no capsule in the index yet - Deadstop had none, so every view
     // that shows store art showed a blank for the one game being readied. The site's own Steam data

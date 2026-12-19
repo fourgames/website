@@ -582,26 +582,38 @@ const progressText = ({ got, total }) => `${Math.min(99, Math.floor(got / total 
 const fixUp = (list) => { for (const c of list) { c.e ||= []; c.g ||= []; c.p ||= []; c.k ||= {}; } };
 
 // The YouTube creators and everything else first; the Twitch streamers, most of the bytes, after
-// (export.py writes them to a file of their own), so the page is usable while they come in.
+// (export.py writes them to a file of their own), so the page is usable while they come in. Both
+// through the browser's saved copies (C.saved, saved.js): the last list shows at once and the new
+// one replaces it when it's in.
+function useCreators(raw) {
+  // A copy of the top level: the saved copy is the server's file as it came.
+  const d = { ...raw, metaSet: new Set(raw.meta || []) };
+  fixUp(d.creators);
+  if (d.streamers) { fixUp(d.streamers); st.tw = { done: true }; }
+  else d.streamers = st.data?.streamers && twReady() ? st.data.streamers : [];
+  st.data = d;
+}
+
 async function load() {
   if (st.loading) return;
   st.loading = true;
   st.error = null;
   st.progress = null;
   try {
-    const res = C.dataOverride
-      ? await fetch(`${C.dataOverride}/creators.json`, { cache: "no-store" })
-      : await C.adminGet("creators", 600000);  // a slow line can need minutes
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    st.data = await readJson(res, (got, total) => {
-      st.progress = { got, total };
-      if (st.root && !st.data) st.root.firstChild && (st.root.firstChild.textContent = `Loading the creator list… ${progressText(st.progress)}`);
-    });
-    st.data.metaSet = new Set(st.data.meta || []);
-    fixUp(st.data.creators);
+    const fetchIt = async () => {
+      const res = C.dataOverride
+        ? await fetch(`${C.dataOverride}/creators.json`, { cache: "no-store" })
+        : await C.adminGet("creators", 600000);  // a slow line can need minutes
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return readJson(res, (got, total) => {
+        st.progress = { got, total };
+        if (st.root && !st.data) st.root.firstChild && (st.root.firstChild.textContent = `Loading the creator list… ${progressText(st.progress)}`);
+      });
+    };
+    const raw = C.saved ? await C.saved("admin:creators", fetchIt, { onFresh: (v) => { useCreators(v); creatorsTop(C); draw(); } }) : await fetchIt();
+    useCreators(raw);
     // An older export still has the streamers inside; a newer one leaves them for loadStreamers.
-    if (st.data.streamers) { fixUp(st.data.streamers); st.tw = { done: true }; }
-    else { st.data.streamers = []; loadStreamers(); }
+    if (!raw.streamers) loadStreamers();
   } catch (e) {
     if (e.signedOut) return;
     st.error = e.name === "TimeoutError" ? "The creator list took over 10 minutes to download; try again."
@@ -619,15 +631,21 @@ async function loadStreamers() {
   const tw = st.tw;
   const show = () => { tw.note.textContent = tw.error ? `Twitch streamers didn't load: ${tw.error}` : tw.total ? `Loading Twitch streamers… ${progressText(tw)}` : "Loading Twitch streamers…"; };
   show();
-  try {
-    const res = C.dataOverride
-      ? await fetch(`${C.dataOverride}/streamers.json`, { cache: "no-store" })
-      : await C.adminGet("creators?part=streamers", 900000);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await readJson(res, (got, total) => { tw.got = got; tw.total = total; show(); });
-    fixUp(data.streamers || []);
-    st.data.streamers = data.streamers || [];
+  const use = (data) => {
+    const list = data.streamers || [];
+    fixUp(list);
+    st.data.streamers = list;
     tw.done = true;
+  };
+  try {
+    const fetchIt = async () => {
+      const res = C.dataOverride
+        ? await fetch(`${C.dataOverride}/streamers.json`, { cache: "no-store" })
+        : await C.adminGet("creators?part=streamers", 900000);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return readJson(res, (got, total) => { tw.got = got; tw.total = total; show(); });
+    };
+    use(C.saved ? await C.saved("admin:streamers", fetchIt, { onFresh: (v) => { use(v); creatorsTop(C); draw(); } }) : await fetchIt());
   } catch (e) {
     if (e.signedOut) return;
     tw.error = e.name === "TimeoutError" ? "it took too long; open the Twitch tab to try again" : /not_built|404/.test(e.message) ? "not built yet (the server writes them after its next hourly run)" : e.message;

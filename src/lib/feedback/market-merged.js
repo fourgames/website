@@ -812,7 +812,12 @@ async function load(names) {
         const res = await fetch(`${C.dataOverride}/market/${n}.json`, { cache: "no-store", signal: AbortSignal.timeout(30000) });
         if (!res.ok) throw new Error(`${n}: HTTP ${res.status}`);
         st.files[n] = await res.json();
-      } else st.files[n] = await (await C.adminGet(`market/${n}`)).json();
+      } else {
+        // Through the browser's saved copies (saved.js): the last file shows at once, the new one
+        // replaces it when it's in.
+        const fetchIt = async () => (await C.adminGet(`market/${n}`, 180000)).json();
+        st.files[n] = C.saved ? await C.saved(`admin:market/${n}`, fetchIt, { onFresh: (v) => { st.files[n] = v; st.cache = {}; if (n === "overview") marketTop(C); draw(); } }) : await fetchIt();
+      }
       st.cache = {};
     } catch (e) {
       if (!e.signedOut) st.errors[n] = e.name === "TimeoutError" ? "The server didn't answer; try again." : /not_built|404/.test(e.message) ? "The market files aren't built yet: the server makes them once a day." : e.message;

@@ -482,8 +482,23 @@ export function fit(c, appid, weights, games, today = now(), look = null) {
 // match shows a low Fit but a high gshare). Look is how much of what they cover looks like this game
 // (2D here, 3D for a 3D one): the one number that reproduced the owner's own read of the list.
 export function cutByFit(rows, appid, f, data, today = now(), scored = new Map()) {
-  const look = lookSets(data), weights = gameWeights(data.games[appid], data.metaSet || new Set(data.meta || []));
-  for (const c of rows) scored.set(c.id, fit(c, appid, weights, data.games, today, look));
+  // fit() doesn't depend on the filters, so each creator's is worked out once per game (and hour,
+  // for its activity) and kept on the data: every chip and preset click used to score all 43,000
+  // again, the biggest part of a redraw.
+  const memoKey = `${appid}:${Math.floor(today / 3600)}`;
+  if (data._fitKey !== memoKey) { data._fitKey = memoKey; data._fit = new Map(); }
+  const memo = data._fit;
+  let look = null, weights = null;
+  for (const c of rows) {
+    let r = memo.get(c.id);
+    if (!r) {
+      look ??= lookSets(data);
+      weights ??= gameWeights(data.games[appid], data.metaSet || new Set(data.meta || []));
+      r = fit(c, appid, weights, data.games, today, look);
+      memo.set(c.id, r);
+    }
+    scored.set(c.id, r);
+  }
   const best = Math.max(...rows.map((c) => scored.get(c.id).genre), 1e-9);
   for (const c of rows) scored.get(c.id).gshare = scored.get(c.id).genre / best * 100;
   const [fitMin, fitMax] = stopRange(f.fit, FIT_STOPS);
@@ -723,9 +738,21 @@ function draw() {
   const gameId = st.f.game === "all" ? null : Number(st.f.game);
   const weights = gameId ? gameWeights(d.games[gameId], d.metaSet) : null;
 
-  // Summary cards.
-  const withEmail = all.filter((c) => c.e.length);
-  const bySource = (s) => all.filter((c) => c.e.some((e) => e[1] === s)).length;
+  // Summary cards: counts over the whole list, the same until the data changes, so worked out once.
+  d._counts ??= {};
+  const counts = d._counts[st.view] ??= (() => {
+    const bySource = {};
+    for (const c of all) for (const s of new Set(c.e.map((e) => e[1]))) bySource[s] = (bySource[s] || 0) + 1;
+    const langCount = {}, genreCount = {};
+    for (const c of all) {
+      const l = c.l || "?"; langCount[l] = (langCount[l] || 0) + 1;
+      for (const [t] of c.p.slice(0, 3)) genreCount[t] = (genreCount[t] || 0) + 1;
+    }
+    return { withEmail: all.filter((c) => c.e.length).length, bySource, own: all.filter((c) => c.own).length,
+      yt: all.filter((c) => c.yt).length, hidden: all.filter((c) => !c.e.length && c.b === 1).length,
+      active: all.filter((c) => activity(c, today) === "active").length, langCount, genreCount };
+  })();
+  const bySource = (s) => counts.bySource[s] || 0;
   const card = (label, value, sub, onclick) => h(onclick ? "button.cr-card.is-link" : "div.cr-card", onclick ? { type: "button", onclick } : null,
     h("div.cr-card-v", value), h("div.cr-card-l", label), sub ? h("div.cr-card-s", sub) : null);
   const setF = (patch) => { Object.assign(st.f, patch); st.shown = PAGE; draw(); };
@@ -780,11 +807,11 @@ function draw() {
     return [h("span.cr-flabel", title), h("div.cr-rangebox.cr-span", track, label)];
   }
   const cards = h("div.cr-cards",
-    card(tw ? "Streamers" : "Creators", num(all.length), `${num(all.filter((c) => c.own).length)} ${tw ? "streamed" : "made a video of"} our games`),
-    card("With an email", num(withEmail.length), tw ? `${num(bySource("description"))} description · ${num(bySource("youtube"))} from their YouTube` : `${num(bySource("description"))} description · ${num(bySource("links"))} links · ${num(bySource("video"))} videos · ${num(bySource("revealed"))} revealed`, () => setF({ email: "yes" })),
-    tw ? card("Also on YouTube", num(all.filter((c) => c.yt).length), "their YouTube channel is on our list")
-      : card("Hidden email only", num(all.filter((c) => !c.e.length && c.b === 1).length), "behind YouTube's captcha button", () => setF({ email: "hidden" })),
-    card("Active", num(all.filter((c) => activity(c, today) === "active").length), tw ? "streamed a searched game in 30 days" : "uploaded in the last 30 days", () => setF({ active: "active" })));
+    card(tw ? "Streamers" : "Creators", num(all.length), `${num(counts.own)} ${tw ? "streamed" : "made a video of"} our games`),
+    card("With an email", num(counts.withEmail), tw ? `${num(bySource("description"))} description · ${num(bySource("youtube"))} from their YouTube` : `${num(bySource("description"))} description · ${num(bySource("links"))} links · ${num(bySource("video"))} videos · ${num(bySource("revealed"))} revealed`, () => setF({ email: "yes" })),
+    tw ? card("Also on YouTube", num(counts.yt), "their YouTube channel is on our list")
+      : card("Hidden email only", num(counts.hidden), "behind YouTube's captcha button", () => setF({ email: "hidden" })),
+    card("Active", num(counts.active), tw ? "streamed a searched game in 30 days" : "uploaded in the last 30 days", () => setF({ active: "active" })));
 
   // Best for one of our games. Store titles run long - Deadstop's is 76 characters - so the chip is
   // the game's capsule and the name up to its colon, with the whole title as the tooltip and as what
@@ -798,8 +825,8 @@ function draw() {
       st.f.game, (v) => setF({ game: v, fit: v === "all" ? null : st.f.fit, look: v === "all" ? null : st.f.look, sort: v === "all" ? (st.f.sort === "fit" ? "best" : st.f.sort) : "fit" }), "Best creators for a game"));
 
   // Filters.
-  const langs = Object.entries(all.reduce((m, c) => { const l = c.l || "?"; m[l] = (m[l] || 0) + 1; return m; }, {})).sort((a, b) => b[1] - a[1]);
-  const genres = Object.entries(all.reduce((m, c) => { for (const [t] of c.p.slice(0, 3)) m[t] = (m[t] || 0) + 1; return m; }, {}))
+  const langs = Object.entries(counts.langCount).sort((a, b) => b[1] - a[1]);
+  const genres = Object.entries(counts.genreCount)
     .filter(([t]) => d.tags[t]).sort((a, b) => b[1] - a[1]).slice(0, 60);
   let fieldId = 0;
   const select = (label, value, options, key) => {
@@ -1426,7 +1453,16 @@ function addrCount(d) {
 // The address to use for this creator and how far it can be trusted (creators-trust.js). bestEmail
 // picks by grade and bounces; this prefers a surer address when the best-graded one is doubtful, so
 // a campaign uses the channel's own address where there is one at all.
+// Kept per creator on the data (the same for every redraw): checking every address on each click
+// was the second biggest part of a redraw.
 export function sureEmail(c, d) {
+  d._sure ??= new Map();
+  if (d._sure.has(c.id)) return d._sure.get(c.id);
+  const r = sureEmailOf(c, d);
+  d._sure.set(c.id, r);
+  return r;
+}
+function sureEmailOf(c, d) {
   const best = bestEmail(c);
   if (!best) return null;
   const n = addrCount(d);

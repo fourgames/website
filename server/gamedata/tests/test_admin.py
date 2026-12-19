@@ -1028,6 +1028,10 @@ def test_creators_file(tmp_path, monkeypatch):
         path.write_bytes(gzip.compress(b'{"creators":[]}'))
         response = await w.client.get("/gamedata/v1/admin/creators", headers=w.page(cookie))
         assert response.status == 200 and await response.json() == {"creators": []}
+        assert response.headers["X-Raw-Size"] == "15"
+        (tmp_path / "streamers.json.gz").write_bytes(gzip.compress(b'{"streamers":[1]}'))
+        response = await w.client.get("/gamedata/v1/admin/creators?part=streamers", headers=w.page(cookie))
+        assert response.status == 200 and await response.json() == {"streamers": [1]}
         response = await w.client.get("/gamedata/v1/admin/creators", headers=w.page())
         assert response.status == 401
     run(tmp_path, steps, **ADMIN)

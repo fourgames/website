@@ -2,7 +2,8 @@
 // (server/creators), with their emails and where each came from, how active they are, what kind of
 // channel they are, and, for one of our games, who fits it best.
 //
-// The data is one file, server/creators/export.py's creators.json.gz, read through the game-data
+// The data is two files, server/creators/export.py's creators.json.gz and streamers.json.gz (loaded
+// second, with progress), read through the game-data
 // server's admin API (signed in as the owner only; it holds creators' emails). Everything else is
 // worked out here in the browser:
 //   - Active: from the channel's newest 50 uploads (the collector reads them every 14 days): active = an
@@ -269,7 +270,7 @@ import { keysOpened, keysView } from "./keys.js";
 import { newsBadge } from "./news.js";
 
 let C = null;
-const st = { view: "creators", pf: { q: "", kind: "all", lang: "all", country: "all", reach: "all", email: "any" }, pshown: PAGE, data: null, error: null, loading: false, root: null, f: { q: "", email: "any", active: "all", subs: null, views: null, type: "all", lang: "all", genre: "all", game: "all", fit: null, look: null, sort: "best" }, shown: PAGE, open: new Set() };
+const st = { view: "creators", pf: { q: "", kind: "all", lang: "all", country: "all", reach: "all", email: "any" }, pshown: PAGE, data: null, error: null, loading: false, progress: null, tw: null, root: null, f: { q: "", email: "any", active: "all", subs: null, views: null, type: "all", lang: "all", genre: "all", game: "all", fit: null, look: null, sort: "best" }, shown: PAGE, open: new Set() };
 
 const now = () => Math.floor(Date.now() / 1000);
 const num = (n) => (n == null ? "–" : C.fmtNum(n));
@@ -555,22 +556,56 @@ export function filterCreators(list, f, data, today = now()) {
   });
 }
 
+// Reads a big JSON answer while showing how far it got: the server says the unpacked size in
+// X-Raw-Size (the browser unpacks the gzip as it reads), so done/total is a true fraction.
+async function readJson(res, onProgress) {
+  const total = Number(res.headers.get("X-Raw-Size")) || 0;
+  if (!res.body || !total) return res.json();
+  const reader = res.body.getReader();
+  const parts = [];
+  let got = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    onProgress(got, total);
+  }
+  const all = new Uint8Array(got);
+  let at = 0;
+  for (const p of parts) { all.set(p, at); at += p.length; }
+  return JSON.parse(new TextDecoder().decode(all));
+}
+
+const mb = (n) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
+const progressText = ({ got, total }) => `${Math.min(99, Math.floor(got / total * 100))}% (${mb(got)} of ${mb(total)} MB)`;
+const fixUp = (list) => { for (const c of list) { c.e ||= []; c.g ||= []; c.p ||= []; c.k ||= {}; } };
+
+// The YouTube creators and everything else first; the Twitch streamers, most of the bytes, after
+// (export.py writes them to a file of their own), so the page is usable while they come in.
 async function load() {
   if (st.loading) return;
   st.loading = true;
   st.error = null;
+  st.progress = null;
   try {
     const res = C.dataOverride
       ? await fetch(`${C.dataOverride}/creators.json`, { cache: "no-store" })
-      : await C.adminGet("creators", 600000);  // ~14 MB: over a minute on a slow line
+      : await C.adminGet("creators", 600000);  // a slow line can need minutes
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    st.data = await res.json();
+    st.data = await readJson(res, (got, total) => {
+      st.progress = { got, total };
+      if (st.root && !st.data) st.root.firstChild && (st.root.firstChild.textContent = `Loading the creator list… ${progressText(st.progress)}`);
+    });
     st.data.metaSet = new Set(st.data.meta || []);
-    st.data.streamers ||= [];
-    for (const c of [...st.data.creators, ...st.data.streamers]) { c.e ||= []; c.g ||= []; c.p ||= []; c.k ||= {}; }
+    fixUp(st.data.creators);
+    // An older export still has the streamers inside; a newer one leaves them for loadStreamers.
+    if (st.data.streamers) { fixUp(st.data.streamers); st.tw = { done: true }; }
+    else { st.data.streamers = []; loadStreamers(); }
   } catch (e) {
     if (e.signedOut) return;
-    st.error = e.name === "TimeoutError" ? "The creator list took over 10 minutes to download; try again." : /not_built|404/.test(e.message) ? "The creator list isn't built yet: the server writes it after its next hourly run." : `Couldn't load the creator list: ${e.message}`;
+    st.error = e.name === "TimeoutError" ? "The creator list took over 10 minutes to download; try again."
+      : /not_built|404/.test(e.message) ? "The creator list isn't built yet: the server writes it after its next hourly run." : `Couldn't load the creator list: ${e.message}`;
   } finally {
     st.loading = false;
   }
@@ -578,13 +613,41 @@ async function load() {
   draw();
 }
 
+async function loadStreamers() {
+  if (st.tw && !st.tw.error) return;
+  st.tw = { done: false, got: 0, total: 0, note: C.h("span.cr-muted.cr-twload") };
+  const tw = st.tw;
+  const show = () => { tw.note.textContent = tw.error ? `Twitch streamers didn't load: ${tw.error}` : tw.total ? `Loading Twitch streamers… ${progressText(tw)}` : "Loading Twitch streamers…"; };
+  show();
+  try {
+    const res = C.dataOverride
+      ? await fetch(`${C.dataOverride}/streamers.json`, { cache: "no-store" })
+      : await C.adminGet("creators?part=streamers", 900000);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await readJson(res, (got, total) => { tw.got = got; tw.total = total; show(); });
+    fixUp(data.streamers || []);
+    st.data.streamers = data.streamers || [];
+    tw.done = true;
+  } catch (e) {
+    if (e.signedOut) return;
+    tw.error = e.name === "TimeoutError" ? "it took too long; open the Twitch tab to try again" : /not_built|404/.test(e.message) ? "not built yet (the server writes them after its next hourly run)" : e.message;
+    show();
+  }
+  creatorsTop(C);
+  draw();
+}
+
+// True once the streamers are in; until then a view that needs them shows where loading is.
+const twReady = () => st.tw?.done;
+const twWait = () => C.h("div", C.h("p.empty", st.tw?.note || "Loading Twitch streamers…"), st.tw?.error ? C.h("button.btn", { onclick: () => loadStreamers() }, "Try again") : null);
+
 export function creatorsTop(ctx) {
   C = ctx;
   const set = (id, ...kids) => { const el = document.getElementById(id); if (el) el.replaceChildren(...kids); };
   const cap = document.getElementById("fb-capsule"); if (cap) cap.hidden = true;
   set("fb-title", "Creators");
   const d = st.data;
-  set("fb-updated", d ? `${C.plural(d.creators.length, "YouTube creator")} and ${C.plural((d.streamers || []).length, "Twitch streamer")} who covered the ${num(d.searched)} Steam games searched so far · updated ${C.fmtDateTime(d.generated)}` : "YouTube creators who make videos of Steam games, from the server's collector");
+  set("fb-updated", d ? `${C.plural(d.creators.length, "YouTube creator")} and ${twReady() ? C.plural(d.streamers.length, "Twitch streamer") : "the Twitch streamers"} who covered the ${num(d.searched)} Steam games searched so far · updated ${C.fmtDateTime(d.generated)}` : "YouTube creators who make videos of Steam games, from the server's collector");
   for (const id of ["fb-links", "fb-stats", "fb-expand"]) set(id);
 }
 
@@ -603,11 +666,11 @@ function draw() {
   const root = st.root;
   if (!root) return;
   if (!st.data) {
-    root.replaceChildren(h("p.empty", st.error || "Loading the creator list…"));
+    root.replaceChildren(h("p.empty", st.error || `Loading the creator list…${st.progress ? ` ${progressText(st.progress)}` : ""}`));
     return;
   }
   const d = st.data;
-  const switcher = h("div.cr-row.cr-switch", C.chips([["creators", `YouTube creators (${num(d.creators.length)})`], ["twitch", `Twitch streamers (${num(d.streamers.length)})`], ["press", `Press & trailers (${num((d.press || []).length)})`], ["outreach", "Outreach"], ["launch", "Launch checklist"], ["events", "Events & awards"], ["keys", "Keys"]],
+  const switcher = h("div.cr-row.cr-switch", C.chips([["creators", `YouTube creators (${num(d.creators.length)})`], ["twitch", twReady() ? `Twitch streamers (${num(d.streamers.length)})` : st.tw?.error ? "Twitch streamers (failed)" : "Twitch streamers (loading)"], ["press", `Press & trailers (${num((d.press || []).length)})`], ["outreach", "Outreach"], ["launch", "Launch checklist"], ["events", "Events & awards"], ["keys", "Keys"]],
     st.view, (v) => { if (v === "keys") keysOpened(); st.view = v; draw(); }, "Show"), newsBadge(C));
   if (st.view === "press") {
     root.replaceChildren(switcher, pressView(d));
@@ -632,6 +695,10 @@ function draw() {
   const today = now();
   // Twitch streamers come in the same shape as YouTube creators (export.py), so one view shows both.
   const tw = st.view === "twitch";
+  if (tw && !twReady()) {
+    root.replaceChildren(switcher, twWait());
+    return;
+  }
   const all = tw ? d.streamers : d.creators;
   const who = tw ? "streamer" : "creator";
   const ownGames = Object.entries(d.games).filter(([, g]) => g.own).map(([id, g]) => [Number(id), g]).sort((a, b) => a[1].n.localeCompare(b[1].n));
@@ -1388,6 +1455,8 @@ function formView(d, contacted) {
   const people = recipientsFor(d, f, contacted);
   const leftover = /\[[^\]]{3,}\]/.test(f.subject + f.body);
   const create = () => {
+    // A streamer campaign made before the Twitch streamers are in would leave most of them out.
+    if (f.audience === "streamers" && !twReady()) { ot.msg = "Wait for the Twitch streamers to finish loading (see the Twitch tab) first."; draw(); return; }
     if (leftover) { ot.msg = "Fill in the [bracketed] parts of the subject and message first."; draw(); return; }
     outreachSend("outreach", { appid: f.appid, game: f.game, label: f.label, audience: f.audience, from_name: f.from_name, from_email: f.from_email,
       subject: f.subject, body: f.body, daily_limit: f.daily_limit, gif: f.gif, unsub: f.unsub ? 1 : 0, recipients: people.map((p) => p.id),
@@ -1415,7 +1484,7 @@ function formView(d, contacted) {
     h("p.cr-muted", f.audience === "press"
       ? `${C.plural(people.length, "outlet")} with an email from the Press tab's current filters (country, language, kind, reach), not emailed before. Change the filters there to change who's in.`
       : f.audience === "streamers"
-        ? `The ${C.plural(people.length, "streamer")} who fit ${f.game} best (Twitch streamers, and YouTubers with a Twitch channel), with an email, not emailed before.`
+        ? !twReady() ? "The Twitch streamers are still loading, so only YouTubers with a Twitch channel are counted yet." : `The ${C.plural(people.length, "streamer")} who fit ${f.game} best (Twitch streamers, and YouTubers with a Twitch channel), with an email, not emailed before.`
         : `The ${C.plural(people.length, "creator")} who fit ${f.game} best, with an email, not emailed before. Change "How many" to pick more or fewer.`),
     h("div.cr-row", input("From name", "from_name"), input("From address", "from_email", { type: "email" }), input("Per day", "daily_limit", { type: "number", min: 1, max: 200, style: "max-width:6em" })),
     h("p.cr-muted", "The from address must be your Strato mailbox or one of its aliases (add a game address as an alias in Strato's mail settings first)."),

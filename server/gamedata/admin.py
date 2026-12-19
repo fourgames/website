@@ -26,7 +26,8 @@ request, GET included, must come from the site (Origin: SITE_ORIGIN); a PUT or P
   players' sessions, one session in the shape the replay viewer reads, and its "Copy for Claude".
 - GET /v1/admin/market/<name>: the Steam market files (overview, growth, games, godot, trends)
   that server/steamdata/market.py builds daily into MARKET_DIR, gzipped as they are on disk.
-- GET /v1/admin/creators: the creator list (server/creators/export.py, hourly), gzipped.
+- GET /v1/admin/creators: the creator list (server/creators/export.py, hourly), gzipped; ?part=streamers the
+  Twitch streamers. X-Raw-Size: its unpacked size, for the page's progress.
 - GET/POST /v1/admin/creator-skips: the creators ruled out per game (server/creators/skips.py).
 - GET /v1/admin/news: the fan mailing list's numbers (server/news writes stats.json), no addresses.
 - GET /v1/admin/keys: the key bot's stock per game (server/keybot's SQLite, read-only): how many
@@ -861,16 +862,22 @@ CREATORS_FILE = "/srv/fourgames/creators/export/creators.json.gz"
 
 
 async def creators(request: web.Request) -> web.Response:
+    """?part=streamers: the Twitch streamers, written to their own file beside it (export.py)."""
     require_admin(request)
     path = os.environ.get("CREATORS_FILE", "").strip() or CREATORS_FILE
+    if request.query.get("part") == "streamers":
+        path = os.path.join(os.path.dirname(path), "streamers.json.gz")
     try:
         with open(path, "rb") as f:
             body = await asyncio.to_thread(f.read)
     except FileNotFoundError:
         raise Refused(404, "not_built", "the creator list isn't built yet (creators.timer)") from None
+    # X-Raw-Size: the unpacked size (gzip's last 4 bytes), so the page can show how much is left -
+    # what it reads is unpacked, and Content-Length counts the packed bytes.
+    raw = int.from_bytes(body[-4:], "little") if len(body) >= 4 else 0
     # Creators' emails: never cached anywhere but this browser, and only briefly.
     return web.Response(body=body, content_type="application/json",
-                        headers={"Content-Encoding": "gzip", "Cache-Control": "private, max-age=60"})
+                        headers={"Content-Encoding": "gzip", "Cache-Control": "private, max-age=60", "X-Raw-Size": str(raw)})
 
 
 # The fan mailing list's numbers (server/news writes them after every change; this only reads).

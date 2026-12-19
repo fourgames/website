@@ -378,6 +378,9 @@ def test_export(tmp_path, steam_db, monkeypatch):
     monkeypatch.setenv("EXPORT_DIR", str(tmp_path / "out"))
     path = export.write(collector.config, store, NOW)
     data = json.loads(gz.open(path, "rt").read())
+    assert "streamers" not in data
+    tw = json.loads(gz.open(tmp_path / "out" / export.STREAMERS_NAME, "rt").read())
+    assert tw["generated"] == data["generated"] and isinstance(tw["streamers"], list)
     by = {c["id"]: c for c in data["creators"]}
     assert set(by) == {"UCa", "UCb"} and data["searched"] == 4
     q = data["quota"]

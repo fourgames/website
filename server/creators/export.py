@@ -3,7 +3,8 @@ signed in as the owner only): every channel with its numbers, emails and where t
 games it covered, a category and its genre profile from those games' Steam tags.
 
 Written after every hourly run, gzipped: /srv/fourgames/creators/export/creators.json.gz
-(EXPORT_DIR in creators.env). `python -m creators.export` writes it now.
+(EXPORT_DIR in creators.env), with "streamers" split off into streamers.json.gz beside it
+({generated, streamers}), which the page loads second. `python -m creators.export` writes it now.
 
 Per creator (short keys, the file grows to thousands): id, t title, h handle, s subscribers, n videos
 on the channel, c country, l language (what most of their videos are in; the channel's setting when
@@ -62,6 +63,7 @@ from .score import (LONG_VIDEO, LOOK_TAGS, META_TAGS, SETTLED_DAYS, TOP_TAGS, ge
 from . import quality, twitch as twitch_mod
 
 DEFAULT_DIR = "/srv/fourgames/creators/export"
+STREAMERS_NAME = "streamers.json.gz"
 # A game this small (reviews) counts as a small game: their videos of those say how our games may do.
 SMALL_GAME = 5000
 # The fake-audience flag: a channel this big (typical views) whose long videos get fewer likes and
@@ -284,7 +286,14 @@ def write(config: Config, store: Store, now: float | None = None) -> str:
                  now or time.time(), config.daily_units)
     folder = os.environ.get("EXPORT_DIR", "").strip() or DEFAULT_DIR
     os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, "creators.json.gz")
+    # The Twitch streamers go in a file of their own: they are most of the bytes (127,000 of them
+    # were 52 of 71 MB), and the page shows the YouTube creators first, so it reads them after.
+    streamers = data.pop("streamers")
+    dump(os.path.join(folder, STREAMERS_NAME), {"generated": data["generated"], "streamers": streamers})
+    return dump(os.path.join(folder, "creators.json.gz"), data)
+
+
+def dump(path: str, data: dict) -> str:
     tmp = path + ".tmp"
     with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=6) as f:
         json.dump(data, f, ensure_ascii=False, separators=(",", ":"))

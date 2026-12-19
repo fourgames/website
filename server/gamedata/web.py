@@ -90,7 +90,7 @@ PLAYER_PATHS = frozenset({"/v1/me", "/v1/me/optout", "/v1/me/export", "/v1/me/an
 # The owner's routes (admin.py): the same CORS, and GitHub's headers the dashboard reads.
 ADMIN_PREFIX = "/v1/admin/"
 ADMIN_EXPOSED = ("ETag, Last-Modified, Link, Retry-After, X-RateLimit-Limit, X-RateLimit-Remaining, "
-                 "X-RateLimit-Reset, X-RateLimit-Used, X-RateLimit-Resource")
+                 "X-RateLimit-Reset, X-RateLimit-Used, X-RateLimit-Resource, X-Raw-Size")
 
 
 class Limits:

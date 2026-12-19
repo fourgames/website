@@ -3,7 +3,10 @@
 // home can be slow (a 5 MB file took half a minute), and most opens would otherwise wait on
 // files that haven't changed.
 //
-// saved(key, fetch, { version, onFresh }):
+// saved(key, fetchText, { version, onFresh }): fetchText gives the file as text, the value is that
+// text parsed. The copy is kept as the text, not the parsed object: storing an object makes the
+// browser copy all of it on the page's own thread there and then (the 127,000 Twitch streamers
+// froze the page for a moment each time), while text is copied whole and cheaply.
 //   - read this page visit already (and under MEM_MS old): that, no network;
 //   - a saved copy of the same version (a data commit's files never change): that, no network;
 //   - an older saved copy: returned at once, and the file fetched behind it; onFresh(value) gets
@@ -45,8 +48,7 @@ async function tx(mode, fn) {
   });
 }
 const read = (key) => tx("readonly", (s) => s.get(key));
-// put() copies the value there and then, so the caller may change it afterwards (getGame joins
-// parts into its file, the creators page adds defaults); hence no await before it.
+// Only text is stored, so the caller may change the parsed value freely afterwards.
 function write(key, entry) {
   try { opened?.transaction(STORE, "readwrite").objectStore(STORE).put(entry, key); } catch {}
 }
@@ -74,16 +76,20 @@ function showNote() {
 export async function saved(key, fetcher, { version = null, onFresh = null, onlySaved = false } = {}) {
   const m = mem.get(key);
   if (m && (version == null ? Date.now() - m.at < MEM_MS : m.version === version)) return m.value;
-  const entry = await read(key);
+  let entry = await read(key);
+  if (typeof entry?.text !== "string") entry = null;  // a copy kept the older way: as good as none
+  let parsed;
+  try { parsed = entry && JSON.parse(entry.text); } catch { entry = null; }
   if (entry && version != null && entry.version === version) {
-    mem.set(key, entry);
-    return entry.value;
+    mem.set(key, { at: entry.at, version, value: parsed });
+    return parsed;
   }
   const get = async () => {
-    const [value] = await Promise.all([fetcher(), db()]);
-    const e = { at: Date.now(), version, value };
-    mem.set(key, e);
-    write(key, e);
+    const [text] = await Promise.all([fetcher(), db()]);
+    const value = JSON.parse(text);
+    const at = Date.now();
+    mem.set(key, { at, version, value });
+    write(key, { at, version, text });
     return value;
   };
   if (!entry) {
@@ -96,7 +102,7 @@ export async function saved(key, fetcher, { version = null, onFresh = null, only
     behind.set(key, p);
     showNote();
   }
-  return entry.value;
+  return parsed;
 }
 
 // How old a saved copy is, for a page that says so (null: none).

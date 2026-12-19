@@ -126,7 +126,7 @@ async function copy(text, button) {
 // copy of the data, nor while viewing as a team member (their view isn't the owner's).
 function getJson(path) {
   if (DATA_OVERRIDE || VIEW_AS) return fetchJson(path);
-  return saved(`gh:${path}`, () => fetchJson(path), { version: DATA === "main" ? null : DATA, onFresh: freshLater, onlySaved: savedOnly })
+  return saved(`gh:${path}`, () => fetchText(path), { version: DATA === "main" ? null : DATA, onFresh: freshLater, onlySaved: savedOnly })
     .catch((e) => { if (e.notSaved) missedSaved = true; throw e; });
 }
 
@@ -162,10 +162,13 @@ async function applyFresh() {
 }
 
 async function fetchJson(path) {
+  return JSON.parse(await fetchText(path));
+}
+async function fetchText(path) {
   if (DATA_OVERRIDE) {
     const res = await fetch(`${DATA_OVERRIDE}/${path}`, { cache: "no-store", signal: AbortSignal.timeout(20000) });
     if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
-    return res.json();
+    return res.text();
   }
   // A commit's files never change, so the browser may keep them; "main" is always asked again.
   const cache = DATA === "main" ? "no-store" : "default";
@@ -176,10 +179,10 @@ async function fetchJson(path) {
   // A file under 1 MB comes with the answer. A bigger one (a research game's can be 30 MB) is read
   // from its download link, which carries a short-lived key and comes compressed (the API's own
   // copy doesn't: about 7 times the bytes).
-  if (file.content) return JSON.parse(b64.decode(file.content));
+  if (file.content) return b64.decode(file.content);
   const res = await fetch(file.download_url, { cache, signal: AbortSignal.timeout(120000) });
   if (!res.ok) throw Object.assign(new Error(`${path}: HTTP ${res.status}`), { status: res.status });
-  return res.json();
+  return res.text();
 }
 
 // A game's file, its posts joined back from games/<appid>/<n>.json when there are too many for one
@@ -819,7 +822,14 @@ const LOCKED = {
   wrongSite: "The game-data server only answers the dashboard on fourgames.se/fb-dash.",
   unreachable: "The game-data server (api.fourgames.se) can't be reached, so the dashboard can't tell who you are. Try again in a minute.",
 };
+// Back from Status to the main view box, for a view that writes into it before render() runs.
+function showView() {
+  document.getElementById("fb-view").hidden = false;
+  const up = document.getElementById("fb-uptime");
+  if (up) up.hidden = true;
+}
 function locked(reason) {
+  showView();
   document.getElementById("fb-title").textContent = "Locked";
   document.getElementById("fb-updated").textContent = "";
   for (const id of ["fb-stats", "fb-links", "fb-expand"]) document.getElementById(id)?.replaceChildren();
@@ -1388,6 +1398,7 @@ async function pickGame(appId) {
     // one's header up, and drop it if another game was picked meanwhile.
     document.getElementById("fb-title").textContent = meta.name || "";
     document.getElementById("fb-stats").replaceChildren();
+    showView();
     document.getElementById("fb-view").replaceChildren(h("p.empty", `Loading ${meta.name || "the game"}…${meta.research ? " (a research game has every post, so this can take a few seconds)" : ""}`));
     try {
       const data = await getGame(appId);
@@ -1423,6 +1434,7 @@ function pickUptime() {
 // Market: all of Steam, from the server's collector (server/steamdata); its own file,
 // market-merged.js, loaded the first time it opens.
 let marketModule = null;
+let marketEl = null;  // the Market page once built (render)
 async function loadMarketModule() {
   marketModule ??= await import("./market-merged.js");
 }
@@ -1749,6 +1761,11 @@ function render() {
   // On All games (and Game data) the views are one game's, so they're hidden.
   document.querySelector(".fb .side-views").hidden = state.home || state.gameData || state.uptime || state.market || state.creators;
   document.getElementById("fb-nav-top").hidden = state.home || state.gameData || state.uptime || state.market || state.creators;
+  // Status lives in a box of its own beside the view, hidden rather than taken out when you leave:
+  // an iframe taken out of the page loads its whole site again when it's put back, so every visit
+  // to Status started all its checks over.
+  document.getElementById("fb-view").hidden = !!state.uptime;
+  document.getElementById("fb-uptime").hidden = !state.uptime;
   if (state.creators) {
     creatorsModule.creatorsTop(marketHelpers());
     setHash();
@@ -1760,17 +1777,19 @@ function render() {
     marketModule.marketTop(marketHelpers());
     setHash();
     // Kept while it's open, so a refresh of the feedback data doesn't reset its filters or scroll.
+    // And kept after you leave too: building it again took a fifth of a second each visit, and the
+    // same element put back shows the tab, filters and scroll you left it on.
     if (!document.querySelector("#fb-view [data-market]")) {
-      const view = h("div", { "data-market": "merged" }, marketModule.marketView(marketHelpers()));
-      document.getElementById("fb-view").replaceChildren(view);
+      marketEl ??= h("div", { "data-market": "merged" }, marketModule.marketView(marketHelpers()));
+      document.getElementById("fb-view").replaceChildren(marketEl);
     }
     return;
   }
   if (state.uptime) {
     renderUptimeTop();
     setHash();
-    // Kept while it's open, so going back to it doesn't start its checks over.
-    if (!document.querySelector("#fb-view .uptime-frame")) document.getElementById("fb-view").replaceChildren(uptimeView());
+    const box = document.getElementById("fb-uptime");
+    if (!box.firstChild) box.append(uptimeView());
     return;
   }
   if (state.gameData) {
@@ -3322,6 +3341,7 @@ async function pickHome(sales) {
   state.market = false;
   state.creators = false;
   state.game = null;
+  showView();
   document.getElementById("fb-view").replaceChildren(h("p.empty", "Loading…"));
   await Promise.all(state.index.games.filter((g) => !state.games[g.appId])
     .map((g) => getGame(g.appId).then((data) => { state.games[g.appId] = data; }).catch(() => {})));
@@ -4511,6 +4531,7 @@ const SHELL = `
     <div id="fb-expand"></div>
     <nav class="nav-top" id="fb-nav-top" aria-label="Views"></nav>
     <div id="fb-view"></div>
+    <div id="fb-uptime" hidden></div>
   </div>
 </div>
 <div class="toast" id="fb-toast" role="status"></div>`;

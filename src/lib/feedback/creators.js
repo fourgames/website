@@ -571,11 +571,11 @@ export function filterCreators(list, f, data, today = now()) {
   });
 }
 
-// Reads a big JSON answer while showing how far it got: the server says the unpacked size in
+// Reads a big answer as text while showing how far it got: the server says the unpacked size in
 // X-Raw-Size (the browser unpacks the gzip as it reads), so done/total is a true fraction.
-async function readJson(res, onProgress) {
+async function readText(res, onProgress) {
   const total = Number(res.headers.get("X-Raw-Size")) || 0;
-  if (!res.body || !total) return res.json();
+  if (!res.body || !total) return res.text();
   const reader = res.body.getReader();
   const parts = [];
   let got = 0;
@@ -589,7 +589,7 @@ async function readJson(res, onProgress) {
   const all = new Uint8Array(got);
   let at = 0;
   for (const p of parts) { all.set(p, at); at += p.length; }
-  return JSON.parse(new TextDecoder().decode(all));
+  return new TextDecoder().decode(all);
 }
 
 const mb = (n) => (n / 1e6).toFixed(n < 1e7 ? 1 : 0);
@@ -620,12 +620,12 @@ async function load() {
         ? await fetch(`${C.dataOverride}/creators.json`, { cache: "no-store" })
         : await C.adminGet("creators", 600000);  // a slow line can need minutes
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return readJson(res, (got, total) => {
+      return readText(res, (got, total) => {
         st.progress = { got, total };
         if (st.root && !st.data) st.root.firstChild && (st.root.firstChild.textContent = `Loading the creator list… ${progressText(st.progress)}`);
       });
     };
-    const raw = C.saved ? await C.saved("admin:creators", fetchIt, { onFresh: (v) => { useCreators(v); creatorsTop(C); draw(); } }) : await fetchIt();
+    const raw = C.saved ? await C.saved("admin:creators", fetchIt, { onFresh: (v) => { useCreators(v); creatorsTop(C); draw(); } }) : JSON.parse(await fetchIt());
     useCreators(raw);
     // An older export still has the streamers inside; a newer one leaves them for loadStreamers.
     if (!raw.streamers) loadStreamers();
@@ -658,9 +658,9 @@ async function loadStreamers() {
         ? await fetch(`${C.dataOverride}/streamers.json`, { cache: "no-store" })
         : await C.adminGet("creators?part=streamers", 900000);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return readJson(res, (got, total) => { tw.got = got; tw.total = total; show(); });
+      return readText(res, (got, total) => { tw.got = got; tw.total = total; show(); });
     };
-    use(C.saved ? await C.saved("admin:streamers", fetchIt, { onFresh: (v) => { use(v); creatorsTop(C); draw(); } }) : await fetchIt());
+    use(C.saved ? await C.saved("admin:streamers", fetchIt, { onFresh: (v) => { use(v); creatorsTop(C); draw(); } }) : JSON.parse(await fetchIt()));
   } catch (e) {
     if (e.signedOut) return;
     tw.error = e.name === "TimeoutError" ? "it took too long; open the Twitch tab to try again" : /not_built|404/.test(e.message) ? "not built yet (the server writes them after its next hourly run)" : e.message;

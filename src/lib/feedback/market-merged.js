@@ -815,8 +815,8 @@ async function load(names) {
       } else {
         // Through the browser's saved copies (saved.js): the last file shows at once, the new one
         // replaces it when it's in.
-        const fetchIt = async () => (await C.adminGet(`market/${n}`, 180000)).json();
-        st.files[n] = C.saved ? await C.saved(`admin:market/${n}`, fetchIt, { onFresh: (v) => { st.files[n] = v; st.cache = {}; if (n === "overview") marketTop(C); draw(); } }) : await fetchIt();
+        const fetchIt = async () => (await C.adminGet(`market/${n}`, 180000)).text();
+        st.files[n] = C.saved ? await C.saved(`admin:market/${n}`, fetchIt, { onFresh: (v) => { st.files[n] = v; st.cache = {}; if (n === "overview") marketTop(C); draw(); } }) : JSON.parse(await fetchIt());
       }
       st.cache = {};
     } catch (e) {

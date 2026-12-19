@@ -95,6 +95,19 @@
 	letter-spacing: 0.06em;
 	padding: 0.75rem 0.5rem 0.375rem;
 }
+/* Past research: paused games, folded under their own heading below the active ones. */
+.fb .side-past {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+}
+.fb .side-past > summary {
+	cursor: pointer;
+	list-style-position: inside;
+}
+.fb .side-past > summary:hover {
+	color: inherit;
+}
 .fb .fb-main {
 	min-width: 0;
 }

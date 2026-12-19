@@ -1307,7 +1307,7 @@ function researchStatus(g) {
 const RESEARCH_PER_MONTH = 200;
 
 function researchState(g) {
-  if (g.paused) return g.pending ? `paused · ${fmtNum(g.pending)} posts not sorted` : "paused";
+  if (g.paused) return g.pending ? `past research · ${fmtNum(g.pending)} posts not sorted` : "past research";
   if (g.added && !g.status) return "added: read on the next run (within 5 min)";
   if (g.capped) return `stopped at the Claude cap · ${fmtNum(g.pending)} posts not sorted`;
   if (g.pending) return `sorting: ${fmtNum(g.pending)} posts to go${g.sorting ? ` · ${fmtNum(g.sorting)} with Claude now` : ""}`;
@@ -1361,11 +1361,16 @@ function renderGames() {
     h("span.g-thumb.g-all", "YT"), h("span.g-name", "Creators", h("span.g-sub", "YouTubers who play games like ours, with emails")));
   const researchItem = (g) => h("button.g-item", { type: "button", title: g.name, "aria-current": String(!state.home && state.game?.appId === g.appId), onclick: () => pickGame(g.appId) },
     g.capsule ? h("img.g-thumb", { src: g.capsule, alt: "", loading: "lazy" }) : h("span.g-thumb"),
-    h("span.g-name", g.name, h("span.g-sub", researchStatus(g))));
+    h("span.g-name", g.name, h("span.g-sub", g.paused ? pastSub(g) : researchStatus(g))));
+  // Under "Past research" the heading already says so: the studio and how recent its posts are.
+  const pastSub = (g) => [g.group, g.lastPost ? `last player post ${ago(g.lastPost)}` : null].filter(Boolean).join(" · ") || "not collected now";
   // Adding a research game is a save every game shares: not for someone limited to some games.
   const add = () => state.allowedGames != null || !can("edit") || VIEW_AS ? null : h("button.g-item.g-add", { type: "button", onclick: askResearch }, h("span.g-thumb.g-all", "+"), h("span.g-name", "Add a research game", h("span.g-sub", "another studio's game, to learn from")));
-  // Ungrouped research games under "Research", then each group under its own heading.
-  const groups = [...new Set(research.map((g) => g.group))].sort((a, b) => (a || "").localeCompare(b || ""));
+  // Active research: ungrouped games under "Research", then each group under its own heading.
+  // Past research (paused: no longer collected) folds away under its own heading below.
+  const active = research.filter((g) => !g.paused), past = research.filter((g) => g.paused);
+  const groups = [...new Set(active.map((g) => g.group))].sort((a, b) => (a || "").localeCompare(b || ""));
+  const pastOpen = past.some((g) => !state.home && state.game?.appId === g.appId);
   // Status and Market aren't about one of your games, so they get their own card above the games.
   const mkt = can("market") ? market() : null, crs = can("creators") ? creators() : null, dat = can("gamedata") ? data() : null;
   const up = can("status") ? uptime() : null;
@@ -1378,10 +1383,11 @@ function renderGames() {
   document.getElementById("fb-games-side").hidden = !anyGames;
   // Research games go in their own card at the bottom, under the views.
   document.getElementById("fb-research-side").replaceChildren(
-    ...groups.flatMap((name) => [h("div.side-label", name ? `Research · ${name}` : "Research"), ...research.filter((g) => g.group === name).map(researchItem)]),
-    ...[add()].filter(Boolean));
+    ...groups.flatMap((name) => [h("div.side-label", name ? `Research · ${name}` : "Research"), ...active.filter((g) => g.group === name).map(researchItem)]),
+    ...[!active.length && past.length ? h("div.side-label", "Research") : null, add(), past.length ? h("details.side-past", pastOpen ? { open: true } : null,
+      h("summary.side-label", `Past research (${past.length})`), ...past.map(researchItem)) : null].filter(Boolean));
   document.getElementById("fb-research-side").hidden = !document.getElementById("fb-research-side").childNodes.length;
-  document.getElementById("fb-games-strip").replaceChildren(...[can("status") ? uptime() : null, can("market") ? market() : null, can("creators") ? creators() : null, anyGames ? home() : null, anyGames && can("gamedata") ? data() : null, ...games.map(item), ...research.map(researchItem), add()].filter(Boolean));
+  document.getElementById("fb-games-strip").replaceChildren(...[can("status") ? uptime() : null, can("market") ? market() : null, can("creators") ? creators() : null, anyGames ? home() : null, anyGames && can("gamedata") ? data() : null, ...games.map(item), ...active.map(researchItem), add(), ...past.map(researchItem)].filter(Boolean));
 }
 
 async function pickGame(appId) {
@@ -1547,7 +1553,7 @@ function renderHeader() {
   const release = (g.releases || []).filter((r) => r.version).at(-1) || (g.releases || []).at(-1);
   document.getElementById("fb-updated").replaceChildren(...[
     meta.research ? h("div", `By ${(meta.details?.developers || []).join(", ") || "another studio"} · ${researchStatus(meta)} · `,
-      h("button.linkish", { type: "button", onclick: () => setResearch(meta.appId, { paused: !state.research?.[meta.appId]?.paused }, `${meta.name} ${state.research?.[meta.appId]?.paused ? "resumed: read on the next run" : "paused: no more Claude use until you resume it"}`) }, state.research?.[meta.appId]?.paused ? "Resume" : "Pause"),
+      h("button.linkish", { type: "button", onclick: () => setResearch(meta.appId, { paused: !state.research?.[meta.appId]?.paused }, `${meta.name} ${state.research?.[meta.appId]?.paused ? "is active again: read on the next run" : "moved to past research: no more Claude use until you make it active"}`) }, state.research?.[meta.appId]?.paused ? "Make active" : "Move to past"),
       " · ",
       h("button.linkish", { type: "button", onclick: () => confirm(`Stop collecting ${meta.name}? What's collected stays in the repo.`) && setResearch(meta.appId, null, `${meta.name} removed`) }, "Remove")) : null,
     release ? `Latest update ${release.version ? "v" + release.version : release.name}, ${ago(release.time)}` : null,

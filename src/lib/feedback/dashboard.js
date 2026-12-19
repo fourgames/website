@@ -1553,7 +1553,8 @@ function renderHeader() {
   const release = (g.releases || []).filter((r) => r.version).at(-1) || (g.releases || []).at(-1);
   document.getElementById("fb-updated").replaceChildren(...[
     meta.research ? h("div", `By ${(meta.details?.developers || []).join(", ") || "another studio"} · ${researchStatus(meta)} · `,
-      h("button.linkish", { type: "button", onclick: () => setResearch(meta.appId, { paused: !state.research?.[meta.appId]?.paused }, `${meta.name} ${state.research?.[meta.appId]?.paused ? "is active again: read on the next run" : "moved to past research: no more Claude use until you make it active"}`) }, state.research?.[meta.appId]?.paused ? "Make active" : "Move to past"),
+      h("button.linkish", { type: "button", onclick: () => setResearch(meta.appId, { paused: !state.research?.[meta.appId]?.paused }, `${meta.name} ${state.research?.[meta.appId]?.paused ? "research resumed: read on the next run" : "moved to past research: no more Claude credit used until you resume it"}`) }, state.research?.[meta.appId]?.paused ? "Resume research" : "Stop researching"),
+      state.research?.[meta.appId]?.paused ? " (uses Claude credit again)" : " (uses no more Claude credit)",
       " · ",
       h("button.linkish", { type: "button", onclick: () => confirm(`Stop collecting ${meta.name}? What's collected stays in the repo.`) && setResearch(meta.appId, null, `${meta.name} removed`) }, "Remove")) : null,
     release ? `Latest update ${release.version ? "v" + release.version : release.name}, ${ago(release.time)}` : null,

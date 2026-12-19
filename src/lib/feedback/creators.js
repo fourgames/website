@@ -562,7 +562,7 @@ async function load() {
   try {
     const res = C.dataOverride
       ? await fetch(`${C.dataOverride}/creators.json`, { cache: "no-store" })
-      : await C.adminGet("creators");
+      : await C.adminGet("creators", 600000);  // ~14 MB: over a minute on a slow line
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     st.data = await res.json();
     st.data.metaSet = new Set(st.data.meta || []);
@@ -570,7 +570,7 @@ async function load() {
     for (const c of [...st.data.creators, ...st.data.streamers]) { c.e ||= []; c.g ||= []; c.p ||= []; c.k ||= {}; }
   } catch (e) {
     if (e.signedOut) return;
-    st.error = /not_built|404/.test(e.message) ? "The creator list isn't built yet: the server writes it after its next hourly run." : `Couldn't load the creator list: ${e.message}`;
+    st.error = e.name === "TimeoutError" ? "The creator list took over 10 minutes to download; try again." : /not_built|404/.test(e.message) ? "The creator list isn't built yet: the server writes it after its next hourly run." : `Couldn't load the creator list: ${e.message}`;
   } finally {
     st.loading = false;
   }

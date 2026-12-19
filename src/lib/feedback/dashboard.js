@@ -4085,8 +4085,10 @@ function reviewsChart(start, end, releases) {
 const gd = { app: "all", test: "all", list: null, next: null, apps: [], error: null, loading: false, picked: null, session: null, text: null, detailError: null };
 
 // One of the owner's endpoints. A sign-in that ran out (or isn't the owner's) shows the sign-in.
-async function adminGet(path) {
-  const res = await fetch(`${ADMIN}/${path}`, { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(30000), headers: asHeaders() });
+// timeout: how long to wait for the whole answer. Big files (the creator list) need far more than 30 s
+// on a slow line.
+async function adminGet(path, timeout = 30000) {
+  const res = await fetch(`${ADMIN}/${path}`, { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(timeout), headers: asHeaders() });
   if ((res.status === 401 || res.status === 403) && !(await notAllowed(res))) {
     gd.list = null;
     locked(res.status === 401 ? "expired" : "notAdmin");

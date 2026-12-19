@@ -8,7 +8,7 @@
 //   - a saved copy of the same version (a data commit's files never change): that, no network;
 //   - an older saved copy: returned at once, and the file fetched behind it; onFresh(value) gets
 //     the new one, and the "Updating…" note shows meanwhile;
-//   - nothing saved: fetched and waited for, as before.
+//   - nothing saved: fetched and waited for, as before (with onlySaved: an error instead).
 // The copies live in IndexedDB (only in this browser, cleared on Sign out). They include the
 // creator list's emails, which the owner chose for speed (2026-12-19).
 
@@ -71,7 +71,7 @@ function showNote() {
   note.textContent = `Showing your saved copy · updating ${behind.size === 1 ? "1 file" : `${behind.size} files`}…`;
 }
 
-export async function saved(key, fetcher, { version = null, onFresh = null } = {}) {
+export async function saved(key, fetcher, { version = null, onFresh = null, onlySaved = false } = {}) {
   const m = mem.get(key);
   if (m && (version == null ? Date.now() - m.at < MEM_MS : m.version === version)) return m.value;
   const entry = await read(key);
@@ -86,7 +86,11 @@ export async function saved(key, fetcher, { version = null, onFresh = null } = {
     write(key, e);
     return value;
   };
-  if (!entry) return get();
+  if (!entry) {
+    // onlySaved: a quick first draw that mustn't wait on the network; the caller treats it as missing.
+    if (onlySaved) throw Object.assign(new Error(`${key}: not saved`), { notSaved: true });
+    return get();
+  }
   if (!behind.has(key)) {
     const p = get().then((value) => { onFresh?.(value); }, () => {}).finally(() => { behind.delete(key); showNote(); });
     behind.set(key, p);

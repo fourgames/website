@@ -11,7 +11,7 @@ import STEAM_DATA from "@/data/generated/steam.json";
 import CSS from "./dashboard.css?inline";
 import { SITE } from "@/data/site.js";
 import { videoImpact, videoImpactCard } from "./video-impact.js";
-import { saved, clearSaved } from "./saved.js";
+import { saved, savedAt, clearSaved } from "./saved.js";
 
 // The data is read from its newest commit (see dataBase), so a file never mixes two runs; "main" only
 // when GitHub's API can't say which commit that is.
@@ -126,8 +126,14 @@ async function copy(text, button) {
 // copy of the data, nor while viewing as a team member (their view isn't the owner's).
 function getJson(path) {
   if (DATA_OVERRIDE || VIEW_AS) return fetchJson(path);
-  return saved(`gh:${path}`, () => fetchJson(path), { version: DATA === "main" ? null : DATA, onFresh: freshLater });
+  return saved(`gh:${path}`, () => fetchJson(path), { version: DATA === "main" ? null : DATA, onFresh: freshLater, onlySaved: savedOnly })
+    .catch((e) => { if (e.notSaved) missedSaved = true; throw e; });
 }
+
+// quickStart's first draw: only what's saved, nothing waited for (a file never saved, like one
+// that doesn't exist yet, counts as missing until refresh).
+let savedOnly = false;
+let missedSaved = false;  // and one wasn't, so init reads them properly after the sign-in check
 
 // New files came in behind saved copies: put them in place and redraw once they've all landed
 // (they come in close together), keeping the reader's place; not while they type in a search box.
@@ -339,6 +345,8 @@ async function whoAmI() {
     if (res.ok) {
       state.signedInUntil = body.until || null;
       state.isOwner = !!body.owner;
+      // Lets the next visit draw from the saved copies before asking again (quickStart).
+      if (!VIEW_AS) body.owner ? store.set("owner", "1") : store.del("owner");
       state.areas = body.areas || [];
       state.allowedGames = body.games ?? null;
       state.preview = body.preview || null;
@@ -369,6 +377,7 @@ async function signOut() {
     await fetch(`${GAMEDATA}/auth/signout`, { method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: "{}", signal: AbortSignal.timeout(10000) });
   } catch {}
   store.del("api");
+  store.del("owner");
   await clearSaved();  // the saved copies hold what only a signed-in owner may see
   state.signedInUntil = null;
   state.areas = null;
@@ -825,15 +834,56 @@ function locked(reason) {
     h("p.gd-note", "Signing in goes through Steam and the game-data server (api.fourgames.se), which reads and saves the feedback on GitHub with its own token and keeps the players' game data. All this browser keeps is the server's sign-in cookie, for 30 days.")));
 }
 
+// Draws the page at once from this browser's saved copies (saved.js) of the data commit it showed
+// last, before the sign-in check and GitHub's newest commit, which each take a round trip or
+// more. Only for the owner who was signed in here last time (signing out clears the copies and
+// the mark); init then checks the sign-in as always and locks the page if it fails, and refresh()
+// brings in a newer commit. False when there's nothing saved to draw from.
+async function quickStart() {
+  if (DATA_OVERRIDE || VIEW_AS || !store.get("owner")) return false;
+  let api = null;
+  try { api = JSON.parse(store.get("api")); } catch {}
+  if (!api?.sha || !(await savedAt("gh:index.json"))) return false;
+  applyApi(api);
+  savedOnly = true;
+  try {
+    state.index = await getIndex();
+    await loadCleared();
+    await loadSales();
+  } catch { return false; } finally { savedOnly = false; }
+  // A game opened from here may still need its file fetched: that's an ordinary load.
+  renderStatus();
+  showStart();
+  return true;
+}
+
 async function init() {
   // The GitHub token this page used to keep (before the Steam sign-in): gone for good.
   store.del("token");
   const result = signInResult();
+  const quick = !result && await quickStart();
   // Nothing is shown without the owner's sign-in.
   if (!DATA_OVERRIDE) {
     const who = await whoAmI();
-    if (who !== "admin") return locked(who === "signedOut" && result ? result : who);
+    // Can't reach the server (offline, a blip): the saved copy already on screen stays, it's this
+    // browser's own. A real answer that you're not signed in locks the page and clears the copies.
+    if (quick && who === "unreachable") return toast("Can't reach the server: showing your saved copy");
+    if (who !== "admin") {
+      if (quick) await clearSaved();
+      return locked(who === "signedOut" && result ? result : who);
+    }
     renderAccount();
+  }
+  // Drawn from the saved copies: refresh reads the newest commit and redraws if it's newer.
+  if (quick) {
+    if (missedSaved) {
+      missedSaved = false;
+      await loadCleared();
+      await loadSales();
+      renderStatus();
+      if (state.game || state.home) { const y = window.scrollY; render(); window.scrollTo(0, y); }
+    }
+    return refresh();
   }
   await dataBase();
   try {
@@ -853,6 +903,11 @@ async function init() {
   await loadCleared();
   await loadSales();
   renderStatus();
+  showStart();
+}
+
+// The view the address (or the last visit) asks for.
+function showStart() {
   const games = [...(state.index.games || []), ...researchGames()];
   const hash = new URLSearchParams(location.hash.slice(1));
   const wanted = hash.get("app") || store.get("app");

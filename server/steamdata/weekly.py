@@ -149,7 +149,7 @@ def message(games: list[dict], total: int, per: dict, listed: dict, families: di
     head = f"**Market niches, week of {date}** · {md('section 7', link('table'))}"
     if total and sorted_n / total < 0.5:
         share = "under 1%" if sorted_n / total < 0.01 else f"{sorted_n / total:.0%}"
-        head += f" · only {share} of games sorted so far, so thin"
+        head += f" · {share} of games sorted so far, so thin"
     lines = [head]
     for r in rel[:MOST["releases"]]:
         lines.append(f"↑ Releases: {niche_link(r['niche'])} {r['now']} out in 4 weeks (usually {usual_words(r['usual'])})")

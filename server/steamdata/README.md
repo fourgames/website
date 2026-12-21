@@ -282,6 +282,39 @@ Test the dashboard locally against a copy: build the files from a copy of steam.
 `<dir>/market/<name>.json` next to an `index.json` of `{"games":[]}`, serve `<dir>` with CORS, and open
 `/fb-dash?data=<that url>#app=market`.
 
+## Niches (Claude)
+
+Steam's tags are too broad to plan a game by, so `python -m steamdata.niches` (`niches.py`) has Claude
+read each recent game's store text and file it under a fine niche: what you actually do in it. The list
+has two levels, families ("cleaning sim") and niches ("power-washing sim", "crime-scene cleanup"), and
+is Claude's own: named freely for a sample of 3,000 games (Haiku 5.5), merged into families (Sonnet 5.5),
+each family split into niches (Haiku). Then every game (released in the last three years, or coming soon
+within 18 months or with a demo) gets one niche from the list, sometimes two, or proposes a new one;
+`fold` turns proposals that 4+ games share into new niches. Each game is sorted once, kept by app id in
+`/srv/fourgames/steamdata/niches.db`, and sorted again only when its name or store text changes.
+
+Claude reads the name, the first six tags, the short description and the first 2,000 characters of the
+long one. The collector keeps the long description (`app_text`, HTML stripped, 4,000 characters) with
+each metadata fetch; `niches texts` makes the games' metadata due so the collector reads them first, at
+the store's pace (~30,000 a day spare). A game is only sorted once its text is in.
+
+Every Claude call's tokens and dollars go in the `spend` table; `estimate` says what sorting everything
+still to do would cost before anything is sent. The full run goes through the Message Batches API (half
+price) with the list as a cached prefix. market.py adds each game's niches (`niche` column) and the list
+(`niches`) to games.json and upcoming.json; the dashboard's Market section 7, *Experimental: niches*
+(src/lib/feedback/market-niches.js), shows them.
+
+```bash
+cd /srv/fourgames/own/server && set -a && . /etc/fourgames/gamedata.env && set +a
+P=/srv/fourgames/steamdata-venv/bin/python
+$P -m steamdata.niches status                 # counts and dollars spent
+$P -m steamdata.niches estimate               # what sorting the rest would cost
+$P -m steamdata.niches classify --sync --limit 400   # a sample, now
+$P -m steamdata.niches classify --batch       # everything with its text in (results within 24 hours)
+$P -m steamdata.niches collect                # save a finished batch's results
+$P -m steamdata.niches fold                   # new niches from the proposals
+```
+
 ## Using the data
 
 - Steam: the Steam Web API Terms of Use (among other things, at most 100,000 calls a day). The
@@ -339,6 +372,6 @@ journalctl -u steamdata -f                            # "app list (full): ... ap
 | Tests | `cd server && python -m pytest steamdata/tests` (with pytest; no network) |
 
 The code: `collector.py` (the lanes and the loop), `steam.py` (Steam's endpoints and replies),
-`pcgw.py` (PCGamingWiki), `engine.py` (engine hints), `market.py` (the Market numbers), `cadence.py` (how often), `importids.py` (hand-copied engine lists), `db.py` (the
+`pcgw.py` (PCGamingWiki), `engine.py` (engine hints), `market.py` (the Market numbers), `niches.py` (Claude's niches), `cadence.py` (how often), `importids.py` (hand-copied engine lists), `db.py` (the
 schema and writes), `limiter.py`, `net.py` (HTTP), `stats.py`, `config.py`. Settings are in
 `steamdata.env.example`.

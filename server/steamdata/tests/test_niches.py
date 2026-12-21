@@ -35,9 +35,9 @@ def game(appid, long="Wash it all."):
 
 
 def test_classify_saves_niches_and_proposals(tmp_path):
-    claude = FakeClaude([reply({"games": [{"i": 0, "n": 10, "n2": 11, "new": "", "fam": 0},
-                                          {"i": 1, "n": 0, "n2": 0, "new": "Car Detailing Sim", "fam": 1},
-                                          {"i": 2, "n": 99, "n2": 0, "new": "", "fam": 0}]})])
+    claude = FakeClaude([reply({"games": [{"i": 0, "niche": "Power-washing sim", "niche2": "› crime-scene cleanup", "family": "cleaning sim"},
+                                          {"i": 1, "niche": "Car Detailing Sim", "niche2": "", "family": "Cleaning Sim"},
+                                          {"i": 2, "niche": "", "niche2": "", "family": ""}]})])
     s = store_with_list(tmp_path, claude)
     games = [game(1), game(2), game(3), game(4, long=None)]
     todo = s.todo(games)
@@ -47,7 +47,7 @@ def test_classify_saves_niches_and_proposals(tmp_path):
     assert rows == [(1, 10, 11, None, None), (2, None, None, "car detailing sim", 1)]
     params = claude.calls[0][2]
     assert params["model"] == "claude-haiku-5-5" and params["thinking"] == {"type": "disabled"}
-    assert params["system"][0]["cache_control"]["type"] == "ephemeral" and "cleaning sim › power-washing sim" in params["system"][0]["text"]
+    assert params["system"][0]["cache_control"]["type"] == "ephemeral" and "cleaning sim\n  › power-washing sim" in params["system"][0]["text"]
     assert "About: Wash it all." in params["messages"][0]["content"]
     # Sorted games aren't sorted again until their text changes; the unusable answer (3) is.
     assert [g["appid"] for g in s.todo(games)] == [3]
@@ -56,15 +56,16 @@ def test_classify_saves_niches_and_proposals(tmp_path):
 
 
 def test_fold_makes_a_niche_when_enough_games_share_it(tmp_path):
-    claude = FakeClaude([reply({"map": [{"proposed": "car detailing sim", "n": 0, "niche": "car detailing sim", "fam": 1, "about": "wash cars"},
-                                        {"proposed": "blood mopping", "n": 11, "niche": "", "fam": 0, "about": ""}]})])
+    claude = FakeClaude([reply({"map": [{"proposed": "car detailing sim", "niche": "Car detailing sim", "new": True, "family": "cleaning sim", "about": "wash cars"},
+                                        {"proposed": "blood mopping", "niche": "crime-scene cleanup", "new": False, "family": "", "about": ""}]})])
     s = store_with_list(tmp_path, claude)
     s.db.executemany("INSERT INTO game_niche VALUES (?, 'h', NULL, NULL, ?, 1, 'm', 0)",
                      [(a, "car detailing sim") for a in range(1, 6)] + [(9, "blood mopping")])
     s.db.commit()
     out = s.fold(min_games=4)
     assert out == {"proposed": 2, "games_mapped": 6, "new_niches": 1}
-    new_id = s.db.execute("SELECT id FROM niches WHERE name = 'car detailing sim'").fetchone()[0]
+    new_id, fam = s.db.execute("SELECT id, family FROM niches WHERE name = 'car detailing sim'").fetchone()
+    assert fam == 1
     assert s.db.execute("SELECT niche FROM game_niche WHERE appid = 9").fetchone()[0] == 11
     assert s.db.execute("SELECT COUNT(*) FROM game_niche WHERE niche = ?", (new_id,)).fetchone()[0] == 5
 

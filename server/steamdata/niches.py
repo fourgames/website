@@ -65,15 +65,15 @@ LIST_MODEL = "claude-sonnet-5-5"    # merges the names into families, once
 PRICES = {"claude-haiku-5-5": (0.10, 0.50, 0.01, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 0.10, 4.0)}
 RECENT_DAYS = 3 * 365               # released games: what market.py puts in games.json
 UPCOMING_DAYS = 540                 # coming soon: dated within this many days (or with a demo), as upcoming.json
-PER_REQUEST = 40                    # games per classify request
+PER_REQUEST = 20                    # games per classify request (40 mixed games up)
 PER_DISCOVER = 60                   # games per discover request
 MAX_SHORT = 600                     # characters of the short description sent
 MAX_LONG = 2000                     # characters of the long description sent (~600 tokens)
 TOP_TAGS = 6                        # tag names sent with each game
 NEW_MIN = 4                         # games that must share a proposed name before fold makes it a niche
 SYNC_PARALLEL = 4
-# A rough token count for the estimate: the current tokenizer is ~3.2 characters a token in English.
-CHARS_PER_TOKEN = 3.2
+# A rough token count for the estimate.
+CHARS_PER_TOKEN = 2.85  # measured on the sample: 686 tokens for a 1,950-character game line
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS families (
@@ -305,23 +305,26 @@ SPLIT_SCHEMA = obj_schema({"name": S, "about": S}, "niches")
 CLASSIFY_INTRO = f"""You sort Steam games into niches for a small indie studio choosing what to make next. \
 For each game you get its name, its strongest Steam tags, its short store description and usually its \
 long one ("About"), and you pick its niche from the list below: the one that says best what the player \
-actually does. Judge by the descriptions first; tags are hints. Give "n2" only when the game is truly two \
-kinds at once (a second, different niche a player would also call it); otherwise 0. When no niche in the \
-list fits well, give n = 0, propose a new niche name in "new" in the same style as the list, and give in \
-"fam" the number of the family it belongs in (0 if none); otherwise "new" is "" and "fam" 0. {STYLE}
+actually does. Judge by the descriptions first; tags are hints. Answer with the niche's name copied \
+exactly from the list (the part after "›"), and its family's name. Prefer a niche from the list whenever \
+one fits reasonably; a near fit is better than a new name. Give "niche2" only when the game is truly two \
+kinds at once (a second, different niche from the list a player would also call it); otherwise "". Only \
+when nothing in the list fits at all, give a new niche name in the same style instead, with the family \
+from the list it belongs in ("" if none). {STYLE}
 Answer every game, by its number in square brackets.
 
 """
 
-CLASSIFY_SCHEMA = obj_schema({"i": I, "n": I, "n2": I, "new": S, "fam": I}, "games")
+CLASSIFY_SCHEMA = obj_schema({"i": I, "niche": S, "niche2": S, "family": S}, "games")
 
 FOLD_SYSTEM = f"""You keep a stable two-level list of game niches for a small indie studio's market \
 dashboard. Games that fitted no niche in the list got a proposed name instead. You get the list and \
 the proposed names (with how many games each, and the family suggested). For each proposed name, either \
-map it to the existing niche that means the same kind of game ("n": its number), or, when it's a real \
-kind of game the list lacks, put it in a new niche ("n": 0, "niche": the new niche's name, "fam": its \
-family's number; several proposed names may share one new niche, with the same name). {STYLE}"""
-FOLD_SCHEMA = obj_schema({"proposed": S, "n": I, "niche": S, "fam": I, "about": S}, "map")
+map it to the existing niche that means the same kind of game ("niche": its name copied exactly from \
+the list, "new": false), or, when it's a real kind of game the list lacks, put it in a new niche \
+("niche": the new niche's name, "new": true, "family": a family's name from the list, "about": one line \
+on what you do; several proposed names may share one new niche, with the same name). {STYLE}"""
+FOLD_SCHEMA = obj_schema({"proposed": S, "niche": S, "new": {"type": "boolean"}, "family": S, "about": S}, "map")
 
 
 # --- The store ---------------------------------------------------------------------------------
@@ -368,9 +371,20 @@ class Niches:
                                "ORDER BY f.id, n.id").fetchall()
 
     def list_text(self) -> str:
-        fams = "\n".join(f"{i}: {n}" for i, n, _, _ in self.families())
-        niches = "\n".join(f"{i}: {fn} › {n} | {a or ''}" for i, _, fn, n, a in self.niche_list())
-        return f"The families (number: name):\n{fams}\n\nThe niches (number: family › niche | what you do):\n{niches}"
+        """The list as Claude sees it, by name: numbers out of ~900 get mixed up, names don't."""
+        lines, last = [], None
+        for _, fid, fn, n, a in self.niche_list():
+            if fid != last:
+                lines.append(f"\n{fn or '(no family)'}")
+                last = fid
+            # Names only: the one-line descriptions tripled the list (~45k tokens a request) for little gain.
+            lines.append(f"  › {n}")
+        return "The niches, under their families (family, then › niche):" + "\n".join(lines)
+
+    def names(self) -> tuple[dict[str, int], dict[str, int]]:
+        """{niche name: id}, {family name: id}, lowercase."""
+        return ({n.lower(): i for i, n in self.db.execute("SELECT id, name FROM niches")},
+                {n.lower(): i for i, n in self.db.execute("SELECT id, name FROM families")})
 
     def todo(self, games: list[dict]) -> list[dict]:
         """Games whose text is in and that aren't sorted (or whose text changed since), and aren't in an open batch."""
@@ -471,8 +485,20 @@ class Niches:
             return made
 
         made = sum(self.parallel(split_one, [f for f in fams if f[0] not in done]))
+        made += self.general_niches()
         return {"names": len(names), "families": len(fams), "niches_made": made,
                 "niches": self.db.execute("SELECT COUNT(*) FROM niches").fetchone()[0]}
+
+    def general_niches(self) -> int:
+        """Every family also gets a general niche named like it, for its games that aren't one of the
+        finer kinds (without it, Claude proposes the family's name as a "new" niche)."""
+        made = 0
+        for fid, fname, ftag, fabout in self.families():
+            if not self.db.execute("SELECT 1 FROM niches WHERE name = ?", (fname,)).fetchone():
+                self.write("INSERT INTO niches (family, name, tag, about, added, source) VALUES (?,?,?,?,?, 'split')",
+                           (fid, fname, ftag, f"general: {fabout}" if fabout else "general", int(self.now())))
+                made += 1
+        return made
 
     # 3. texts
 
@@ -495,23 +521,24 @@ class Niches:
 
     def classify_params(self, chunk: list[dict]) -> dict:
         return message_params(SORT_MODEL, CLASSIFY_INTRO + self.list_text(), "\n".join(game_line(i, g) for i, g in enumerate(chunk)),
-                              CLASSIFY_SCHEMA, max(2000, 70 * len(chunk)), cache=True)
+                              CLASSIFY_SCHEMA, max(2000, 80 * len(chunk)), cache=True, effort="medium")
 
     def save(self, chunk: list[tuple[int, str]], out: dict, model: str) -> int:
-        valid = {i for (i,) in self.db.execute("SELECT id FROM niches")}
-        fams = {i for (i,) in self.db.execute("SELECT id FROM families")}
+        niches, fams = self.names()
+        clean = lambda x: str(x or "").strip().lstrip("›").strip().lower()[:80]
         rows = []
         for r in out.get("games", []):
             i = r.get("i")
             if not isinstance(i, int) or not 0 <= i < len(chunk):
                 continue
-            n = r.get("n") if r.get("n") in valid else None
-            n2 = r.get("n2") if n and r.get("n2") in valid and r.get("n2") != n else None
-            new = None if n else (str(r.get("new") or "").strip().lower()[:80] or None)
-            if n is None and not new:
+            name = clean(r.get("niche"))
+            if not name:
                 continue  # nothing usable: it's sorted again next time
+            n = niches.get(name)
+            n2 = niches.get(clean(r.get("niche2"))) if n else None
             appid, h = chunk[i]
-            rows.append((appid, h, n, n2, new, r.get("fam") if new and r.get("fam") in fams else None, model, int(self.now())))
+            rows.append((appid, h, n, n2 if n2 != n else None, None if n else name,
+                         None if n else fams.get(clean(r.get("family"))), model, int(self.now())))
         self.write("INSERT OR REPLACE INTO game_niche VALUES (?,?,?,?,?,?,?,?)", rows, many=True)
         return len(rows)
 
@@ -577,32 +604,27 @@ class Niches:
         prompt = (self.list_text() + "\n\nProposed names (games, suggested family):\n"
                   + "\n".join(f"{p} ({n}, {fam_names.get(f, '-')})" for p, n, f in props))
         out = self.ask("fold", message_params(SORT_MODEL, FOLD_SYSTEM, prompt, FOLD_SCHEMA, 32000, effort="medium", thinking=True))
-        valid = {i for (i,) in self.db.execute("SELECT id FROM niches")}
+        niches, fams = self.names()
+        clean = lambda x: str(x or "").strip().lstrip("›").strip().lower()[:80]
         count = {p: n for p, n, _ in props}
         new_games: dict[str, int] = {}
         for m in out.get("map", []):
-            if m.get("n") not in valid and m.get("niche"):
-                key = str(m["niche"]).strip().lower()[:80]
-                new_games[key] = new_games.get(key, 0) + count.get(str(m.get("proposed", "")).strip().lower(), 0)
+            key = clean(m.get("niche"))
+            if key and key not in niches:
+                new_games[key] = new_games.get(key, 0) + count.get(clean(m.get("proposed")), 0)
         mapped = created = 0
         for m in out.get("map", []):
-            prop = str(m.get("proposed", "")).strip().lower()
-            if prop not in count:
+            prop, key = clean(m.get("proposed")), clean(m.get("niche"))
+            if prop not in count or not key:
                 continue
-            target = m.get("n") if m.get("n") in valid else None
-            if target is None and m.get("niche"):
-                key = str(m["niche"]).strip().lower()[:80]
+            target = niches.get(key)
+            if target is None:
                 if new_games.get(key, 0) < min_games:
                     continue  # too few games yet: stays proposed, folded again later
-                row = self.db.execute("SELECT id FROM niches WHERE name = ?", (key,)).fetchone()
-                if row:
-                    target = row[0]
-                else:
-                    fam = m.get("fam") if m.get("fam") in fam_names else None
-                    target = self.write("INSERT INTO niches (family, name, tag, about, added, source) VALUES (?,?,?,?,?, 'fold')",
-                                        (fam, key, None, str(m.get("about", ""))[:200], int(self.now())))
-                    created += 1
-                    valid.add(target)
+                target = self.write("INSERT INTO niches (family, name, tag, about, added, source) VALUES (?,?,?,?,?, 'fold')",
+                                    (fams.get(clean(m.get("family"))), key, None, str(m.get("about", ""))[:200], int(self.now())))
+                niches[key] = target
+                created += 1
             if target is not None:
                 mapped += self.write("UPDATE game_niche SET niche = ?, proposed = NULL WHERE niche IS NULL AND proposed = ?", (target, prop))
         return {"proposed": len(props), "games_mapped": mapped, "new_niches": created}
@@ -625,7 +647,7 @@ class Niches:
 
 # --- The estimate ------------------------------------------------------------------------------
 
-def estimate(games: list[dict], list_text: str, out_per_game: float = 25, per_request: int = PER_REQUEST,
+def estimate(games: list[dict], list_text: str, out_per_game: float = 40, per_request: int = PER_REQUEST,
              long_chars: float | None = None) -> dict:
     """What classify --batch would cost for these games, before sending anything. Tokens are counted
     roughly from characters. For games whose long text isn't in yet, long_chars (the average among the

@@ -12,6 +12,8 @@
 //   5. Tag my game               market-tags.js: a game's tags against the games most like it.
 //   6. Price my game             market-price.js: which prices went with doing well among games like it.
 //      ctx.openTags({ tags, about }) opens it on an idea's tags (used by My game ideas).
+//   7. Experimental: niches     market-niches.js: Claude's niches from each game's store text (which
+//      kinds inside a family or tag do well, and new niches doing well).
 // Same contract as market.js: marketTop(ctx) fills the header, marketView(ctx) returns one root that
 // redraws itself. The data files come from server/steamdata/market.py.
 
@@ -21,6 +23,7 @@ import { ideasView } from "./market-ideas.js";
 import { tagsView, openWith as openTagsWith } from "./market-tags.js";
 import { priceView, priceTrends } from "./market-price.js";
 import { insightsSection, saleEarly } from "./market-insights.js";
+import { nicheView, NICHE_CSS } from "./market-niches.js";
 
 const DAY = 86400;
 const PREFIX = "mkv-merged-";
@@ -42,6 +45,7 @@ const TABS = [
   ["ideas", "My game ideas", "Score an idea against the market"],
   ["tags", "Tag my game", "Better tags, from games like yours"],
   ["price", "Price my game", "What games like yours sell for"],
+  ["niches", "Experimental: niches", "What you actually do: which kinds do well"],
 ];
 const SEEN_DAYS = 30;      // the Today box forgets a seen item after this long
 const F = { linux: 1, mac: 2, deckOk: 4, godot: 64, demo: 128, self: 256, ai: 512 };
@@ -736,7 +740,7 @@ const st = {
   tab: "make", small: true, sort: "best", shown: 15, q: "", sel: null, qMin: 10,
   rel: { days: 30, indie: true, self: false, godot: false, adult: false }, relShown: 25,
 };
-const NEEDS = { make: ["trends", "games", "growth"], sign: ["trends", "upcoming", "godot"], steam: ["growth", "trends", "games", "godot"], ideas: ["trends", "games", "growth"], tags: ["trends", "games", "upcoming", "godot"], price: ["trends", "games", "upcoming", "godot"] };
+const NEEDS = { make: ["trends", "games", "growth"], sign: ["trends", "upcoming", "godot"], steam: ["growth", "trends", "games", "godot"], ideas: ["trends", "games", "growth"], tags: ["trends", "games", "upcoming", "godot"], price: ["trends", "games", "upcoming", "godot"], niches: ["games", "upcoming"] };
 const today = () => st.files.overview?.today ?? Math.floor(Date.now() / 1000 / DAY);
 const tagNames = () => st.files.overview?.tags || {};
 const storeUrl = (appid) => `https://store.steampowered.com/app/${appid}/`;
@@ -842,6 +846,7 @@ function draw() {
     ideas: () => waitFor(["overview", ...NEEDS.ideas], "Loading the market data to score your ideas…", ideasTab),
     tags: () => waitFor(["overview", ...NEEDS.tags], "Loading every game's tags…", tagsTab),
     price: () => waitFor(["overview", ...NEEDS.price], "Loading every game's price…", priceTab),
+    niches: () => waitFor(["overview", ...NEEDS.niches], "Loading every game's niche…", nichesTab),
   }[st.tab]();
   st.root.replaceChildren(
     waitFor(["overview", "trends"], "Loading today's briefing…", todayView),
@@ -871,6 +876,12 @@ function tagsTab() {
 function priceTab() {
   try { return priceView(C, { overview: st.files.overview, trends: st.files.trends, games: st.files.games, upcoming: st.files.upcoming, godot: st.files.godot }, draw); }
   catch (e) { console.error(e); return C.h("p.mm-note", `The price view couldn't draw: ${e.message}. The rest of the page still works.`); }
+}
+
+// Tab 7 lives in market-niches.js; same guard.
+function nichesTab() {
+  try { return nicheView(C, { overview: st.files.overview, games: st.files.games, upcoming: st.files.upcoming }, draw); }
+  catch (e) { console.error(e); return C.h("p.mm-note", `The niche view couldn't draw: ${e.message}. The rest of the page still works.`); }
 }
 
 function waitFor(names, text, fn) {
@@ -2793,7 +2804,7 @@ function injectStyle() {
   if (document.getElementById("mk-merged-style")) return;
   const el = document.createElement("style");
   el.id = "mk-merged-style";
-  el.textContent = CSS;
+  el.textContent = CSS + NICHE_CSS;
   document.head.append(el);
 }
 

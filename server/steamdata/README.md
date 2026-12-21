@@ -315,10 +315,20 @@ $P -m steamdata.niches collect                # save a finished batch's results
 $P -m steamdata.niches fold                   # new niches from the proposals
 ```
 
-Unattended: `steamdata-niches.timer` runs `niches auto` hourly. It collects finished batches (then folds),
-waits while more than 1% of the games still queue for their long text, and sends the rest as batches
-of 1,500 requests, never past `NICHES_BUDGET_USD` spent in all (set in `steamdata-niches.service`). New
-games join in batches of 100+, or once a day. It posts each step to the alerts webhook.
+Unattended: `steamdata-niches.timer` runs `niches auto` every 10 minutes. It collects finished batches
+(then folds), waits while more than 1% of the games still queue for their long text, and sends the rest
+as batches of 1,500 requests, only as many games as fit under the spend cap and the credit (priced as
+if nothing were cached). New games join in batches of 100+, or once a day. It stops, cancelling open
+batches (requests not started aren't billed), when:
+
+- niche sorting is paused in Market section 7 (`niches.json` in the data repo: `{paused, capUsd}`),
+- the niches have spent the cap set there ($20 unless set), or
+- the dashboard's credit guard says so (feedback/billing.py: under $1 of the credit Claude may use, the
+  free credit only unless "Only use free credit" is off). The feedback collector counts the niche spend
+  in that credit (`niche_spend()` in run.py), so research and niches share one budget.
+
+It writes `market/niches-status.json.gz` (what it's doing and why, the money) for section 7, and posts
+each step to the alerts webhook.
 
 ```bash
 sudo install -m 644 /srv/fourgames/own/server/steamdata-niches.service /srv/fourgames/own/server/steamdata-niches.timer /etc/systemd/system/

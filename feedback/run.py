@@ -1456,6 +1456,25 @@ def usage_summary(state):
     }
 
 
+def niche_spend():
+    """[(time, "market niches", dollars)]: what the Market niche job (server/steamdata/niches.py) spent on
+    the same key, from its spend table (a row per call, a few thousand at most). [] where there's no such file (GitHub Actions)."""
+    import sqlite3
+
+    path = os.environ.get("NICHES_DB", "").strip() or "/srv/fourgames/steamdata/niches.db"
+    if not os.path.exists(path):
+        return []
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+        try:
+            return [(t, "market niches", usd) for t, usd in db.execute("SELECT at, usd FROM spend")]
+        finally:
+            db.close()
+    except sqlite3.Error as error:
+        print(f"[credit] couldn't read the niche spend ({error})")
+        return []
+
+
 def check_credit():
     """Your Claude credit (billing.py): what's left of the free credit and your own, from Anthropic's
     cost data when there's an admin key. When the free credit is used up and you asked for free credit
@@ -1470,7 +1489,8 @@ def check_credit():
     for c in claude:
         for d, v in (c.get("days") or {}).items():
             days[d] = days.get(d, 0) + v
-    result = billing.compute(load(DATA / "credit.json", None), sum(c.get("cost", 0) for c in claude), days)
+    result = billing.compute(load(DATA / "credit.json", None), sum(c.get("cost", 0) for c in claude), days,
+                             others=niche_spend())
     if result:
         triage.PAUSED = result["paused"]
         free = result["free"]

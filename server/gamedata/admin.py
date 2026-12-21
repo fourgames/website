@@ -837,7 +837,8 @@ def github_context(base: str):
 # The Steam market files (server/steamdata/market.py writes them; this only reads).
 
 
-MARKET_FILES = frozenset({"overview", "growth", "games", "godot", "trends", "upcoming"})
+# niches-status: what the Market niche job (steamdata/niches.py auto) is doing, rewritten every 10 minutes.
+MARKET_FILES = frozenset({"overview", "growth", "games", "godot", "trends", "upcoming", "niches-status"})
 MARKET_DIR = "/srv/fourgames/steamdata/market"
 
 

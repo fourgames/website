@@ -81,9 +81,12 @@ def fetch_costs(since, until=None):
     return rows, (_ts(refreshed) if refreshed else None)
 
 
-def compute(credit, counted, counted_days, at=None):
+def compute(credit, counted, counted_days, at=None, others=None):
     """What's left. `counted` is this collector's counted cost in total now, `counted_days` the same per
-    UTC day ({"2026-11-30": dollars}), for the hours Anthropic's data doesn't reach yet."""
+    UTC day ({"2026-11-30": dollars}), for the hours Anthropic's data doesn't reach yet. `others`:
+    [(time, product, dollars)] other jobs on the key count themselves (the Market niches,
+    server/steamdata/niches.py); without an admin key they'd be missing from the estimate. Only what's
+    after `credit.at` counts."""
     at = at or int(time.time())
     credit = read_credit(credit)
     if not credit:
@@ -108,6 +111,7 @@ def compute(credit, counted, counted_days, at=None):
             out["error"] = f"{type(error).__name__}: {str(error)[:200]}"
     if out["source"] == "estimate":
         spends = [(credit["at"], "collector", max(counted - credit.get("spent", 0), 0))]
+        spends += [(t, product, usd) for t, product, usd in (others or []) if t > credit["at"] and usd > 0]
 
     free_used = own_used = 0.0
     for t, product, usd in sorted(spends, key=lambda s: s[0]):

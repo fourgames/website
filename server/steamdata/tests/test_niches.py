@@ -95,20 +95,48 @@ def test_auto_waits_for_texts_then_sends_within_the_cap(tmp_path):
     s = store_with_list(tmp_path, claude)
     games = [game(a) for a in range(1, 150)] + [dict(game(500, long=None), queued=True) for _ in range(10)]
     # Over 1% of the games still queue for their long text: nothing is sent.
-    assert s.auto(games, budget=8, notify=notes.append) == {"queued_for_text": 10}
+    assert s.auto(games, {}, 20, notes.append)["state"] == "waiting"
     games = games[:150]
-    out = s.auto(games, budget=8, notify=notes.append)
-    assert out["sent"]["requests"] == 8 and claude.calls[0][1] == "/messages/batches"
+    out = s.auto(games, {}, 20, notes.append)
+    assert out["state"] == "running" and out["sent"]["requests"] == 8 and claude.calls[0][1] == "/messages/batches"
     assert "sent 149 games" in notes[-1]
-    # Already spent near the cap: refused, said once.
-    (tmp_path / "x").mkdir()
-    s2 = store_with_list(tmp_path / "x", FakeClaude([]))
-    s2.write("INSERT INTO spend VALUES (0, 'x', 'claude-haiku-5-5', 0, 0, 0, 0, 0, 8.5)")
-    out = s2.auto(games, budget=8, notify=notes.append)
-    assert "stopped" in out and "NOT sending" in notes[-1]
-    n = len(notes)
-    s2.auto(games, budget=8, notify=notes.append)
-    assert len(notes) == n
+
+
+def test_auto_stops_when_paused_capped_or_out_of_credit(tmp_path):
+    notes = []
+    claude = FakeClaude([{}])
+    s = store_with_list(tmp_path, claude)
+    games = [game(a) for a in range(1, 150)]
+    s.write("INSERT INTO batches VALUES ('b1', 0, '{}', 'sent', NULL)")
+    # Paused on the dashboard: the open batch is cancelled once, nothing new is sent.
+    claude.answers.append({"processing_status": "canceling"})
+    out = s.auto(games, {"paused": True}, 20, notes.append)
+    assert out["state"] == "stopping" and claude.calls[0][1] == "/messages/batches/b1/cancel"
+    s.write("UPDATE batches SET status = 'done'")
+    out = s.auto(games, {"paused": True}, 20, notes.append)
+    assert out["state"] == "paused" and len(claude.calls) == 2 and notes == ["Niches: Paused on the dashboard: no Claude credit is used until you resume."]
+    s.auto(games, {"paused": True}, 20, notes.append)
+    assert len(notes) == 1  # said once
+    # The cap.
+    s.write("INSERT INTO spend VALUES (0, 'x', 'claude-haiku-5-5', 0, 0, 0, 0, 0, 20.0)")
+    assert s.auto(games, {}, 20, notes.append)["state"] == "capped"
+    # The credit guard: the dashboard's billing says paused, or too little free credit is left.
+    assert s.auto(games, {}, 50, notes.append, billing={"paused": "free credit used up"})["state"] == "credit"
+    billing = {"at": 10, "free": {"left": 0.5, "until": 2_000_000_000}, "own": {"left": 4}}
+    assert s.auto(games, {}, 50, notes.append, billing=billing, credit={"onlyFree": True})["state"] == "credit"
+    # With own credit allowed there's room again ($4.50 - $1 margin): it sends what fits.
+    claude.answers.append({"id": "b2"})
+    out = s.auto(games, {}, 50, notes.append, billing=billing, credit={"onlyFree": False})
+    assert out["state"] == "running" and notes[-2] == "Niches: running again."
+
+
+def test_auto_sends_only_what_fits_under_the_cap(tmp_path):
+    claude = FakeClaude([{"id": "b1"}])
+    s = store_with_list(tmp_path, claude)
+    games = [game(a, long="x" * 2000) for a in range(1, 2001)]
+    per_game = niches.estimate(games, s.list_text())["usd_if_not_cached"] / 2000
+    out = s.auto(games, {}, 100 * per_game + 0.0001, lambda t: None)
+    assert 95 <= out["sent"]["games"] <= 105  # what fits, priced per game as if nothing were cached
 
 
 def test_auto_collects_and_folds(tmp_path):
@@ -120,6 +148,14 @@ def test_auto_collects_and_folds(tmp_path):
     s = store_with_list(tmp_path, claude)
     s.write("INSERT INTO batches VALUES ('b1', 0, ?, 'sent', NULL)", (json.dumps({"c0": [[1, "h"]]}),))
     s.write("INSERT INTO game_niche VALUES (9, 'h', NULL, NULL, 'odd one', NULL, 'm', 0)")
-    out = s.auto([game(1)], budget=8, notify=notes.append)
+    out = s.auto([game(1)], {}, 20, notes.append)
     assert out["collected"][0]["saved"] == 1 and "fold" in out
     assert "1 games sorted" in notes[0] and "all batches in" in notes[1]
+
+
+def test_status_file(tmp_path):
+    import gzip
+    s = store_with_list(tmp_path, FakeClaude([]))
+    niches.write_status(str(tmp_path / "m"), s, {"state": "paused", "reason": "r"}, {"paused": True}, 20, 5.5)
+    body = json.load(gzip.open(tmp_path / "m" / "niches-status.json.gz", "rt"))
+    assert body["state"] == "paused" and body["paused"] and body["cap"] == 20 and body["creditRoom"] == 5.5

@@ -1,11 +1,11 @@
-# Runs steamdata-niches.service every hour (see there).
+# Runs steamdata-niches.service every 10 minutes (see there), so a pause on the dashboard holds within ~15.
 # Install: sudo systemctl enable --now steamdata-niches.timer   Check: systemctl list-timers steamdata-niches
 [Unit]
-Description=Hourly market niches (Claude)
+Description=Market niches (Claude), every 10 minutes
 
 [Timer]
-OnCalendar=hourly
-RandomizedDelaySec=5min
+OnCalendar=*:0/10
+RandomizedDelaySec=1min
 Persistent=true
 
 [Install]

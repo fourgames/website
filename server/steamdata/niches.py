@@ -76,6 +76,12 @@ QUEUED_BELOW = 1_000_000_000        # details_due under this: put first in line 
 BATCH_REQUESTS = 1500               # requests per Message Batch: ~80 KB each, well under the 256 MB cap
 AUTO_MIN_GAMES = 100                # auto sends a batch once this many wait, or once a day for fewer
 AUTO_WAIT_SHARE = 0.01              # auto waits while more than this share of the games still queue for text
+DEFAULT_CAP = 20.0                  # dollars spent on niches in all, unless the dashboard sets capUsd
+CREDIT_MARGIN = 1.00                # like feedback/billing.py: stop with this much credit still unspent
+# The dashboard's files on the server (the feedback loop keeps this checkout of the data repo current):
+# niches.json {paused, capUsd} from Market section 7; credit.json and index.json claudeBilling, the credit.
+DEFAULT_FEEDBACK_DATA = "/srv/fourgames/own/feedback/data"
+DEFAULT_MARKET_DIR = "/srv/fourgames/steamdata/market"
 # A rough token count for the estimate.
 CHARS_PER_TOKEN = 2.85  # measured on the sample: 686 tokens for a 1,950-character game line
 
@@ -115,6 +121,7 @@ CREATE TABLE IF NOT EXISTS batches (
     status   TEXT NOT NULL,         -- sent | done
     done_at  INTEGER
 );
+CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS spend (
     at INTEGER NOT NULL, what TEXT NOT NULL, model TEXT NOT NULL, batch INTEGER NOT NULL,
     input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL,
@@ -641,59 +648,129 @@ class Niches:
                 mapped += self.write("UPDATE game_niche SET niche = ?, proposed = NULL WHERE niche IS NULL AND proposed = ?", (target, prop))
         return {"proposed": len(props), "games_mapped": mapped, "new_niches": created}
 
-    # 6. auto: the hourly job
+    # 6. auto: the unattended job
 
-    def spent(self) -> float:
-        return self.db.execute("SELECT COALESCE(SUM(usd), 0) FROM spend").fetchone()[0]
+    def spent(self, since: float | None = None) -> float:
+        if since is None:
+            return self.db.execute("SELECT COALESCE(SUM(usd), 0) FROM spend").fetchone()[0]
+        return self.db.execute("SELECT COALESCE(SUM(usd), 0) FROM spend WHERE at > ?", (since,)).fetchone()[0]
 
-    def auto(self, games: list[dict], budget: float, notify: Callable[[str], None]) -> dict:
-        """One step of the unattended run (steamdata-niches.timer, hourly): collect finished batches
-        (then fold the proposals), wait while the collector still fetches long texts, and send what's
-        left as batches, never past `budget` dollars spent in all. Tells Discord what it did."""
+    def meta(self, key: str, value: str | None = None) -> str | None:
+        if value is None:
+            row = self.db.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            return row[0] if row else None
+        self.write("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+        return value
+
+    def credit_room(self, billing: dict | None, credit: dict | None) -> float | None:
+        """Dollars Claude may still spend, by the dashboard's credit (feedback/billing.py: index.json
+        claudeBilling, which counts this job's spend too): the free credit only when "only use free
+        credit" is on (the default), else free and own. Our spend since that was worked out comes off.
+        None when no credit is set."""
+        if not billing:
+            return None
+        free, own = billing.get("free"), billing.get("own") or {}
+        free_left = 0.0 if not free or self.now() >= free.get("until", 0) else float(free.get("left") or 0)
+        only_free = (credit or {}).get("onlyFree", True) and free is not None
+        room = free_left if only_free else free_left + float(own.get("left") or 0)
+        return room - self.spent(billing.get("at") or 0)  # our spend since then
+
+    def stop_reason(self, control: dict, cap: float, billing: dict | None, credit: dict | None) -> tuple[str, str] | None:
+        if control.get("paused"):
+            return "paused", "Paused on the dashboard: no Claude credit is used until you resume."
+        if self.spent() >= cap:
+            return "capped", f"Stopped at the ${cap:.2f} cap: raise it on the dashboard to go on."
+        if billing and billing.get("paused"):
+            return "credit", billing["paused"]
+        room = self.credit_room(billing, credit)
+        if room is not None and room < CREDIT_MARGIN:
+            return "credit", f"Under ${CREDIT_MARGIN:.2f} of the credit Claude may use is left, so niche sorting stops (like the rest of Claude)."
+        return None
+
+    def cancel_open(self) -> int:
+        """Cancels the open batches: requests Claude hasn't started aren't billed. Their finished ones
+        are still collected (they're paid for)."""
+        n = 0
+        for (bid,) in self.db.execute("SELECT id FROM batches WHERE status = 'sent'").fetchall():
+            if self.meta(f"canceled:{bid}"):
+                continue
+            try:
+                self.claude.call("POST", f"/messages/batches/{bid}/cancel", {})
+                n += 1
+            except ClaudeError as error:
+                log.warning("couldn't cancel %s: %s", bid, error)
+            self.meta(f"canceled:{bid}", str(int(self.now())))
+        return n
+
+    def auto(self, games: list[dict], control: dict, cap: float, notify: Callable[[str], None],
+             billing: dict | None = None, credit: dict | None = None) -> dict:
+        """One step of the unattended run (steamdata-niches.timer, every 10 minutes): collect finished
+        batches (then fold the proposals), stop when paused on the dashboard, at the cap or when the
+        credit guard says so (cancelling open batches), wait while the collector still fetches long
+        texts, and send what's left as batches, only as many as the cap and the credit allow.
+        Returns what it did, with "state" and "reason" for the dashboard."""
         out: dict[str, Any] = {}
+        stop = self.stop_reason(control, cap, billing, credit)
+        if stop and self.db.execute("SELECT 1 FROM batches WHERE status = 'sent'").fetchone():
+            out["canceled"] = self.cancel_open()
         if self.db.execute("SELECT 1 FROM batches WHERE status = 'sent'").fetchone():
             got = self.collect()
             out["collected"] = got
             ended = [r for r in got if r.get("status") == "ended"]
             if ended:
-                notify(f"Niches: {len(ended)} batch{'es' if len(ended) > 1 else ''} done, {sum(r['saved'] for r in ended):,} games sorted"
-                       f" ({sum(r['failed'] for r in ended)} requests failed). Spent so far: ${self.spent():.2f}.")
+                notify(f"Niches: {len(ended)} batch{'es' if len(ended) > 1 else ''} done, {sum(r['saved'] for r in ended):,} games sorted. "
+                       f"Spent on niches so far: ${self.spent():.2f} of the ${cap:.2f} cap.")
             if self.db.execute("SELECT 1 FROM batches WHERE status = 'sent'").fetchone():
-                return out  # more still running: the next hour looks again
+                return {**out, "state": "stopping" if stop else "running",
+                        "reason": stop[1] if stop else "Claude is sorting a batch (back within 24 hours)."}
             if ended:
                 out["fold"] = fold = self.fold()
                 st = self.status()
-                notify(f"Niches: all batches in. Folded {fold.get('proposed', 0)} proposed names: {fold.get('games_mapped', 0)} games mapped, "
-                       f"{fold.get('new_niches', 0)} new niches. {st['sorted_with_niche']:,} games have a niche, {st['proposed_waiting']:,} wait. "
-                       f"Spent in all: ${st['usd_total']:.2f}" + (f", OVER the ${budget:.2f} cap" if st["usd_total"] > budget else "")
-                       + ". Market shows it after tonight's rebuild (or: sudo systemctl start steamdata-market).")
-                return out
+                notify(f"Niches: all batches in. {fold.get('new_niches', 0)} new niches from proposals; {st['sorted_with_niche']:,} games have a niche. "
+                       f"Spent on niches in all: ${st['usd_total']:.2f}. Market shows it after tonight's rebuild.")
+                if not stop:
+                    return {**out, "state": "idle", "reason": "All batches are in; games still to sort go in the next run."}
+        if stop:
+            if self.meta("stopped") != stop[0]:
+                notify(f"Niches: {stop[1]}")
+            self.meta("stopped", stop[0])
+            return {**out, "state": stop[0], "reason": stop[1]}
+        if self.meta("stopped"):
+            notify("Niches: running again.")
+            self.meta("stopped", "")
         queued = sum(1 for g in games if g.get("queued"))
         out["queued_for_text"] = queued
         if queued > AUTO_WAIT_SHARE * len(games):
-            return out  # the collector is still reading long texts
+            return {**out, "state": "waiting", "reason": f"Waiting for the store texts of {queued:,} games (the collector reads ~34,000 a day)."}
         todo = self.todo(games)
         out["todo"] = len(todo)
         if not todo:
-            return out
-        last = self.db.execute("SELECT MAX(created) FROM batches").fetchone()[0] or 0
+            return {**out, "state": "idle", "reason": "Every game is sorted; new ones join as they come out."}
+        last = float(self.meta("last_sent") or 0)
         if len(todo) < AUTO_MIN_GAMES and self.now() - last < 86400:
-            return out  # a few new games: wait for more, at most a day
+            return {**out, "state": "idle", "reason": f"{len(todo)} new games wait: sent once 100 wait, or within a day."}
+        # Only as many games as the cap and the credit leave room for, priced as if nothing were cached.
         est = estimate(todo, self.list_text())
-        spent = self.spent()
-        if spent + est["usd_if_cached"] > budget:
-            out["stopped"] = est
-            # Once a day at most, so a stuck cap doesn't post every hour.
-            if self.now() - last >= 86400:
-                notify(f"Niches: NOT sending {len(todo):,} games: it would cost ${est['usd_if_cached']:.2f}-${est['usd_if_not_cached']:.2f} "
-                       f"and ${spent:.2f} is spent already, past the ${budget:.2f} cap (NICHES_BUDGET_USD in /etc/fourgames/steamdata.env).")
-                self.write("INSERT INTO batches VALUES (?,?,?,'done',?)", (f"cap-{int(self.now())}", int(self.now()), "{}", int(self.now())))
-            return out
+        per_game = est["usd_if_not_cached"] / max(1, len(todo))
+        room = cap - self.spent()
+        left = self.credit_room(billing, credit)
+        if left is not None:
+            room = min(room, left - CREDIT_MARGIN)
+        fit = int(room / per_game) if per_game > 0 else len(todo)
+        if fit < min(len(todo), PER_REQUEST):
+            reason = f"Not enough room under the cap or the credit for the {len(todo):,} games left (about ${est['usd_if_not_cached']:.2f})."
+            if self.meta("stopped") != "capped":
+                notify(f"Niches: {reason}")
+            self.meta("stopped", "capped")
+            return {**out, "state": "capped", "reason": reason}
+        todo = sorted(todo, key=lambda g: (g["soon"], -g["reviews"]))[:fit]
+        est = estimate(todo, self.list_text())
         sent = self.classify_batch(todo)
+        self.meta("last_sent", str(int(self.now())))
         out["sent"] = sent
-        notify(f"Niches: sent {len(todo):,} games to Claude in {sent['requests']:,} requests (Message Batches, back within 24 hours). "
-               f"Estimate ${est['usd_if_cached']:.2f}-${est['usd_if_not_cached']:.2f}; spent so far ${spent:.2f}, cap ${budget:.2f}.")
-        return out
+        notify(f"Niches: sent {len(todo):,} games to Claude ({sent['requests']:,} requests, back within 24 hours). "
+               f"Estimate ${est['usd_if_cached']:.2f}-${est['usd_if_not_cached']:.2f}; spent so far ${self.spent():.2f} of the ${cap:.2f} cap.")
+        return {**out, "state": "running", "reason": f"Claude is sorting {len(todo):,} games (back within 24 hours)."}
 
     # status
 
@@ -756,7 +833,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--min-reviews", type=int, default=0, help="only games with at least this many reviews")
     sub.add_parser("collect")
     sub.add_parser("fold")
-    sub.add_parser("auto", help="the hourly job: collect, wait for texts, send, fold (NICHES_BUDGET_USD caps the total spend)")
+    sub.add_parser("auto", help="the unattended job: collect, wait for texts, send, fold; obeys niches.json and the credit")
     args = parser.parse_args(argv)
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(levelname)s %(name)s: %(message)s")
     steam_db = os.environ.get("DB_PATH", "").strip() or DEFAULT_DB_PATH
@@ -793,11 +870,16 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "collect":
             out = store.collect()
         elif args.cmd == "auto":
-            budget = float(os.environ.get("NICHES_BUDGET_USD", "").strip() or 0)
-            if budget <= 0:
-                raise SystemExit("set NICHES_BUDGET_USD (the most to spend in all, dollars) before running auto")
+            data = os.environ.get("FEEDBACK_DATA_DIR", "").strip() or DEFAULT_FEEDBACK_DATA
+            control = read_json(os.path.join(data, "niches.json")) or {}
+            cap = control.get("capUsd")
+            cap = float(cap) if isinstance(cap, (int, float)) and cap > 0 else DEFAULT_CAP
+            billing = (read_json(os.path.join(data, "index.json")) or {}).get("claudeBilling")
             hook = (os.environ.get("NICHES_DISCORD_WEBHOOK", "").strip() or os.environ.get("DISCORD_WEBHOOK_URL", "").strip())
-            out = store.auto(read_games(steam_db, now), budget, lambda text: discord(hook, text))
+            out = store.auto(read_games(steam_db, now), control, cap, lambda text: discord(hook, text),
+                             billing=billing, credit=read_json(os.path.join(data, "credit.json")))
+            write_status(os.environ.get("MARKET_DIR", "").strip() or DEFAULT_MARKET_DIR, store, out, control, cap,
+                         store.credit_room(billing, read_json(os.path.join(data, "credit.json"))))
         else:
             out = store.fold()
         out = {"result": out, "usd_total": store.status()["usd_total"]} if args.cmd != "status" else out
@@ -805,6 +887,33 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         store.close()
     return 0
+
+
+def read_json(path: str) -> Any:
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
+def write_status(market_dir: str, store: Niches, out: dict, control: dict, cap: float, room: float | None) -> None:
+    """niches-status.json.gz beside the market files, for the dashboard's Market section 7 (served by
+    the game-data API like them): what the job is doing and why, and the money."""
+    import gzip
+    st = store.status()
+    body = {"at": int(store.now()), "state": out.get("state"), "reason": out.get("reason"), "paused": bool(control.get("paused")),
+            "cap": cap, "spent": round(st["usd_total"], 4), "creditRoom": None if room is None else round(room, 2),
+            "sorted": st["sorted"], "withNiche": st["sorted_with_niche"], "proposed": st["proposed_waiting"],
+            "openBatches": st["batches_open"], "queuedForText": out.get("queued_for_text"), "todo": out.get("todo")}
+    try:
+        os.makedirs(market_dir, exist_ok=True)
+        tmp = os.path.join(market_dir, ".niches-status.json.gz")
+        with gzip.open(tmp, "wt") as f:
+            json.dump(body, f)
+        os.replace(tmp, os.path.join(market_dir, "niches-status.json.gz"))
+    except OSError as error:
+        log.warning("couldn't write the status file: %s", error)
 
 
 def discord(webhook: str, text: str) -> None:

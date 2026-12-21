@@ -115,3 +115,21 @@ test("my game's niche: its rivals (most alike first, not itself) and the last ye
   assert.equal(nicheFacts(d, null, TODAY), null);
   assert.equal(fakeIdea(d, "A crime-scene cleanup sim where you mop up").niche.name, "crime-scene cleanup");
 });
+
+test("crowding counts games with a review; 'found no players' is the share of games 3+ months old with none", () => {
+  const mk = (id, age, reviews, earn) => [id, `G${id}`, TODAY - age, 999, reviews, 90, [1], 0, earn, 1000, [1]];
+  const g = { ...games, rows: [
+    ...Array.from({ length: 12 }, (_, i) => mk(1 + i, 200, i < 3 ? 0 : 8, i === 5 ? 95 : 40)),  // 3 of 12 found no players
+    mk(50, 20, 0, 40),   // too young to count as "found no players", and no rival yet
+    mk(51, 20, 2, 40),
+  ] };
+  const d = nicheData({ games: g, upcoming }, TODAY);
+  const r = d.rows.find((x) => x.id === 1);
+  assert.equal(r.games, 10);          // 9 older + 1 new game with a review
+  assert.equal(r.rel90, 1);
+  assert.equal(r.paid, 14);           // hit chance still judges every paid game, reviewed or not
+  assert.equal(r.aged, 12);
+  assert.equal(r.unfound, 3);
+  assert.equal(r.noPlayers, 3 / 12);
+  assert.equal(d.base.noPlayers, 3 / 12);
+});

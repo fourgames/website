@@ -71,6 +71,14 @@ function unpack(file, upcoming = false) {
   }));
 }
 
+// Crowding counts only games players found: at least one review. Over half of new Steam games get under
+// 10 reviews and many none at all, so every release would mostly count games nobody bought.
+export const RIVAL_MIN_REVIEWS = 1;
+const isRival = (g) => (g.reviews || 0) >= RIVAL_MIN_REVIEWS;
+// "Found no players": of a niche's games out 3+ months, the share still without a single review. High means a
+// low-effort game dies there: the quality bar is high. Needs at least NO_PLAYERS_MIN such games to show.
+export const NO_PLAYERS_AGE = 90, NO_PLAYERS_MIN = 10;
+
 // One row per niche over `list` (released games) and `soon` (coming soon), with Steam's rates in `base`.
 function rowsFor(list, soon, listed, families, base, today) {
   const by = new Map();
@@ -79,20 +87,24 @@ function rowsFor(list, soon, listed, families, base, today) {
     if (!r) {
       const [name, fam, about, added] = listed[id] || [`niche ${id}`, null, "", null];
       r = { id: Number(id), name, about, added, family: fam, familyName: families[fam]?.[0] || "", games: 0, paid: 0, hits: 0,
-        earns: [], revs: [], halves: [0, 0, 0, 0, 0, 0], halfHits: [0, 0, 0, 0, 0, 0], rel90: 0, last12: 0, prev24: 0, rPaid: 0, rHits: 0, soon: 0, best: [] };
+        earns: [], revs: [], halves: [0, 0, 0, 0, 0, 0], halfHits: [0, 0, 0, 0, 0, 0], rel90: 0, last12: 0, prev24: 0, rPaid: 0, rHits: 0, soon: 0, best: [], aged: 0, unfound: 0 };
       by.set(id, r);
     }
     return r;
   };
   for (const g of list) {
-    const age = today - g.day;
+    const age = today - g.day, rival = isRival(g);
     for (const id of g.niche || []) {
       const r = row(id);
-      r.games++;
-      if (age <= 90) r.rel90++;
-      if (age <= RECENT) r.last12++; else if (age <= SPAN) r.prev24++;
+      // Crowding counts rivals only (games with a review); hit chance and earnings use every paid game.
+      if (rival) {
+        r.games++;
+        if (age <= 90) r.rel90++;
+        if (age <= RECENT) r.last12++; else if (age <= SPAN) r.prev24++;
+      }
       const half = 5 - Math.min(5, Math.max(0, Math.floor(age / (SPAN / 6))));
-      r.halves[half]++;
+      if (rival) r.halves[half]++;
+      if (age >= NO_PLAYERS_AGE) { r.aged++; if (!g.reviews) r.unfound++; }
       if (g.earn != null && g.earn >= HIT) r.halfHits[half]++;
       if (g.earn != null && age >= MIN_AGE) {
         r.paid++; r.earns.push(g.earn); if (g.rev != null) r.revs.push(g.rev);
@@ -116,6 +128,7 @@ function rowsFor(list, soon, listed, families, base, today) {
     const a = base.last12 ? r.last12 / base.last12 : 0, b = base.prev24 ? r.prev24 / base.prev24 : 0;
     r.growth = b > 0 ? a / b : r.last12 >= NEW_RULES.minRecent ? Infinity : null;
     r.sure = confidence(r.paid);
+    r.noPlayers = r.aged >= NO_PLAYERS_MIN ? r.unfound / r.aged : null;
     r.best = r.best.sort((x, y) => y.earn - x.earn || y.reviews - x.reviews).slice(0, 6);
     delete r.earns; delete r.revs;
     out.push(r);
@@ -133,7 +146,10 @@ export function nicheData(files, today) {
   // paid games out the same fortnight, so ~10% are hits whatever got sorted first (the biggest games are).
   // Release shares (for growth) are counted among the sorted games, so a part-sorted set compares like with like.
   let paid = 0, hits = 0, rPaid = 0, rHits = 0, last12 = 0, prev24 = 0;
+  let aged = 0, unfound = 0;
+  for (const x of all) if (today - x.day >= NO_PLAYERS_AGE) { aged++; if (!x.reviews) unfound++; }
   for (const x of sorted) {
+    if (!isRival(x)) continue;
     const age = today - x.day;
     if (age <= RECENT) last12++; else if (age <= SPAN) prev24++;
   }
@@ -143,7 +159,7 @@ export function nicheData(files, today) {
     paid++; if (x.earn >= HIT) hits++;
     if (age <= RECENT) { rPaid++; if (x.earn >= HIT) rHits++; }
   }
-  const base = { hit: paid ? hits / paid : 0.1, recentHit: rPaid ? rHits / rPaid : 0.1, last12, prev24, paid };
+  const base = { hit: paid ? hits / paid : 0.1, recentHit: rPaid ? rHits / rPaid : 0.1, last12, prev24, paid, noPlayers: aged ? unfound / aged : null };
   const rows = rowsFor(sorted, soon, listed, families, base, today);
   return { rows, base, all, sorted, soon, total: all.length, families, listed, hasColumn: !!g?.columns?.includes("niche") };
 }
@@ -211,7 +227,7 @@ export function nicheView(ctx, files, redraw) {
   const cov = d.sorted.length / Math.max(1, d.total);
   const intro = h("p.mm-note", h("b", "Experimental. "), `Claude (Haiku) read each game's store page and filed it under a niche: what you actually do in it. ${num(d.sorted.length)} of ${num(d.total)} games from the last three years are sorted so far (${pct(cov)}), in ${num(Object.keys(d.listed).length)} niches and ${num(Object.keys(d.families).length)} families.`,
     cov < 0.5 ? " With this few, most niches are thin: treat it as a first look." : "");
-  const how = h("p.mm-small", `How this works: a hit is a paid game whose estimated revenue beat 90% of the paid games out the same fortnight (the earn index; free games left out), so games of every age compare fairly. On Steam ${pct(d.base.hit)} of paid games are hits. Each niche's rate is pulled toward that as if it had ${PRIOR} more average games. Growth: its share of new releases in the last year against the two years before. The niche names and the filing are Claude's and can be wrong for single games; the counts are what matter.`);
+  const how = h("p.mm-small", `How this works: a hit is a paid game whose estimated revenue beat 90% of the paid games out the same fortnight (the earn index; free games left out), so games of every age compare fairly. On Steam ${pct(d.base.hit)} of paid games are hits. Each niche's rate is pulled toward that as if it had ${PRIOR} more average games. Crowding counts rivals: games with at least one review, since over half of new games get under 10 and many none. "Found no players": of a niche's games out 3+ months, the share with no review at all (Steam: ${d.base.noPlayers == null ? "–" : pct(d.base.noPlayers)}); high means a low-effort game dies there. Growth: its share of new releases with a review in the last year against the two years before. The niche names and the filing are Claude's and can be wrong for single games; the counts are what matter.`);
 
   let body;
   if (v.view === "after") {
@@ -229,7 +245,7 @@ export function nicheView(ctx, files, redraw) {
     const inside = insideGroup(d, v.group.kind, v.group.id, today).filter((r) => r.games >= (v.group.kind === "all" ? 10 : 3));
     if (v.view === "map") body = mapView(ctx, inside, d.base.hit, v, paint);
     else if (v.view === "time") body = timeView(ctx, inside, d.base.hit);
-    else if (v.view === "words") body = wordsView(ctx, inside, d.base.hit);
+    else if (v.view === "words") body = wordsView(ctx, inside, d.base.hit, d.base.noPlayers);
     else {
       const fresh = newNiches(v.group.kind === "all" ? d.rows : inside);
       const sorted = sortRows(inside, v.sort);
@@ -293,8 +309,9 @@ function table(ctx, v, rows, { recent = false, paint, sortable = false }) {
     { key: "name", label: "Niche" },
     { key: recent ? "recentLift" : "lift", label: "Hit chance", tip: recent ? "Paid games out in the last year that earned a hit, pulled toward the average" : "Paid games out 2 weeks to 3 years that earned a hit, pulled toward the average", num: true },
     { key: "medRev", label: "Typical paid game", tip: "Median estimated lifetime net revenue of its paid games", num: true },
-    { key: "games", label: "Games", tip: "Released in the last three years", num: true },
-    { key: "rel90", label: "New in 90 days", tip: "Rivals: released in the last 90 days", num: true },
+    { key: "noPlayers", label: "Found no players", tip: "Of its games out 3+ months, the share with not a single review. High: a low-effort game dies here, so the quality bar is high", num: true },
+    { key: "games", label: "Games", tip: "Rivals: released in the last three years, with at least one review", num: true },
+    { key: "rel90", label: "New in 90 days", tip: "Rivals: released in the last 90 days, with at least one review", num: true },
     { key: "soon", label: "Coming soon", tip: "Dated within 18 months or with a demo out", num: true },
     { key: "growth", label: "Growth", tip: "Its share of new releases in the last year against the two years before", num: true },
   ];
@@ -312,6 +329,7 @@ function table(ctx, v, rows, { recent = false, paint, sortable = false }) {
     h("td.mm-num", { title: `${recent ? r.rHits : r.hits} of ${recent ? r.rPaid : r.paid} paid games earned a hit (${r.sure})` },
       h("b", pct(rate)), h("span.mm-dim", ` ${times(lift)}`)),
     h("td.mm-num", usd(r.medRev)),
+    h("td.mm-num", { title: r.noPlayers == null ? "Too few games out 3+ months to tell" : `${num(r.unfound)} of ${num(r.aged)} games out 3+ months have no review` }, r.noPlayers == null ? "–" : pct(r.noPlayers)),
     h("td.mm-num", num(r.games)),
     h("td.mm-num", num(r.rel90)),
     h("td.mm-num", num(r.soon)),
@@ -331,6 +349,9 @@ export const NICHE_CSS = MINE_CSS + `
 .mkv-merged .mmn-row.is-open td { background: var(--fb-hover); }
 .mkv-merged .mmn-row.is-thin td { color: var(--fb-muted); }
 .mkv-merged .mmn-name { font-weight: 600; }
+/* Eight columns: let the niche name and the headings wrap, so the table fits without scrolling sideways. */
+.mkv-merged .mmn-table td:first-child { white-space: normal; min-width: 170px; }
+.mkv-merged .mmn-table th { white-space: normal; }
 .mkv-merged .mmn-detail td { background: var(--fb-card-2); padding: 8px 12px 12px; font-size: 0.86rem; line-height: 1.5; }
 .mkv-merged .mmn-about { margin: 0 0 4px; }
 .mkv-merged .mmn-table th button { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }

@@ -168,7 +168,7 @@ def test_hit_index_compares_games_of_the_same_age():
 def test_small_tags_are_pulled_toward_steams_hit_rate():
     """4 hits in 16 games isn't a 25% hit rate yet: it's pulled toward Steam's, more than 40 in 160 is."""
     def tag_rows(n, hits):
-        gs = [market.Game(appid=i, release_day=900, coming_soon=False, reviews=0, tags=(1 if i < n else 2,),
+        gs = [market.Game(appid=i, release_day=900, coming_soon=False, reviews=1, tags=(1 if i < n else 2,),
                           earn=95 if i < hits or n <= i < n + 10 else 10) for i in range(n + 100)]
         return {t["tag"]: t for t in market.trends(gs, {}, 960, None, {})["tags"]}
     small, big = tag_rows(16, 4)[1], tag_rows(160, 40)[1]
@@ -344,3 +344,11 @@ def test_update_history_in_games_json(tmp_path, rng):
     assert rows[1001]["upd90"] is None, "not read yet"
     # Every update day only for games big enough to be a breakout hit.
     assert market.update_fields([TODAY - 200, TODAY - 10, TODAY - 10], 9000, TODAY) == [2, TODAY - 10, [TODAY - 200, TODAY - 10]]
+
+
+def test_crowding_counts_only_games_with_a_review():
+    """Releases (crowding) count rivals players found: a game with no review isn't one."""
+    gs = [market.Game(appid=i, release_day=950, coming_soon=False, reviews=(5 if i < 20 else 0), tags=(1,), earn=50)
+          for i in range(40)]
+    tags = {t["tag"]: t for t in market.trends(gs, {}, 960, None, {})["tags"]}
+    assert tags[1]["releases"] == 20

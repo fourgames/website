@@ -134,7 +134,7 @@ export function mapView(ctx, rows, base, v, paint) {
     svg.append(svgEl("line", { x1: x(n), x2: x(n), y1: M.top, y2: H - M.bottom, class: "mm-grid" }));
     text({ x: x(n), y: H - M.bottom + 16, "text-anchor": "middle", class: "mm-axis" }, num(n));
   }
-  text({ x: (M.left + W - M.right) / 2, y: H - 8, "text-anchor": "middle", class: "mm-axis mm-axis-title" }, "Games out in the last year (crowding, log scale)");
+  text({ x: (M.left + W - M.right) / 2, y: H - 8, "text-anchor": "middle", class: "mm-axis mm-axis-title" }, "Games out in the last year with a review (crowding, log scale)");
   text({ x: M.left, y: H - 8, class: "mm-axis mm-axis-end" }, "← fewer rivals");
   text({ x: W - M.right, y: H - 8, "text-anchor": "end", class: "mm-axis mm-axis-end" }, "more rivals →");
   const yt = (M.top + H - M.bottom) / 2;
@@ -191,7 +191,7 @@ export function timeView(ctx, rows, base) {
   if (!list.length) return h("p.mm-note", "Too few niches with 10+ paid games yet. More will show as more games are sorted.");
   const labels = ["2½–3 yrs ago", "2–2½", "1½–2", "1–1½", "½–1", "last ½ yr"];
   return h("div",
-    h("p.mm-sub", "Each bar is half a year, oldest left, the last six months right. Bar height: games that came out (each row on its own scale, so it's the shape that counts); the coloured part: those that earned a hit (the last six months have had less time, so their hits are still coming). The best hit chances first."),
+    h("p.mm-sub", "Each bar is half a year, oldest left, the last six months right. Bar height: games that came out and got at least one review (each row on its own scale, so it's the shape that counts); the coloured part: those that earned a hit (the last six months have had less time, so their hits are still coming). The best hit chances first."),
     h("div.mmn-time",
       ...list.map((r) => h("div.mmn-time-row",
         h("div.mmn-time-name", h("b", r.name), h("div.mm-small.mm-dim", `hit chance ${pct(r.hitRate)} · ${r.growth === Infinity ? "new" : r.growth ? `share ${times(r.growth)}` : ""}`)),
@@ -206,22 +206,34 @@ export function timeView(ctx, rows, base) {
 
 // --- D. In words --------------------------------------------------------------------------------
 
-function sentence(r, base) {
+// "Found no players" in words, against Steam's share `s` (nicheData's base.noPlayers).
+export function noPlayersVs(r, s) {
+  if (r.noPlayers == null || s == null) return "";
+  return r.noPlayers >= s * 1.3 ? `more than Steam's ${pct(s)}: a low-effort game dies here, the bar is high`
+    : r.noPlayers <= s * 0.7 ? `fewer than Steam's ${pct(s)}: even modest games find some players` : `about Steam's ${pct(s)}`;
+}
+export function noPlayersWords(r, s) {
+  if (r.noPlayers == null) return "";
+  const vs = noPlayersVs(r, s);
+  return ` ${pct(r.noPlayers)} of its games out 3+ months found no players${vs ? `, ${vs}` : ""}.`;
+}
+
+function sentence(r, base, noBase) {
   const lift = base ? r.hitRate / base : null;
   const out = [`${oneIn(r.hitRate)} of its paid games earned a hit`];
   out.push(lift >= 1.2 ? `: ${lift.toFixed(1)} times as often as on Steam overall (${oneIn(base)}).` : lift <= 0.8 ? `: less often than on Steam overall (${oneIn(base)}).` : `: about as often as on Steam overall (${oneIn(base)}).`);
   const pace = r.growth === Infinity ? " It's new: almost all its games came out this year." : r.growth >= 1.3 ? ` It's growing: its share of new games is ${times(r.growth)} what it was.` : r.growth != null && r.growth <= 0.75 ? " Fewer games of this kind come out than before." : "";
-  return `${out.join("")} ${num(r.games)} games in three years, ${num(r.last12)} in the last year, ${num(r.soon)} coming.${pace} A typical paid one makes ${usd(r.medRev)}.`;
+  return `${out.join("")} ${num(r.games)} games with a review in three years, ${num(r.last12)} in the last year, ${num(r.soon)} coming.${pace} A typical paid one makes ${usd(r.medRev)}.${noPlayersWords(r, noBase)}`;
 }
 
-export function wordsView(ctx, rows, base) {
+export function wordsView(ctx, rows, base, noBase = null) {
   const h = ctx.h;
   const list = solid(rows, 15);
   if (!list.length) return h("p.mm-note", "Too few niches with 15+ paid games yet. More will show as more games are sorted.");
   const best = [...list].sort((a, b) => b.hitRate - a.hitRate).slice(0, 10);
   const hard = [...list].filter((r) => r.paid >= 30 && !best.includes(r)).sort((a, b) => a.hitRate - b.hitRate).slice(0, 5);
   const card = (r) => h("div.mmn-card", h("b", r.name), r.familyName && r.familyName !== r.name ? h("span.mm-dim", ` · ${r.familyName}`) : null,
-    r.about ? h("p.mmn-about.mm-dim", r.about) : null, h("p.mmn-words", sentence(r, base)), bestLine(h, r));
+    r.about ? h("p.mmn-about.mm-dim", r.about) : null, h("p.mmn-words", sentence(r, base, noBase)), bestLine(h, r));
   return h("div",
     h("h3.mmn-h3", "Where games do best"), ...best.map(card),
     hard.length ? h("h3.mmn-h3", "Where it's hardest") : null, ...hard.map(card));

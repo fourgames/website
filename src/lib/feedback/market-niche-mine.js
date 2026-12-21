@@ -11,7 +11,7 @@
 //
 // The numbers come from market-niches.js (nicheData rows); nicheFacts() is the pure part, for the test.
 
-import { likeness, followUps } from "./market-niche-views.js";
+import { likeness, followUps, noPlayersVs } from "./market-niche-views.js";
 
 const HIT = 90;
 const PREFIX = "mkv-niches-";
@@ -113,7 +113,9 @@ function nicheBlock(ctx, d, today, niche, niche2, self) {
       fact(h, "Crowding", crowd ? h("span.mmn-state", { class: crowd[1] }, crowd[0]) : h("b", `${games(r.games)} sorted`),
         `${crowd ? `${games(r.games)} in 3 years, ` : `in 3 years (only ${cov < 0.1 ? (cov * 100).toFixed(1) : Math.round(cov * 100)}% of games are sorted yet), `}${num(r.rel90)} in the last 90 days, ${num(r.soon)} coming soon${r.growth > 0 ? ` · growth ${r.growth === Infinity ? "new" : times(r.growth)}` : ""}`),
       fact(h, "Hit chance", h("b", pct(r.hitRate)), `${times(r.lift)} Steam's ${pct(d.base.hit)} · ${num(r.hits)} of ${num(r.paid)} paid games (${r.sure})`),
-      fact(h, "Typical paid game", h("b", usd(r.medRev)), r.medEarn != null ? `earn index ${Math.round(r.medEarn)}` : ""))
+      fact(h, "Typical paid game", h("b", usd(r.medRev)), r.medEarn != null ? `earn index ${Math.round(r.medEarn)}` : ""),
+      fact(h, "Found no players", h("b", r.noPlayers == null ? "–" : pct(r.noPlayers)),
+        r.noPlayers == null ? "too few games out 3+ months to tell" : `${num(r.unfound)} of ${num(r.aged)} games out 3+ months have no review${noPlayersVs(r, d.base.noPlayers) ? ` · ${noPlayersVs(r, d.base.noPlayers)}` : ""}`))
       : h("p.mm-small.mm-dim", `No other game in this niche is sorted yet (${num(d.sorted.length)} of ${num(d.total)} games are so far), so there are no numbers for it yet.`),
     f.rivals.length ? h("p.mm-small", h("b", self ? "Closest rivals: " : "Biggest in it: "), ...f.rivals.flatMap((g, i) => [i ? " · " : "", link(g),
       h("span.mm-dim", ` (${month(g.day)}, ${num(g.reviews)} reviews${g.rev != null ? `, ${usd(g.rev)}` : ""}${self && g.like != null ? `, ${pct(g.like)} alike` : ""})`)])) : null,

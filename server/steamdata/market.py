@@ -58,6 +58,8 @@ from .config import DEFAULT_DB_PATH, USER_AGENT
 log = logging.getLogger("steamdata.market")
 
 DEFAULT_MARKET_DIR = "/srv/fourgames/steamdata/market"
+# Crowding (a tag's releases and their growth) counts only games with this many reviews: see trends().
+RIVAL_MIN_REVIEWS = 1
 DAY = 86400
 EPOCH_ORDINAL = 719163      # datetime.date(1970, 1, 1).toordinal(): day numbers to dates
 RECENT_DAYS = 3 * 365       # games.json: released in the last three years
@@ -988,8 +990,11 @@ def trends(games: list[Game], tag_names: dict[int, str], today: int, first: int 
     don't turn into sales. The review-count hit rate stays as reviewHitRate."""
     released = [g for g in games if g.release_day is not None and not g.coming_soon and g.release_day <= today]
     w = SUPPLY_WINDOW
-    now_set = [g for g in released if today - w < g.release_day <= today]
-    year_ago = [g for g in released if today - 365 - w < g.release_day <= today - 365]
+    # Crowding counts rivals players found: games with at least one review. Over half of new games get
+    # under 10 reviews and many none at all, so counting every release mostly counts games nobody bought.
+    rivals = [g for g in released if (g.reviews or 0) >= RIVAL_MIN_REVIEWS]
+    now_set = [g for g in rivals if today - w < g.release_day <= today]
+    year_ago = [g for g in rivals if today - 365 - w < g.release_day <= today - 365]
     in_window = [g for g in released if today - HIT_RATE_WINDOW[1] <= g.release_day <= today - HIT_RATE_WINDOW[0]]
     review_set = [g for g in in_window if g.hit is not None]
     earn_set = [g for g in in_window if g.earn is not None]
@@ -1124,7 +1129,7 @@ def find_alerts(games: list[Game], trend: dict[str, Any], today: int) -> list[di
                    f"paid games earn a hit ×{t['hitLift']:.1f} as often as all new games"]
             if t["supply"] is not None: why.append(f"releases ×{t['supply']:.1f} vs a year ago (share of Steam)")
             alerts.append({"key": f"tag:{t['tag']}", "kind": "tag", "tag": t["tag"], "title": f"{t['name']} is heating up",
-                           "detail": "; ".join(why) + f". {t['releases']} releases in the last {trend['supplyWindow']} days.",
+                           "detail": "; ".join(why) + f". {t['releases']} releases with a review in the last {trend['supplyWindow']} days.",
                            "score": t["heat"] or 0})
             tag_alerts += 1
     for g in games:

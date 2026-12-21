@@ -1,7 +1,7 @@
 """The weekly niche post: a short Discord message each Monday that sums up the dashboard's Market
 section 7 ("Experimental: niches"), so a trend shows without opening the dashboard.
 
-Four kinds of line, each linking into section 7 (fourgames.se/fb-dash/#app=market&m=niches...):
+Four kinds of line, each linking into section 7 (fourgames.se/fb-dash#app=market&m=niches...):
   - More releases: niches with more games out in the last 4 weeks than their usual 4 weeks (the year before).
   - More hits: niches with more hits (earn index 90+) among games out 2 to 6 weeks than usual (a game's
     earn index means something from 2 weeks out, like section 7's MIN_AGE).
@@ -35,7 +35,7 @@ from typing import Any
 
 from . import niches as niche_store
 
-DASHBOARD = "https://fourgames.se/fb-dash/"
+DASHBOARD = "https://fourgames.se/fb-dash"
 HIT = 90                  # earn index 90+: a hit (market-niches.js HIT)
 MIN_AGE = 14              # days out before the earn index says anything
 WINDOW = 28               # "the last weeks": 4 weeks

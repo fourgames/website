@@ -39,7 +39,7 @@ def test_message_lines_and_links():
                                 set(), TODAY, TODAY * 86400)
     lines = text.splitlines()
     assert lines[0].startswith("**Market niches, week of")
-    assert "[power-washing sim](<https://fourgames.se/fb-dash/#app=market&m=niches&v=time&g=family:3>) 6 out in 4 weeks (usually none)" in text
+    assert "[power-washing sim](<https://fourgames.se/fb-dash#app=market&m=niches&v=time&g=family:3>) 6 out in 4 weeks (usually none)" in text
     assert "Breakout: [Game 10]" in text and "g=tag:1702" in text
     assert "New niches from Claude: [junk clean-out]" in text and "(5)" in text
     assert seen == {10} and len(lines) <= 10

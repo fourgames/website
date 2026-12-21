@@ -15,7 +15,7 @@ const times = (x) => x == null || !Number.isFinite(x) ? "–" : `×${x.toFixed(x
 const usd = (n) => n == null || !Number.isFinite(n) ? "–" : n >= 1e6 ? `$${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}k` : `$${Math.round(n)}`;
 const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const storeUrl = (appid) => `https://store.steampowered.com/app/${appid}/`;
-const oneIn = (x) => !x ? "none" : x >= 0.5 ? `${Math.round(x * 10)} in 10` : `1 in ${Math.max(2, Math.round(1 / x))}`;
+const oneIn = (x) => !x ? "none" : x >= 0.25 ? `${Math.round(x * 10)} in 10` : `1 in ${Math.max(2, Math.round(1 / x))}`;
 const month = (day) => new Date(day * 86400000).toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
 
 // --- E. After a hit (no DOM) ------------------------------------------------------------------
@@ -164,7 +164,7 @@ export function mapView(ctx, rows, base, v, paint) {
     const s = r.name.length > 28 ? `${r.name.slice(0, 27)}…` : r.name;
     const bw = s.length * 6.2, bx = x(r.last12) + 10, by = y(r.hitRate) + 4;
     const fx = bx + bw > W - 4 ? x(r.last12) - 10 - bw : bx;
-    if (boxes.some((b) => fx < b.x + b.w && fx + bw > b.x && Math.abs(by - b.y) < 12)) continue;
+    if (boxes.some((b) => fx < b.x + b.w && fx + bw > b.x && Math.abs(by - b.y) < 16)) continue;
     boxes.push({ x: fx, y: by, w: bw });
     text({ x: fx, y: by, class: "mm-axis mmn-map-label" }, s);
   }
@@ -179,7 +179,7 @@ export function mapView(ctx, rows, base, v, paint) {
 
 function bestLine(h, r) {
   if (!r.best?.length) return null;
-  return h("div.mm-small", h("b", "Best earners: "), ...r.best.slice(0, 4).flatMap((g, i) => [i ? " · " : "",
+  return h("div.mm-small", h("b", "Best earners: "), ...[...r.best].sort((a, b) => (b.rev || 0) - (a.rev || 0)).slice(0, 4).flatMap((g, i) => [i ? " · " : "",
     h("a.mm-link", { href: storeUrl(g.appid), target: "_blank", rel: "noopener" }, g.name), h("span.mm-dim", ` (${usd(g.rev)})`)]));
 }
 
@@ -198,7 +198,9 @@ export function timeView(ctx, rows, base) {
         h("div.mmn-bars", ...r.halves.map((n, i, all, top = Math.max(1, ...all)) => h("div.mmn-bar", { title: `${labels[i]}: ${n} games, ${r.halfHits[i]} hits` },
           h("div.mmn-bar-all", { style: `height:${Math.round((n / top) * 100)}%` },
             h("div.mmn-bar-hit", { style: `height:${n ? Math.round((r.halfHits[i] / n) * 100) : 0}%` }))))),
-        h("div.mm-small.mmn-time-n", `${num(r.halves[4] + r.halves[5])} in the last year`)))),
+        h("div.mm-small.mmn-time-n", `${num(r.halves[4] + r.halves[5])} in the last year`))),
+      // Which half-year each bar is, under the last row.
+      h("div.mmn-time-row.mmn-time-axis", h("div"), h("div.mmn-bars.mmn-bars-axis", ...labels.map((l) => h("div.mmn-bar.mm-small.mm-dim", l))), h("div"))),
     h("p.mm-small.mm-dim", `Steam's hit chance: ${pct(base)}.`));
 }
 
@@ -324,6 +326,9 @@ export const VIEW_CSS = `
 .mkv-merged .mmn-bar-all { width: 100%; background: var(--fb-line); border-radius: 3px 3px 0 0; display: flex; align-items: flex-end; min-height: 1px; }
 .mkv-merged .mmn-bar-hit { width: 100%; background: var(--fb-positive); border-radius: 3px 3px 0 0; }
 .mkv-merged .mmn-time-n { text-align: right; }
+.mkv-merged .mmn-time-axis { border-bottom: 0; padding-top: 0; }
+.mkv-merged .mmn-bars-axis { height: auto; }
+.mkv-merged .mmn-bars-axis .mmn-bar { justify-content: center; text-align: center; font-size: 0.7rem; line-height: 1.2; }
 .mkv-merged .mmn-after-head { cursor: pointer; }
 .mkv-merged .mmn-linkbtn { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: var(--fb-accent); cursor: pointer; text-decoration: underline; }
 .mkv-merged .mmn-after tr.is-hit td { color: var(--fb-positive); }

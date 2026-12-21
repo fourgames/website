@@ -25,6 +25,8 @@ const usd = (n) => n == null || !Number.isFinite(n) ? "–" : n >= 1e6 ? `$${+(n
 const storeUrl = (appid) => `https://store.steampowered.com/app/${appid}/`;
 const month = (day) => new Date(day * 86400000).toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
 
+const MIN_RIVAL_REVIEWS = 10;
+
 // --- The numbers (no DOM) ------------------------------------------------------------------
 
 // One niche's numbers and games, for a game of ours (`self`: its row in games.json, for its tags) or an idea.
@@ -35,7 +37,10 @@ export function nicheFacts(d, nid, today, self = null) {
   const row = d.rows.find((r) => r.id === Number(nid)) || null;
   const games = d.sorted.filter((g) => (g.niche || []).includes(Number(nid)) && (!self || g.appid !== self.appid));
   const withLike = games.map((g) => ({ ...g, like: self ? likeness(self, g) : null }));
-  const rivals = [...withLike].sort((a, b) => self ? (b.like - a.like) || b.reviews - a.reviews : b.reviews - a.reviews || b.day - a.day).slice(0, RIVALS);
+  const order = (a, b) => self ? (b.like - a.like) || b.reviews - a.reviews : b.reviews - a.reviews || b.day - a.day;
+  // A rival players have actually bought (10+ reviews) first: a game nobody plays isn't competition.
+  const played = withLike.filter((g) => g.reviews >= MIN_RIVAL_REVIEWS).sort(order);
+  const rivals = [...played, ...withLike.filter((g) => !(g.reviews >= MIN_RIVAL_REVIEWS)).sort(order)].slice(0, RIVALS);
   const hits = withLike.filter((g) => g.earn != null && g.earn >= HIT && today - g.day <= 365).sort((a, b) => (b.rev || 0) - (a.rev || 0)).slice(0, RIVALS);
   return { row, rivals, hits, n: games.length };
 }

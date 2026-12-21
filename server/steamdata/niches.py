@@ -686,6 +686,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--batch", action="store_true", help="send every game still to do as one Message Batch")
     c.add_argument("--limit", type=int, default=0)
     c.add_argument("--seed", type=int, default=2)
+    c.add_argument("--released", action="store_true", help="only released games (not coming soon)")
+    c.add_argument("--min-reviews", type=int, default=0, help="only games with at least this many reviews")
     sub.add_parser("collect")
     sub.add_parser("fold")
     args = parser.parse_args(argv)
@@ -711,7 +713,8 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "classify":
             if not store.niche_list():
                 raise SystemExit("no niches yet: run discover and split first")
-            todo = store.todo(read_games(steam_db, now))
+            todo = [g for g in store.todo(read_games(steam_db, now))
+                    if (not args.released or not g["soon"]) and g["reviews"] >= args.min_reviews]
             if args.sync:
                 rng = random.Random(args.seed)
                 todo = rng.sample(todo, min(len(todo), args.limit or 400))

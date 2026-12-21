@@ -13,10 +13,20 @@
 // the list. Data: games.json and upcoming.json's "niche" column (niche ids) and games.json's "niches"
 // ({families: {id: [name, tag]}, niches: {id: [name, family, about, added]}}).
 //
-// Contract: nicheView(ctx, files, redraw) returns one element. files = { overview, games, upcoming }.
+// At the top, the controls: pause or resume niche sorting and its spend cap (ctx.niches() / ctx.setNiches(),
+// niches.json in the data repo, like research games), and what the server's job is doing and why
+// (files.status: market/niches-status, written every 10 minutes by niches.py auto). The job also stops
+// when the dashboard's credit guard pauses Claude (free credit only, unless that's turned off).
+//
+// Contract: nicheView(ctx, files, redraw) returns one element. files = { overview, games, upcoming, status, statusError }.
 // The pure part, nicheData(), is exported for the test (market-niches.test.mjs).
 
 const PREFIX = "mkv-niches-";
+const DEFAULT_CAP = 20;    // niches.py DEFAULT_CAP: dollars spent on niches in all, unless set
+const STATE_WORDS = {
+  paused: ["Paused", "is-warn"], capped: ["Stopped at the cap", "is-warn"], credit: ["Stopped: credit", "is-warn"],
+  stopping: ["Stopping", "is-warn"], waiting: ["Waiting for store texts", null], running: ["Sorting", "is-ok"], idle: ["Up to date", "is-ok"],
+};
 const HIT = 90;            // earn index 90+: top 10% of its launch fortnight by estimated revenue
 const PRIOR = 30;          // shrinkage: as if each niche also had 30 games at the average rate
 const MIN_AGE = 14;        // days out before a game's earn index says anything
@@ -158,9 +168,10 @@ export function nicheView(ctx, files, redraw) {
   }
   const v = kept, h = ctx.h, d = v.data;
   const paint = () => redraw();
-  if (!d.hasColumn) return h("div", h("p.mm-note.mm-stale", h("b", "The server's market files don't have niches yet."),
+  const head = controls(ctx, v, files, paint);
+  if (!d.hasColumn) return h("div", head, h("p.mm-note.mm-stale", h("b", "The server's market files don't have niches yet."),
     " They're added the night after the server's niche file exists (or now: ", h("code", "sudo systemctl start steamdata-market"), ")."));
-  if (!d.sorted.length) return h("div", h("p.mm-note", "No game has been sorted into a niche yet."));
+  if (!d.sorted.length) return h("div", head, h("p.mm-note", "No game has been sorted into a niche yet."));
   const tagName = (id) => files.overview?.tags?.[id] || `tag ${id}`;
 
   // 1. New niches doing well
@@ -195,11 +206,45 @@ export function nicheView(ctx, files, redraw) {
     sorted.length > v.shown ? h("button.mm-btn.mm-more", { type: "button", onclick: () => { v.shown += PAGE; paint(); } }, `Show more (${num(sorted.length - v.shown)} more)`) : null);
 
   const cov = d.sorted.length / Math.max(1, d.total);
-  return h("div.mmn",
+  return h("div.mmn", head,
     h("p.mm-note", h("b", "Experimental. "), `Claude (Haiku) read each game's store page and filed it under a niche: what you actually do in it. ${num(d.sorted.length)} of ${num(d.total)} games from the last three years are sorted so far (${pct(cov)}), in ${num(Object.keys(d.listed).length)} niches and ${num(Object.keys(d.families).length)} families.`,
       cov < 0.5 ? " With this few, most niches are thin: treat it as a first look." : ""),
     newSection, insideSection,
     h("p.mm-small", `How this works: a hit is a paid game whose estimated revenue beat 90% of the paid games out the same fortnight (the earn index; free games left out), so games of every age compare fairly. On Steam ${pct(d.base.hit)} of paid games are hits. Each niche's rate is pulled toward that as if it had ${PRIOR} more average games. Growth: its share of new releases in the last year against the two years before. The niche names and the filing are Claude's and can be wrong for single games; the counts are what matter.`));
+}
+
+// Pause / resume, the cap, and what the server's job is doing.
+function controls(ctx, v, files, paint) {
+  const h = ctx.h, set = ctx.niches ? ctx.niches() : {}, st = files.status;
+  const paused = !!set.paused, cap = Number(set.capUsd) > 0 ? Number(set.capUsd) : DEFAULT_CAP;
+  const money = (n) => n == null || !Number.isFinite(n) ? "–" : `$${n.toFixed(2)}`;
+  const save = (fields, done) => { if (ctx.setNiches) { ctx.setNiches(fields, done); paint(); } };
+  const pending = st && (st.paused !== paused || (st.cap != null && Math.abs(st.cap - cap) > 0.001));
+  const [label, cls] = paused ? STATE_WORDS.paused : STATE_WORDS[st?.state] || ["Not started", null];
+  v.capInput ||= h("input.mm-select.mmn-cap", { type: "number", min: "1", step: "1", inputmode: "decimal", "aria-label": "Spend cap in dollars" });
+  if (document.activeElement !== v.capInput) v.capInput.value = String(cap);
+  const saveCap = () => {
+    const n = Math.round(parseFloat(v.capInput.value) * 100) / 100;
+    if (!(n > 0)) { v.capInput.value = String(cap); return; }
+    if (n !== cap) save({ capUsd: n }, `Niche sorting stops at $${n.toFixed(2)} spent`);
+  };
+  const left = ctx.creditLeft ? ctx.creditLeft() : null;
+  return h("div.mmn-ctl", { role: "group", "aria-label": "Niche sorting with Claude" },
+    h("div.mmn-ctl-row",
+      h("span.mmn-state", { class: cls }, label),
+      h("span.mmn-reason", paused ? "No Claude credit is used until you resume. Open batches are cancelled (what Claude hasn't started isn't billed)."
+        : st?.reason || (files.statusError ? "The server's job hasn't reported yet." : "Loading what the server's job is doing…")),
+      h("span.mmn-switch", h("button.mm-btn", { type: "button", onclick: () => save({ paused: !paused }, paused ? "Niche sorting resumed: the server picks it up within 15 minutes" : "Niche sorting paused: no more Claude credit used (within 15 minutes)") },
+        paused ? "Resume niche sorting" : "Pause niche sorting"),
+      h("span.mm-dim", paused ? " (uses Claude credit again)" : " (uses no more Claude credit)"))),
+    h("div.mmn-ctl-row.mm-small",
+      h("span", "Spent on niches: ", h("b", money(st?.spent)), " of the cap:"),
+      h("label.mmn-pick", "stop at $", v.capInput),
+      h("button.mm-btn", { type: "button", onclick: saveCap }, "Save cap"),
+      left != null ? h("span.mm-dim", ` · Claude credit left (shared with research): ${money(left)}`) : null,
+      st?.at ? h("span.mm-dim", ` · checked ${ctx.fmtDateTime ? ctx.fmtDateTime(st.at) : new Date(st.at * 1000).toLocaleString()}`) : null),
+    pending ? h("p.mm-small.mmn-pending", "Saved. The server picks this up on its next check (every 10 minutes).") : null,
+    h("p.mm-small.mm-dim", "Like research games, it also stops by itself: at the cap, and when the dashboard's credit guard pauses Claude (under $1 of free credit left, or it expired, unless “Only use free credit” is off). Each step is posted to the alerts channel on Discord."));
 }
 
 function sortRows(rows, sort) {
@@ -255,5 +300,15 @@ export const NICHE_CSS = `
 .mkv-merged .mmn-about { margin: 0 0 4px; }
 .mkv-merged .mmn-table th button { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
 .mkv-merged .mmn-pick { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mkv-merged .mmn-ctl { background: var(--fb-card); border: 1px solid var(--fb-line); border-radius: 12px; padding: 10px 14px; margin: 0 0 14px; }
+.mkv-merged .mmn-ctl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 2px 0; }
+.mkv-merged .mmn-ctl p { margin: 6px 0 0; }
+.mkv-merged .mmn-state { font-weight: 700; font-size: 0.8rem; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--fb-line); white-space: nowrap; }
+.mkv-merged .mmn-state.is-ok { color: var(--fb-positive); border-color: var(--fb-positive); }
+.mkv-merged .mmn-state.is-warn { color: var(--fb-warning); border-color: var(--fb-warning); }
+.mkv-merged .mmn-reason { flex: 1 1 260px; }
+.mkv-merged .mmn-cap { width: 5.5em; }
+.mkv-merged .mmn-switch { white-space: nowrap; }
+.mkv-merged .mmn-pending { color: var(--fb-accent); }
 .mkv-merged .mm-select { font: inherit; font-size: 0.9rem; color: var(--fb-ink); background: var(--fb-card-2); border: 1px solid var(--fb-line); border-radius: 8px; padding: 5px 8px; max-width: 100%; }
 `;

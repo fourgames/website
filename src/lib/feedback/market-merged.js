@@ -740,7 +740,7 @@ const st = {
   tab: "make", small: true, sort: "best", shown: 15, q: "", sel: null, qMin: 10,
   rel: { days: 30, indie: true, self: false, godot: false, adult: false }, relShown: 25,
 };
-const NEEDS = { make: ["trends", "games", "growth"], sign: ["trends", "upcoming", "godot"], steam: ["growth", "trends", "games", "godot"], ideas: ["trends", "games", "growth"], tags: ["trends", "games", "upcoming", "godot"], price: ["trends", "games", "upcoming", "godot"], niches: ["games", "upcoming"] };
+const NEEDS = { make: ["trends", "games", "growth"], sign: ["trends", "upcoming", "godot"], steam: ["growth", "trends", "games", "godot"], ideas: ["trends", "games", "growth"], tags: ["trends", "games", "upcoming", "godot"], price: ["trends", "games", "upcoming", "godot"], niches: ["games", "upcoming", "niches-status"] };
 const today = () => st.files.overview?.today ?? Math.floor(Date.now() / 1000 / DAY);
 const tagNames = () => st.files.overview?.tags || {};
 const storeUrl = (appid) => `https://store.steampowered.com/app/${appid}/`;
@@ -846,7 +846,7 @@ function draw() {
     ideas: () => waitFor(["overview", ...NEEDS.ideas], "Loading the market data to score your ideas…", ideasTab),
     tags: () => waitFor(["overview", ...NEEDS.tags], "Loading every game's tags…", tagsTab),
     price: () => waitFor(["overview", ...NEEDS.price], "Loading every game's price…", priceTab),
-    niches: () => waitFor(["overview", ...NEEDS.niches], "Loading every game's niche…", nichesTab),
+    niches: () => waitFor(["overview", "games", "upcoming"], "Loading every game's niche…", nichesTab),
   }[st.tab]();
   st.root.replaceChildren(
     waitFor(["overview", "trends"], "Loading today's briefing…", todayView),
@@ -880,7 +880,7 @@ function priceTab() {
 
 // Tab 7 lives in market-niches.js; same guard.
 function nichesTab() {
-  try { return nicheView(C, { overview: st.files.overview, games: st.files.games, upcoming: st.files.upcoming }, draw); }
+  try { return nicheView(C, { overview: st.files.overview, games: st.files.games, upcoming: st.files.upcoming, status: st.files["niches-status"] || null, statusError: st.errors["niches-status"] || null }, draw); }
   catch (e) { console.error(e); return C.h("p.mm-note", `The niche view couldn't draw: ${e.message}. The rest of the page still works.`); }
 }
 

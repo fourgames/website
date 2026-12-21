@@ -221,13 +221,15 @@ const CLEARED_PATH = "cleared.json";
 // The files only the dashboard writes: what you marked fixed, your Claude credit, the games you
 // want to bundle with and the games you compare with.
 async function loadCleared() {
-  const [cleared, credit, bundleWith, compareWith, research] = await Promise.allSettled([getJson("cleared.json"), getJson("credit.json"), getJson("bundles.json"), getJson("competitors.json"), getJson("research.json")]);
+  const [cleared, credit, bundleWith, compareWith, research, niches] = await Promise.allSettled([getJson("cleared.json"), getJson("credit.json"), getJson("bundles.json"), getJson("competitors.json"), getJson("research.json"), getJson("niches.json")]);
   // None saved yet (or a test copy of the data without them): keep what's on screen.
   state.cleared = cleared.value || state.cleared || {};
   state.credit = credit.value || state.credit || null;
   state.bundleWith = bundleWith.value || state.bundleWith || {};
   state.compareWith = compareWith.value || state.compareWith || {};
   state.research = research.value || state.research || {};
+  // Market section 7's niche sorting: {paused, capUsd, at} (server/steamdata/niches.py reads it).
+  state.niches = niches.value || state.niches || {};
 }
 
 // Steam's sales for every game (feedback/sales.py), one file; kept as it was if it can't be read.
@@ -1333,6 +1335,13 @@ function askResearch() {
   }).then((got) => got && setResearch(got.appId, { name: got.name, at: now(), group: got.group }, "Added: read on the next run"));
 }
 
+// Market section 7: pause or resume niche sorting, or set its spend cap (server/steamdata/niches.py auto
+// reads niches.json from the data repo every 10 minutes and stops before it sends anything more).
+function setNiches(fields, done) {
+  const what = "paused" in fields ? (fields.paused ? "paused" : "resumed") : `cap $${fields.capUsd}`;
+  saveData("niches", "niches.json", (data) => ({ ...data, ...fields, at: now() }), `Market niches: ${what} [skip ci]`, done);
+}
+
 function setResearch(appId, fields, done) {
   saveData("research", RESEARCH_PATH, (data) => {
     if (fields) data[appId] = { ...(data[appId] || {}), ...fields };
@@ -1494,6 +1503,8 @@ function ownSalesDetail() {
 }
 // capsule: the store art the sidebar already shows, by app id, for views that only hold app ids.
 const marketHelpers = () => ({ h, svgEl, chips, about, adminGet, adminSend, saved: DATA_OVERRIDE || VIEW_AS ? null : saved, fmtNum, fmtDate, fmtDateTime, plural, copy, store, dataOverride: DATA_OVERRIDE, ownSales: ownSales(), ownSalesDetail: ownSalesDetail(),
+  // Niche sorting's switch and cap (niches.json), saved like research.json; the credit Claude may still use.
+  niches: () => state.niches || {}, setNiches: setNiches, creditLeft: () => creditLeft(),
   capsule: (appId) => [...(state.index?.games || []), ...researchGames()].find((g) => g.appId === Number(appId))?.capsule
     // Our own unreleased games have no capsule in the index yet - Deadstop had none, so every view
     // that shows store art showed a blank for the one game being readied. The site's own Steam data

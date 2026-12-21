@@ -26,6 +26,7 @@ SCHEMA_VERSION = 2
 # Columns added after the first version: (column, its definition). Added to an older file on open.
 ADDED_COLUMNS = [
     ("ai", "INTEGER"), ("ai_text", "TEXT"), ("ai_at", "INTEGER"), ("ai_due", "INTEGER"),
+    ("news_at", "INTEGER"), ("news_due", "INTEGER"),
 ]
 
 # The store page's AI disclosure is read for games first released from this day on (unix time,
@@ -33,6 +34,17 @@ ADDED_COLUMNS = [
 AI_SINCE = 1672531200
 AI_WANTED = ("snapshot_due IS NOT NULL AND type = 'game' AND (coming_soon = 1 "
              f"OR MIN(COALESCE(release_ts, original_release_ts), COALESCE(original_release_ts, release_ts)) >= {AI_SINCE})")
+
+# The update history (GetNewsForApp) is read for the games the Market shows: released in the last
+# NEWS_YEARS years, and coming soon. news_due NULL: never read, due now (biggest first).
+NEWS_YEARS = 3
+
+
+def news_wanted(now: float) -> str:
+    since = int(now) - NEWS_YEARS * 365 * cadence.DAY
+    return ("snapshot_due IS NOT NULL AND type = 'game' AND (coming_soon = 1 "
+            f"OR MIN(COALESCE(release_ts, original_release_ts), COALESCE(original_release_ts, release_ts)) >= {since})")
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (
@@ -211,6 +223,18 @@ CREATE TABLE IF NOT EXISTS demo_daily (
 -- The store's long description ("About This Game", HTML stripped, cut to TEXT_KEEP characters),
 -- saved with each metadata fetch for niches.py; '' when the store has none.
 CREATE TABLE IF NOT EXISTS app_text (appid INTEGER PRIMARY KEY, about TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
+-- The game's own announcements (ISteamNews/GetNewsForApp, the developer's feed only): when, and what
+-- kind. kind: patch (Steam's "patchnotes" tag or a patch-like title), update (an update or content
+-- post by its title), news (the rest). Only dates and titles, no text.
+CREATE TABLE IF NOT EXISTS app_news (
+    appid  INTEGER NOT NULL,
+    gid    TEXT NOT NULL,
+    ts     INTEGER NOT NULL,
+    kind   TEXT NOT NULL,
+    title  TEXT,
+    PRIMARY KEY (appid, gid)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS app_news_by_time ON app_news(appid, ts);
 CREATE TABLE IF NOT EXISTS tags (tagid INTEGER PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS genres (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -252,7 +276,8 @@ FROM apps a WHERE a.godot = 1;
 """
 
 TEXT_KEEP = 4000  # characters of the long description kept in app_text (~1,250 tokens)
-DUE_COLUMNS = {"snapshot": "snapshot_due", "players": "players_due", "details": "details_due", "ai": "ai_due"}
+DUE_COLUMNS = {"snapshot": "snapshot_due", "players": "players_due", "details": "details_due", "ai": "ai_due",
+               "news": "news_due"}
 
 # Snapshot fields that go into app_changes when they change (not on the first fill).
 TRACKED = ("name", "visible", "unlisted", "release_ts", "coming_soon", "early_access",
@@ -410,6 +435,9 @@ class Store:
             # Never read first, newest appid first.
             "ai": f"SELECT appid FROM apps WHERE {AI_WANTED} AND COALESCE(ai_due, 0) <= ? "
                   "ORDER BY COALESCE(ai_due, 0), appid DESC LIMIT ?",
+            # Never read first, the most reviewed first.
+            "news": f"SELECT appid FROM apps WHERE {news_wanted(now)} AND COALESCE(news_due, 0) <= ? "
+                    "ORDER BY COALESCE(news_due, 0), reviews DESC LIMIT ?",
         }[lane]
         return [r[0] for r in self.db.execute(query, (int(now), limit))]
 
@@ -418,13 +446,16 @@ class Store:
         if lane == "ai":
             return self.db.execute(f"SELECT COUNT(*) FROM apps WHERE {AI_WANTED} AND COALESCE(ai_due, 0) <= ?",
                                    (int(now),)).fetchone()[0]
+        if lane == "news":
+            return self.db.execute(f"SELECT COUNT(*) FROM apps WHERE {news_wanted(now)} AND COALESCE(news_due, 0) <= ?",
+                                   (int(now),)).fetchone()[0]
         return self.db.execute(f"SELECT COUNT(*) FROM apps WHERE {column} <= ?", (int(now),)).fetchone()[0]
 
     def delay(self, lane: str, appids: Iterable[int], until: float) -> None:
         """Tries these again later (after a failed request)."""
         column = DUE_COLUMNS[lane]
         # ai_due starts NULL (due now) instead of 0, so it doesn't need to be set.
-        where = "" if lane == "ai" else f" AND {column} IS NOT NULL"
+        where = "" if lane in ("ai", "news") else f" AND {column} IS NOT NULL"
         with self.transaction() as db:
             db.executemany(f"UPDATE apps SET {column} = MAX(COALESCE({column}, 0), ?) WHERE appid = ?{where}",
                            [(int(until), a) for a in appids])
@@ -720,6 +751,31 @@ class Store:
                 self._change(appid, now, "ai", prev["ai"], int(result.disclosed))
             db.execute("UPDATE apps SET ai = ?, ai_text = ?, ai_at = ?, ai_due = ? WHERE appid = ?",
                        (int(result.disclosed), result.text or None, now, cadence.next_details(now, days, rng), appid))
+
+    # The update history
+
+    def news_read_before(self, appid: int) -> bool:
+        row = self.db.execute("SELECT news_at FROM apps WHERE appid = ?", (appid,)).fetchone()
+        return bool(row and row[0])
+
+    def save_news(self, appid: int, posts: list | None, now: float, rng: random.Random) -> int:
+        """posts None: Steam has no such app now; tried again in a week. Returns the posts new to us."""
+        now = int(now)
+        with self.transaction() as db:
+            prev = db.execute("SELECT reviews, coming_soon FROM apps WHERE appid = ?", (appid,)).fetchone()
+            if prev is None:
+                return 0
+            if posts is None:
+                db.execute("UPDATE apps SET news_due = ? WHERE appid = ?", (now + cadence.HIDDEN_RETRY, appid))
+                return 0
+            before = db.total_changes
+            db.executemany("INSERT OR IGNORE INTO app_news (appid, gid, ts, kind, title) VALUES (?, ?, ?, ?, ?)",
+                           [(appid, p.gid, p.ts, p.kind, p.title) for p in posts])
+            added = db.total_changes - before
+            last = max((p.ts for p in posts), default=None)
+            db.execute("UPDATE apps SET news_at = ?, news_due = ? WHERE appid = ?",
+                       (now, now + cadence.news_interval(prev["reviews"] or 0, bool(prev["coming_soon"]), last, now, rng), appid))
+            return added
 
     # Engine signals
 

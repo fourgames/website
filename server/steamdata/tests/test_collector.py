@@ -200,3 +200,31 @@ def test_demos_of_upcoming_games_are_followed(config, store, http, web, clock, r
                      (int(clock.now) - (cadence.DEMO_RELEASED_DAYS + 1) * cadence.DAY,))
     assert store.sync_demos(clock.now) == (0, 1)
     assert tuple(store.db.execute("SELECT snapshot_due, players_due FROM demos WHERE appid = 31").fetchone()) == (None, None)
+
+
+def test_update_history_biggest_first_then_only_the_newest(config, store, http, web, clock, rng):
+    world(web)
+    day = 86400
+    web.news = {1942280: [
+        {"gid": "3", "title": "Big Content Update", "date": int(NOW) - 5 * day, "feedname": "steam_community_announcements"},
+        {"gid": "2", "title": "Hotfix 1.1.2", "date": int(NOW) - 9 * day, "feedname": "steam_community_announcements",
+         "tags": ["patchnotes"]},
+        {"gid": "1", "title": "Out now!", "date": int(NOW) - 400 * day, "feedname": "steam_community_announcements"},
+    ], 10: [{"gid": "9", "title": "Patch notes", "date": int(NOW) - 200 * day, "feedname": "steam_community_announcements",
+             "tags": ["patchnotes"]}]}
+    run_for(Collector(config, store, http, clock=clock, rng=rng), clock, 3600)
+    asked = [int(c[3]["appid"]) for c in web.calls_to("GetNewsForApp")]
+    # Each recent or upcoming game once, the most reviewed first; the whole history the first time.
+    assert asked[:2] == [1942280, 10] and len(asked) == len(set(asked))
+    assert all(c[3]["count"] == "100" and c[3]["maxlength"] == "1" for c in web.calls_to("GetNewsForApp"))
+    rows = store.db.execute("SELECT gid, kind FROM app_news WHERE appid = 1942280 ORDER BY ts").fetchall()
+    assert [tuple(r) for r in rows] == [("1", "news"), ("2", "patch"), ("3", "update")]
+    due = store.db.execute("SELECT news_due FROM apps WHERE appid = 1942280").fetchone()[0]
+    assert NOW + 2 * day < due < NOW + 8 * day   # big and posting lately: within a week
+    # Next time only the newest posts are asked for, and what's saved stays.
+    clock.now = due + 1
+    web.calls.clear()
+    run_for(Collector(config, store, http, clock=clock, rng=rng), clock, 600)
+    again = [c for c in web.calls_to("GetNewsForApp") if c[3]["appid"] == "1942280"]
+    assert again and again[0][3]["count"] == "25"
+    assert store.db.execute("SELECT COUNT(*) FROM app_news WHERE appid = 1942280").fetchone()[0] == 3

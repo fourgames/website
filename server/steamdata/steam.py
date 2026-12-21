@@ -6,6 +6,8 @@
   Deck rating, developers and publishers. Keyless. This is the daily snapshot.
 - api.steampowered.com/ISteamUserStats/GetNumberOfCurrentPlayers: one app's players right now.
 - api.steampowered.com/IStoreService/GetTagList: the user tags' names.
+- api.steampowered.com/ISteamNews/GetNewsForApp: a game's own announcements (patch notes, updates,
+  news), only their dates, titles and Steam's tags (maxlength=1 drops the text). Keyless.
 - store.steampowered.com/api/appdetails: one app's full store data (genres, languages, legal notice,
   description...). Strictly rate limited, so only for the monthly metadata refresh.
 - store.steampowered.com/app/<appid>/: the store page itself, only for its "AI Generated Content
@@ -240,6 +242,56 @@ def current_players(http: Http, appid: int) -> int | None:
     if res.get("result") != 1:
         return None
     return _int(res.get("player_count"))
+
+
+# News (update history)
+
+NEWS_FEED = "steam_community_announcements"  # the developer's own posts, not press feeds
+NEWS_FIRST = 100   # posts asked for the first time: the whole recent history in one request
+NEWS_AGAIN = 25    # later: only the newest (the gid keeps the ones already saved)
+_PATCH_WORDS = re.compile(r"\b(patch|hotfix|hot-fix|bug ?fix(es)?|fixes|v?\d+\.\d+(\.\d+)*[a-z]?)\b", re.I)
+_UPDATE_WORDS = re.compile(r"\b(update|expansion|content|season|chapter|dlc|overhaul|rework|new (map|mode|level|biome|character|boss|area)s?)\b", re.I)
+
+
+@dataclass(frozen=True)
+class NewsPost:
+    gid: str
+    ts: int
+    kind: str   # patch | update | news
+    title: str
+
+
+def news_kind(title: str, tags: list | None) -> str:
+    """patch: Steam's "patchnotes" tag (the developer ticked it) or a patch-like title; update: an
+    update or content post by its title (Steam marks no major update in this API); news: the rest
+    (trailers, sales, awards, release posts)."""
+    if tags and "patchnotes" in tags:
+        return "patch"
+    if _UPDATE_WORDS.search(title or ""):
+        return "update"
+    if _PATCH_WORDS.search(title or ""):
+        return "patch"
+    return "news"
+
+
+def news(http: Http, appid: int, count: int) -> list[NewsPost] | None:
+    """The game's own announcements, newest first. None when Steam has no such app."""
+    try:
+        data = http.get_json(f"{API}/ISteamNews/GetNewsForApp/v2/",
+                             {"appid": appid, "count": count, "maxlength": 1, "feeds": NEWS_FEED})
+    except HttpError as error:
+        if error.status in (403, 404):  # no such app / not public
+            return None
+        raise
+    items = ((data.get("appnews") or {}).get("newsitems") or []) if isinstance(data, dict) else []
+    out = []
+    for n in items:
+        ts = _int(n.get("date"))
+        if not ts or n.get("feedname") != NEWS_FEED:
+            continue
+        title = " ".join(str(n.get("title") or "").split())[:160]
+        out.append(NewsPost(str(n.get("gid") or f"{appid}-{ts}"), ts, news_kind(title, n.get("tags")), title))
+    return out
 
 
 # Tags

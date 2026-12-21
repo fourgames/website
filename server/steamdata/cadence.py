@@ -41,6 +41,20 @@ ZERO_MAX_DAYS = 30
 DEMO_RELEASED_DAYS = 90
 DEMO_SYNC_EVERY = HOUR
 DEMO_ZERO_MAX_DAYS = 7
+# The update history (GetNewsForApp): bigger games and ones that posted lately are read again sooner.
+NEWS_TIERS = [(1000, 3), (100, 7), (0, 21)]   # (at least this many reviews, days)
+NEWS_ACTIVE_DAYS = 30   # posted within this many days: at most a week between reads
+NEWS_QUIET_DAYS = 365   # silent this long and under 100 reviews: every 60 days
+
+
+def news_interval(reviews: int, coming_soon: bool, last_post: int | None, now: float,
+                  rng: random.Random) -> int:
+    days = next(d for low, d in NEWS_TIERS if reviews >= low)
+    if coming_soon or (last_post and now - last_post <= NEWS_ACTIVE_DAYS * DAY):
+        days = min(days, 7)
+    elif reviews < 100 and (not last_post or now - last_post > NEWS_QUIET_DAYS * DAY):
+        days = 60
+    return jitter(days * DAY, rng)
 
 
 def day_number(ts: float) -> int:

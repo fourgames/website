@@ -115,6 +115,7 @@ class FakeWeb:
         self.pcgw_pages: dict[int, tuple[str, int, str]] = {}  # pageid -> (title, revid, text)
         self.fail: dict[str, list] = {}  # path -> replies to give before the normal one
         self.page_size = 10000
+        self.news: dict[int, list[dict]] = {}  # appid -> its GetNewsForApp items, newest first
 
     def __call__(self, url, headers, timeout):
         parts = urllib.parse.urlsplit(url)
@@ -131,6 +132,7 @@ class FakeWeb:
             "/IStoreBrowseService/GetItems/v1/": self.get_items,
             "/ISteamUserStats/GetNumberOfCurrentPlayers/v1/": self.current_players,
             "/IStoreService/GetTagList/v1/": self.tag_list,
+            "/ISteamNews/GetNewsForApp/v2/": self.app_news,
             "/api/appdetails": self.app_details,
             "/w/api.php": self.wiki,
         }.get(parts.path)
@@ -171,6 +173,10 @@ class FakeWeb:
         if appid not in self.players:
             return 404, {}, b'{"response":{"result":42}}'
         return {"response": {"player_count": self.players[appid], "result": 1}}
+
+    def app_news(self, p):
+        items = self.news.get(int(p["appid"]), [])[:int(p.get("count", 20))]
+        return {"appnews": {"appid": int(p["appid"]), "newsitems": items, "count": len(items)}}
 
     def tag_list(self, p):
         return {"response": {"version_hash": "1", "tags": [{"tagid": 19, "name": "Action"},

@@ -1,7 +1,7 @@
 """The collector: one thread, one request at a time, each host at its own pace.
 
 Work is split into lanes (the app list, tag names, the daily snapshot, player counts, the monthly
-demos, metadata, the store pages' AI disclosure, PCGamingWiki). Each lane takes what's due from the
+demos, the games' own news posts (update history), metadata, the store pages' AI disclosure, PCGamingWiki). Each lane takes what's due from the
 database a small batch at a time. The loop picks the lane whose host may be asked soonest (lanes sharing a host go in the order
 below, so the daily snapshot goes before player counts), sleeps until then, and does one request.
 """
@@ -233,6 +233,26 @@ class AiLane(Lane):
         self.store.delay("ai", [appid], now + cadence.DAY)
 
 
+class NewsLane(Lane):
+    """ISteamNews/GetNewsForApp: each recent or upcoming game's own posts (db.news_wanted), never-read
+    first (most reviews first), then as often as cadence.news_interval says. Last on the Web API
+    host, so it only uses what the snapshot, player counts and demos leave."""
+
+    name = "news"
+    idle = 120.0
+
+    def refill(self, now):
+        return self.store.due("news", now, 100)
+
+    def run(self, appid, now):
+        count = steam.NEWS_AGAIN if self.store.news_read_before(appid) else steam.NEWS_FIRST
+        posts = steam.news(self.c.http, appid, count)
+        self.counts["posts"] += self.store.save_news(appid, posts, now, self.c.rng)
+
+    def give_up(self, appid, now):
+        self.store.delay("news", [appid], now + cadence.DAY)
+
+
 class PcgwLane(Lane):
     """PCGamingWiki, weekly: the pages linking each engine, then the changed pages' wikitext."""
 
@@ -313,7 +333,7 @@ class Collector:
         wiki = Limiter("www.pcgamingwiki.com", cfg.pcgw_seconds, throttle_pause=300)
         # Order matters for lanes sharing a host: earlier ones go first.
         all_lanes = [AppListLane(self, webapi), TagsLane(self, webapi), SnapshotLane(self, webapi),
-                     PlayersLane(self, webapi), DemosLane(self, webapi), DetailsLane(self, store_api), AiLane(self, store_api), PcgwLane(self, wiki)]
+                     PlayersLane(self, webapi), DemosLane(self, webapi), NewsLane(self, webapi), DetailsLane(self, store_api), AiLane(self, store_api), PcgwLane(self, wiki)]
         self.lanes = [lane for lane in all_lanes if lanes is None or lane.name in lanes]
         self.next_summary = 0.0
         self.day: int | None = None
@@ -453,7 +473,7 @@ class Collector:
         trouble = sum(lane.counts["throttled"] + lane.counts["failed"] for lane in self.lanes)
         try:
             due = ", ".join(f"{name} {self.store.count_due(name, now):,}"
-                            for name in ("snapshot", "players", "details", "ai")
+                            for name in ("snapshot", "players", "details", "ai", "news")
                             if any(lane.name == name for lane in self.lanes))
         except Exception:
             due = "?"

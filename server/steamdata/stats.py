@@ -83,6 +83,16 @@ def report(db: sqlite3.Connection, path: Path, now: float | None = None) -> str:
                      + (f" ({disclosed / read:.0%})" if read else ""))
     except sqlite3.OperationalError:
         pass  # a file the collector hasn't opened since the AI columns were added
+    try:
+        from .db import news_wanted
+        wanted_news = news_wanted(now)
+        n_wanted = one(f"SELECT COUNT(*) FROM apps WHERE {wanted_news}")
+        n_read = one(f"SELECT COUNT(*) FROM apps WHERE {wanted_news} AND news_at IS NOT NULL")
+        kinds = dict(db.execute("SELECT kind, COUNT(*) FROM app_news GROUP BY kind").fetchall())
+        lines.append(f"Update history: {n_read:,} of {n_wanted:,} recent and upcoming games read; posts: "
+                     + ", ".join(f"{k} {kinds.get(k, 0):,}" for k in ("patch", "update", "news")))
+    except sqlite3.OperationalError:
+        pass  # a file the collector hasn't opened since the news columns were added
 
     daily_today = one("SELECT COUNT(*) FROM app_daily WHERE day = ?", today)
     # From app_daily (keyed by day, so quick) rather than counting today's samples.

@@ -65,6 +65,9 @@ function unpack(file, upcoming = false) {
     earn: upcoming ? null : r[c.earn] ?? null, rev: upcoming ? null : r[c.rev] ?? null,
     reviews: upcoming ? 0 : r[c.reviews] || 0,
     price: r[c.price] ?? null,
+    // Its patch and update posts (null: not read yet): in the last 90 days, the newest's day, all their days (big games only).
+    upd90: c.upd90 == null ? null : r[c.upd90] ?? null, updLast: c.updLast == null ? null : r[c.updLast] ?? null,
+    updDays: c.updDays == null ? null : r[c.updDays] ?? null,
   }));
 }
 
@@ -218,7 +221,7 @@ export function nicheView(ctx, files, redraw) {
       const inFam = (g) => (g.niche || []).some((n) => String(d.listed[n]?.[1]) === fam);
       v.follow.set(key, followUps(d.all, today, fam ? inFam : tag != null ? (g) => g.tags.includes(tag) : () => true));
     }
-    body = afterView(ctx, v.follow.get(key), d.base.hit, v, paint);
+    body = afterView(ctx, v.follow.get(key), d.base.hit, v, paint, today);
   } else if (!d.hasColumn || !d.sorted.length) {
     body = h("p.mm-note.mm-stale", !d.hasColumn ? "The server's market files don't have niches yet (they're added on the next nightly build). " : "No game has been sorted into a niche yet. ",
       "View E (after a hit) works already: it matches games by their Steam tags.");

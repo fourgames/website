@@ -819,20 +819,49 @@ def self_published(g: Game) -> bool:
 
 
 # rprice: realized price (cents); rev: estimated lifetime net revenue (dollars); earn: the earn index.
+# upd90: its patch and update posts in the last 90 days; updLast: the day of the newest one; updDays: the days of
+# all of them, only for games with UPD_DAYS_MIN_REVIEWS+ reviews (Market section 7 E: did the hit keep updating?).
+# All three null until the collector has read the game's posts; updLast null and upd90 0: read, never updated.
 GAME_COLUMNS = ["appid", "name", "day", "price", "reviews", "pos", "tags", "flags", "langs", "hit", "gain7", "gain28", "players",
-                "rprice", "rev", "earn", "players28", "niche"]
+                "rprice", "rev", "earn", "players28", "niche", "upd90", "updLast", "updDays"]
+UPD_DAYS_MIN_REVIEWS = 5000
+UPDATE_KINDS = ("patch", "update")
 
 
-def recent_rows(games: list[Game], today: int, niche_data: tuple | None = None) -> dict[str, Any]:
-    """niche: the game's niches from niches.py ([id] or [id, id2], ids into "niches"), null when not sorted yet."""
+def update_history(db: sqlite3.Connection) -> dict[int, list[int]]:
+    """Each game whose posts the collector has read: the days of its patch and update posts, oldest first."""
+    have = {r[1] for r in db.execute("PRAGMA table_info(apps)")}
+    if "news_at" not in have:
+        return {}
+    out: dict[int, list[int]] = {r[0]: [] for r in db.execute("SELECT appid FROM apps WHERE news_at IS NOT NULL")}
+    for appid, ts in db.execute(f"SELECT appid, ts FROM app_news WHERE kind IN {UPDATE_KINDS} ORDER BY appid, ts"):
+        if appid in out:
+            out[appid].append(ts // DAY)
+    return out
+
+
+def update_fields(days: list[int] | None, reviews: int, today: int) -> list:
+    """upd90, updLast, updDays for a games.json row."""
+    if days is None:
+        return [None, None, None]
+    return [sum(1 for d in days if today - d < 90), days[-1] if days else None,
+            sorted(set(days)) if reviews >= UPD_DAYS_MIN_REVIEWS else None]
+
+
+def recent_rows(games: list[Game], today: int, niche_data: tuple | None = None,
+                updates: dict[int, list[int]] | None = None) -> dict[str, Any]:
+    """niche: the game's niches from niches.py ([id] or [id, id2], ids into "niches"), null when not sorted yet.
+    updates: update_history()."""
     per, listed = niche_data or ({}, {})
+    updates = updates or {}
     rows = []
     for g in games:
         if g.release_day is None or g.coming_soon or not today - RECENT_DAYS <= g.release_day <= today:
             continue
         rows.append([g.appid, g.name, g.release_day, g.price, g.reviews, g.positive_pct, list(g.tags[:ROW_TAGS]),
                      flags(g), g.languages, g.hit, g.gain7, g.gain28, g.players_max,
-                     _round_money(g.rprice), _round_money(g.rev), g.earn, g.players_recent, per.get(g.appid)])
+                     _round_money(g.rprice), _round_money(g.rev), g.earn, g.players_recent, per.get(g.appid),
+                     *update_fields(updates.get(g.appid), g.reviews, today)])
     rows.sort(key=lambda r: -r[2])
     return {"columns": GAME_COLUMNS, "rows": rows, "topTags": TOP_TAGS, "revenueModel": revenue_model(),
             "niches": listed,
@@ -1218,6 +1247,7 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
         except Exception:  # one question failing mustn't stop the market files
             log.exception("insights failed")
             extra = None
+        updates = update_history(db)
         discounts = launch_discounts(games, launch_day_rows(db, first) if first is not None else [], first, latest,
                                      relaunched(db) if first is not None else set())
     finally:
@@ -1240,7 +1270,7 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
         "growth": write_json(os.path.join(out_dir, "growth.json.gz"),
                              {**growth(games, tag_names, genre_names, today, measured), "launchDiscounts": discounts,
                               "insights": extra}),
-        "games": write_json(os.path.join(out_dir, "games.json.gz"), recent_rows(games, today, niche_data)),
+        "games": write_json(os.path.join(out_dir, "games.json.gz"), recent_rows(games, today, niche_data, updates)),
         "godot": write_json(os.path.join(out_dir, "godot.json.gz"), {"games": godot}),
         "upcoming": write_json(os.path.join(out_dir, "upcoming.json.gz"), upcoming_rows(games, today, niche_data)),
         "trends": write_json(os.path.join(out_dir, "trends.json.gz"), trend),

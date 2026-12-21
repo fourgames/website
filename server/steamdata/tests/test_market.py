@@ -326,3 +326,21 @@ def test_launch_discounts_band_by_launch_day_discount_and_count_first_week_revie
     # A game out of Early Access (or relisted) isn't launching: it's skipped.
     assert market.launch_discounts(games, rows, first=100, latest=108, skip={1})["games"] == 2
     assert market.launch_discounts(games, [], first=None, latest=108) is None
+
+
+def test_update_history_in_games_json(tmp_path, rng):
+    db_path, out = tmp_path / "steam.db", tmp_path / "market"
+    make_steam(str(db_path), rng)
+    s = Store(str(db_path))
+    post = lambda gid, days_ago, kind: steam.NewsPost(gid, int(NOW - days_ago * DAY), kind, "x")  # noqa: E731
+    s.save_news(6000, [post("a", 10, "patch"), post("b", 100, "update"), post("c", 5, "news")], NOW, rng)
+    s.save_news(6001, [post("d", 3, "news")], NOW, rng)  # read: posts, but never an update
+    s.close()
+    market.build(str(db_path), str(out), now=NOW, post=False, fetch=False)
+    games = read(out, "games")
+    rows = {r[0]: dict(zip(games["columns"], r)) for r in games["rows"]}
+    assert (rows[6000]["upd90"], rows[6000]["updLast"], rows[6000]["updDays"]) == (1, TODAY - 10, None)
+    assert (rows[6001]["upd90"], rows[6001]["updLast"]) == (0, None)
+    assert rows[1001]["upd90"] is None, "not read yet"
+    # Every update day only for games big enough to be a breakout hit.
+    assert market.update_fields([TODAY - 200, TODAY - 10, TODAY - 10], 9000, TODAY) == [2, TODAY - 10, [TODAY - 200, TODAY - 10]]

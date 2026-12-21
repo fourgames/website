@@ -5,7 +5,7 @@
 const HIT = 90;
 const GENERIC = new Set([492, 4182, 19, 597, 21]);   // Indie, Singleplayer, Action, Casual, Adventure: say little about the kind
 const KEY_TAGS = 8;                                    // a game's kind: its first eight other tags, first counts most
-export const FOLLOW = { minReviews: 5000, minEarn: 95, minAge: 90, gap: 14, within: 730, minSim: 0.6, close: 0.85, maxPrice: 2499 };
+export const FOLLOW = { minReviews: 5000, minEarn: 95, minAge: 90, gap: 14, within: 730, minSim: 0.6, close: 0.85, maxPrice: 2499, quiet: 90 };
 const INDIE = 492;
 
 const num = (n) => n == null || !Number.isFinite(n) ? "–" : Math.round(n).toLocaleString("en-US");
@@ -28,6 +28,15 @@ export function likeness(a, b) {
   if (!ta.length || !tb.length) return 0;
   const one = (x, y) => { const ys = new Set(y); let got = 0, all = 0; x.forEach((t, i) => { const w = KEY_TAGS - i; all += w; if (ys.has(t)) got += w; }); return got / all; };
   return (one(ta, tb) + one(tb, ta)) / 2;
+}
+
+// Had the hit gone quiet by `day` (no patch or update post in the `quiet` days before)? null: its posts aren't read yet.
+// Also how many days since its last update then (null: none before that day).
+export function hitStateAt(hit, day, quiet = FOLLOW.quiet) {
+  if (!Array.isArray(hit.updDays)) return { quiet: null, since: null };
+  let last = null;
+  for (const d of hit.updDays) if (d <= day && (last == null || d > last)) last = d;
+  return { quiet: last == null || day - last >= quiet, since: last == null ? null : day - last };
 }
 
 // Breakout hits (paid indie games: Indie in their tags or $24.99 or less, earn ≥ 95, 5,000+ reviews, out 90+ days) and, for each, the paid games that came
@@ -55,7 +64,8 @@ export function followUps(games, today, pickHit = () => true, o = FOLLOW) {
       const sameNiche = (g.niche || []).some((n) => niches.has(n));
       const like = likeness(hit, g);
       if (!sameNiche && like < o.minSim) return;
-      followers.push({ ...g, like, sameNiche, of: hit.rev ? (g.rev || 0) / hit.rev : null, after: g.day - hit.day });
+      const then = hitStateAt(hit, g.day, o.quiet);
+      followers.push({ ...g, like, sameNiche, of: hit.rev ? (g.rev || 0) / hit.rev : null, after: g.day - hit.day, hitQuiet: then.quiet, hitSince: then.since });
     };
     for (const t of keyTags(hit).slice(0, 2)) for (const g of byTag.get(t) || []) consider(g);
     for (const n of niches) for (const g of byNiche.get(n) || []) consider(g);
@@ -64,9 +74,17 @@ export function followUps(games, today, pickHit = () => true, o = FOLLOW) {
     const closest = followers.filter((g) => g.like >= o.close).sort((a, b) => b.like - a.like || (b.rev || 0) - (a.rev || 0)).slice(0, 3);
     out.push({ hit, followers, closest, n: followers.length, hits: hitsAfter, rate: followers.length ? hitsAfter / followers.length : null,
       best: followers[0] || null, medRev: median(followers.map((g) => g.rev).filter((x) => x != null)),
-      medEarn: median(followers.map((g) => g.earn)) });
+      medEarn: median(followers.map((g) => g.earn)), split: quietSplit(followers) });
   }
   return out;
+}
+
+// The games that came out while the hit was still updating against those after it went quiet: how many, how many hits, median earn.
+export function quietSplit(followers) {
+  const part = (gs) => ({ n: gs.length, hits: gs.filter((g) => g.earn >= HIT).length, rate: gs.length ? gs.filter((g) => g.earn >= HIT).length / gs.length : null,
+    medEarn: median(gs.map((g) => g.earn).filter((x) => x != null)) });
+  return { quiet: part(followers.filter((g) => g.hitQuiet === true)), active: part(followers.filter((g) => g.hitQuiet === false)),
+    unknown: followers.filter((g) => g.hitQuiet == null).length };
 }
 
 // --- The view switch ---------------------------------------------------------------------------
@@ -209,11 +227,28 @@ export function wordsView(ctx, rows, base) {
 
 // --- E. After a hit -----------------------------------------------------------------------------
 
-export function afterView(ctx, list, base, v, paint) {
+const ago = (days) => days < 45 ? `${days} days` : days < 548 ? `${Math.round(days / 30.4)} months` : `${(days / 365).toFixed(1)} years`;
+
+// The hit's updates now, in words: still updating, went quiet (since when), or not read yet.
+function updateWords(hit, today) {
+  if (hit.upd90 == null) return "its update history isn't read yet";
+  if (hit.upd90 > 0) return `still updating: ${hit.upd90} update${hit.upd90 === 1 ? "" : "s"} in the last 90 days`;
+  if (hit.updLast == null) return "no update posts on Steam";
+  return `went quiet: last update ${month(hit.updLast)}, ${ago(today - hit.updLast)} ago`;
+}
+
+function splitWords(s, base) {
+  if (!s.quiet.n && !s.active.n) return null;
+  const one = (p) => p.n ? `${pct(p.rate)} earned a hit (${num(p.hits)} of ${num(p.n)}, median earn ${Math.round(p.medEarn)})` : "none came out";
+  return `After it went quiet (no update in the 90 days before): ${one(s.quiet)}. While it was still updating: ${one(s.active)}.`;
+}
+
+export function afterView(ctx, list, base, v, paint, today = null) {
   const h = ctx.h;
   if (!list.length) return h("p.mm-note", "No breakout hit here (a paid indie game with 5,000+ reviews among the top 5% earners of its launch fortnight, out 90+ days).");
   const all = list.flatMap((x) => x.followers);
   const uniq = new Map(all.map((g) => [g.appid, g]));
+  const allSplit = quietSplit(all);
   const fRate = uniq.size ? [...uniq.values()].filter((g) => g.earn >= HIT).length / uniq.size : null;
   const shown = v.afterShown || 10;
   const q = (v.afterQuery || "").trim().toLowerCase();
@@ -229,27 +264,31 @@ export function afterView(ctx, list, base, v, paint) {
         onclick: () => { v.afterOpen = open ? null : x.hit.appid; paint(); },
         onkeydown: (e) => { if (e.key === "Enter") { v.afterOpen = open ? null : x.hit.appid; paint(); } } },
       h("div", h("a.mm-link", { href: storeUrl(x.hit.appid), target: "_blank", rel: "noopener", onclick: (e) => e.stopPropagation() }, h("b", x.hit.name)),
-        h("span.mm-dim", ` · out ${month(x.hit.day)} · ${num(x.hit.reviews)} reviews · about ${usd(x.hit.rev)}`)),
+        h("span.mm-dim", ` · out ${month(x.hit.day)} · ${num(x.hit.reviews)} reviews · about ${usd(x.hit.rev)}`),
+        today != null ? h("div.mm-small", { class: x.hit.upd90 === 0 ? "mmn-quiet" : x.hit.upd90 > 0 ? "mmn-active" : "mm-dim" }, updateWords(x.hit, today)) : null),
       h("p.mmn-words", x.n
         ? `${num(x.n)} similar games came out after it; ${num(x.hits)} earned a hit (${pct(x.rate)}, Steam ${pct(base)}). `
           + (b ? `The best, ${b.name}, made about ${usd(b.rev)}: ${share(b.of)} of it, earn index ${b.earn}. ` : "")
           + (x.medRev != null ? `A typical one made ${usd(x.medRev)} (earn index ${Math.round(x.medEarn)}).` : "")
         : "No similar paid game came out after it yet."),
+      x.n && splitWords(x.split, base) ? h("p.mmn-words.mm-small", splitWords(x.split, base)) : null,
       x.closest.length ? h("p.mmn-words", h("b", "Closest to it: "), ...x.closest.flatMap((g, i) => [i ? "; " : "",
         h("a.mm-link", { href: storeUrl(g.appid), target: "_blank", rel: "noopener", onclick: (e) => e.stopPropagation() }, g.name),
-        ` (${pct(g.like)} alike, ${month(g.day)}): made ${usd(g.rev)}, ${share(g.of)} of it, earn ${g.earn}${g.earn >= HIT ? ", a hit" : ""}`]), ".") : null,
+        ` (${pct(g.like)} alike, ${month(g.day)}${g.hitQuiet ? `, ${g.hitSince == null ? "the hit had no update yet" : `${ago(g.hitSince)} after the hit's last update`}` : ""}): made ${usd(g.rev)}, ${share(g.of)} of it, earn ${g.earn}${g.earn >= HIT ? ", a hit" : ""}`]), ".") : null,
       x.n ? h("span.mm-small.mm-dim", open ? "Hide the games ▴" : "Show the games ▾") : null),
       open && x.n ? h("div.mm-small", "Sort: ", ...[["made", "most made first"], ["like", "most alike first"]].flatMap(([k, label], i) => [i ? " · " : "",
         (v.afterSort || "made") === k ? h("b", label) : h("button.mmn-linkbtn", { type: "button", onclick: () => { v.afterSort = k; paint(); } }, label)])) : null,
       open && x.n ? h("div.mm-scroll", h("table.mm-table.mmn-table",
         h("thead", h("tr", h("th", "Came after"), h("th.mm-num", "Out"), h("th.mm-num", "Reviews"), h("th.mm-num", { title: "Estimated lifetime net revenue so far" }, "Made"),
           h("th.mm-num", { title: "Its revenue against the breakout hit's" }, "Of the hit"), h("th.mm-num", { title: "Earn index: beat this % of paid games out the same fortnight. 90+ is a hit." }, "Earn"),
+          h("th", { title: "Was the breakout hit still updating when this game came out? Quiet: no patch or update post in the 90 days before." }, "Hit then"),
           h("th", { title: "Why it counts as the same kind" }, "Match"))),
         h("tbody", ...(v.afterSort === "like" ? [...x.followers].sort((a, b) => b.like - a.like || (b.rev || 0) - (a.rev || 0)) : x.followers).slice(0, 15).map((g) => h("tr", { class: g.earn >= HIT ? "is-hit" : null },
           h("td", h("a.mm-link", { href: storeUrl(g.appid), target: "_blank", rel: "noopener" }, g.name)),
           h("td.mm-num", `${month(g.day)} (+${Math.round(g.after / 30.4)} mo)`),
           h("td.mm-num", num(g.reviews)), h("td.mm-num", usd(g.rev)), h("td.mm-num", share(g.of)),
           h("td.mm-num", g.earn >= HIT ? h("b", g.earn) : String(g.earn)),
+          h("td.mm-small", g.hitQuiet == null ? "–" : g.hitQuiet ? `quiet${g.hitSince != null ? ` ${ago(g.hitSince)}` : ""}` : "updating"),
           h("td.mm-small", g.sameNiche ? "same niche" : `tags ${pct(g.like)} alike`)))))) : null,
       open && x.followers.length > 15 ? h("p.mm-small.mm-dim", `…and ${num(x.followers.length - 15)} more.`) : null);
     return line;
@@ -257,6 +296,9 @@ export function afterView(ctx, list, base, v, paint) {
   return h("div",
     h("p.mm-sub", "A breakout game leaves players wanting more of it. These are the biggest indie hits of the last three years, each followed by the paid games of the same kind that came out after it (2 weeks to 2 years later): the same niche, or the same main Steam tags. How well did coming second work?"),
     fRate != null ? h("p.mmn-words", h("b", `Games that came after a breakout hit earned a hit ${pct(fRate)} of the time`), `, against ${pct(base)} for every paid game on Steam (${num(uniq.size)} games).`) : null,
+    allSplit.quiet.n + allSplit.active.n ? h("p.mmn-words", h("b", "Did the hit going quiet help? "), splitWords(allSplit, base),
+      allSplit.unknown ? h("span.mm-dim", ` (${num(allSplit.unknown)} more not counted: their hit's update history isn't read yet.)`) : null)
+      : h("p.mm-small.mm-dim", "Whether each hit kept updating shows here once the collector has read the hits' Steam posts (patch notes and updates)."),
     h("div.mm-filterbar", h("label.mmn-pick", h("b", "Find "), v.afterInput, h("span.mm-small.mm-dim", "a hit, or a game that came after one"))),
     ...rows,
     q && !found.length ? h("p.mm-note", "No breakout hit or game after one matches that name.") : null,
@@ -285,4 +327,6 @@ export const VIEW_CSS = `
 .mkv-merged .mmn-after-head { cursor: pointer; }
 .mkv-merged .mmn-linkbtn { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: var(--fb-accent); cursor: pointer; text-decoration: underline; }
 .mkv-merged .mmn-after tr.is-hit td { color: var(--fb-positive); }
+.mkv-merged .mmn-quiet { color: var(--fb-warning); }
+.mkv-merged .mmn-active { color: var(--fb-positive); }
 `;

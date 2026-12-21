@@ -22,6 +22,7 @@ SteamDB: its terms forbid it. The data is for our own analysis: don't republish 
 | **Demos** of games coming soon or out at most 90 days (`apps.demos`): players and reviews | the same two endpoints, in the `demos` and `demo_daily` tables | reviews daily; players every 4 hours (100+), 12 (10+), a day (1+), nobody: 2 days, then 4, at most 7 |
 | Full metadata: genres, languages, age rating, controller support, Metacritic, achievements, DLC count, demos, the store's release-date text | store `api/appdetails` | new games first (newest first), then every 30 days |
 | Whether the game discloses AI-generated content, and how the developer says it uses it | the store page, `store.steampowered.com/app/<appid>/` | games first released since 2023 and games coming soon: newest first, then every 60 days (`AI_DAYS`) |
+| **Update history**: each of the game's own posts (date, title, kind: patch / update / news), no text | `ISteamNews/GetNewsForApp`, the developer's announcements feed only, keyless | the Market's games (released in the last 3 years; coming soon within 18 months or with a demo): most reviewed first, then every 3 days (1,000+ reviews), 7 (100+, coming soon, or posted in the last 30 days), 21, or 60 (small and silent a year) |
 | User tag names | `IStoreService/GetTagList` | weekly |
 | Which games are made with Godot | PCGamingWiki, and the store text above | weekly / with the metadata |
 
@@ -79,6 +80,7 @@ allow 100,000.
 | Player counts: 2,500 × 6 + 7,000 × 2 + 15,000 × 1 + ~125,000 nobody / ~25 days + new releases ~4,000 + Godot set: ~100 × 24 + ~400 × 12 + ~1,000 × 6 + ~8,500 nobody / ~5 days | ~70,000 |
 | Demos: ~5,000 followed × about one player sample every day or two, plus their daily reviews (~50) | ~3,000-5,000 |
 | **Total** | **~75,000** (~52 a minute) |
+| Update history: last in line, it takes only what's left (~20,000 a day spare). ~100,000 games, so the first pass takes about 5 days (biggest first, so the breakout hits are in on the first day); then ~6,000 a day | the rest |
 
 **store.steampowered.com/api/appdetails**, `APPDETAILS_PER_5MIN=120` (Steam allows about 200): at
 most 34,560 a day. The first pass over 150,000 games takes about 4.5 days, newest first. After that:
@@ -127,6 +129,7 @@ sample, ~70 MB of memory, a few KB/s of network (a few hundred MB a day, gzipped
 | `app_changes` | What changed between snapshots or metadata fetches: release date, coming soon → released, name, developers, tags, Steam Deck rating, platforms, genres, languages, hidden, gone from the app list |
 | `engine_signals` | Engine hints per game (below) |
 | `pcgw_pages` | The PCGamingWiki pages read, so unchanged ones aren't read again |
+| `app_news` | Each game's own Steam posts (appid, gid, unix time, kind, title). kind: `patch` (Steam's "patchnotes" tag, which the developer ticks, or a patch-like title), `update` (an update or content post by its title: Steam marks no "major update" in this API), `news` (the rest). `apps.news_at` / `news_due`: when it was read and is due next |
 | `demos`, `demo_daily` | The followed demos (their game in `parent`): reviews, players last and most; per day their reviews and highest player sample |
 | `tags`, `genres`, `categories` | Names for the ids in `apps` |
 | `http_log` | Requests per day and host: ok, throttled, failed, bytes |
@@ -303,6 +306,12 @@ still to do would cost before anything is sent. The full run goes through the Me
 price) with the list as a cached prefix. market.py adds each game's niches (`niche` column) and the list
 (`niches`) to games.json and upcoming.json; the dashboard's Market section 7, *Experimental: niches*
 (src/lib/feedback/market-niches.js), shows them.
+
+games.json also has each game's update history (from `app_news`, patch and update posts only):
+`upd90` (in the last 90 days), `updLast` (the day of the newest) and, for games with 5,000+ reviews,
+`updDays` (all of them); null until the collector has read the game. Section 7's view E (after a hit)
+uses them: whether the breakout hit is still updating, and how the games after it did when they came out
+after it went quiet (no update in the 90 days before) against while it was still updating.
 
 ```bash
 cd /srv/fourgames/own/server && set -a && . /etc/fourgames/gamedata.env && set +a

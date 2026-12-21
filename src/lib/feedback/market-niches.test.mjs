@@ -59,7 +59,7 @@ test("old files without the niche column give nothing", () => {
   assert.equal(d.rows.length, 0);
 });
 
-import { followUps, likeness } from "./market-niche-views.js";
+import { followUps, likeness, hitStateAt } from "./market-niche-views.js";
 
 test("after a hit: same-kind games that came later, by tags or niche", () => {
   const today = 20000;
@@ -81,6 +81,25 @@ test("after a hit: same-kind games that came later, by tags or niche", () => {
   assert.equal(x.hits, 1);
   assert.equal(x.closest[0].name, "Two point oh");
   assert.ok(Math.abs(x.followers[0].of - 345000 / 20e6) < 1e-9);
+});
+
+test("after a hit: did the follower come out while the hit was still updating?", () => {
+  const today = 20000;
+  const g = (appid, name, day, extra = {}) => ({ appid, name, day, tags: [723991, 42804, 1716, 3959, 4885], allTags: [723991, 42804, 1716, 3959, 4885], free: false, earn: 50, rev: 1000, reviews: 10, price: 999, niche: null, ...extra });
+  const games = [
+    // Megabonk-like: updates for three months, then silence.
+    g(1, "Breakout", 19000, { earn: 99, rev: 20e6, reviews: 100000, upd90: 0, updLast: 19100, updDays: [19010, 19040, 19100] }),
+    g(2, "While updating", 19150),
+    g(3, "After it went quiet", 19500, { earn: 98 }),
+  ];
+  const [x] = followUps(games, today);
+  const by = Object.fromEntries(x.followers.map((f) => [f.name, f]));
+  assert.equal(by["While updating"].hitQuiet, false);
+  assert.equal(by["After it went quiet"].hitQuiet, true);
+  assert.equal(by["After it went quiet"].hitSince, 400);
+  assert.equal(x.split.quiet.rate, 1);
+  assert.equal(x.split.active.rate, 0);
+  assert.deepEqual(hitStateAt({ updDays: null }, 19500), { quiet: null, since: null });
 });
 
 test("my game's niche: its rivals (most alike first, not itself) and the last year's hits", async () => {

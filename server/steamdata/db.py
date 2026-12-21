@@ -40,10 +40,16 @@ AI_WANTED = ("snapshot_due IS NOT NULL AND type = 'game' AND (coming_soon = 1 "
 NEWS_YEARS = 3
 
 
+NEWS_SOON_DAYS = 540  # coming soon: dated within this many days (or with a demo out), like upcoming.json
+
+
 def news_wanted(now: float) -> str:
-    since = int(now) - NEWS_YEARS * 365 * cadence.DAY
-    return ("snapshot_due IS NOT NULL AND type = 'game' AND (coming_soon = 1 "
-            f"OR MIN(COALESCE(release_ts, original_release_ts), COALESCE(original_release_ts, release_ts)) >= {since})")
+    now = int(now)
+    since = now - NEWS_YEARS * 365 * cadence.DAY
+    return ("snapshot_due IS NOT NULL AND type = 'game' AND ("
+            f"(coming_soon = 0 AND MIN(COALESCE(release_ts, original_release_ts), COALESCE(original_release_ts, release_ts)) >= {since}) "
+            f"OR (coming_soon = 1 AND (release_ts BETWEEN {now - 30 * cadence.DAY} AND {now + NEWS_SOON_DAYS * cadence.DAY} "
+            "OR (demos IS NOT NULL AND demos NOT IN ('', '[]')))))")
 
 
 SCHEMA = """

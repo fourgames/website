@@ -24,6 +24,7 @@ import { tagsView, openWith as openTagsWith } from "./market-tags.js";
 import { priceView, priceTrends } from "./market-price.js";
 import { insightsSection, saleEarly } from "./market-insights.js";
 import { nicheView, NICHE_CSS } from "./market-niches.js";
+import { VIEW_CSS } from "./market-niche-views.js";
 
 const DAY = 86400;
 const PREFIX = "mkv-merged-";
@@ -2804,7 +2805,7 @@ function injectStyle() {
   if (document.getElementById("mk-merged-style")) return;
   const el = document.createElement("style");
   el.id = "mk-merged-style";
-  el.textContent = CSS + NICHE_CSS;
+  el.textContent = CSS + NICHE_CSS + VIEW_CSS;
   document.head.append(el);
 }
 

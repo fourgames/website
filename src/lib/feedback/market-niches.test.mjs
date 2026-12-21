@@ -58,3 +58,27 @@ test("old files without the niche column give nothing", () => {
   assert.equal(d.hasColumn, false);
   assert.equal(d.rows.length, 0);
 });
+
+import { followUps, likeness } from "./market-niche-views.js";
+
+test("after a hit: same-kind games that came later, by tags or niche", () => {
+  const today = 20000;
+  const g = (appid, name, day, tags, extra = {}) => ({ appid, name, day, tags: tags.slice(0, 5), allTags: tags, free: false, earn: 50, rev: 1000, reviews: 10, price: 999, niche: null, ...extra });
+  const kind = [492, 723991, 42804, 1716, 3959, 4885];
+  const games = [
+    g(1, "Breakout", 19000, kind, { earn: 99, rev: 20e6, reviews: 100000 }),
+    g(2, "Two point oh", 19500, [723991, 42804, 1716, 3959, 4885], { earn: 98, rev: 345000 }),
+    g(3, "Came before", 18800, kind),
+    g(4, "Other kind", 19500, [492, 1, 2, 3, 4]),
+    g(5, "Same niche, other tags", 19600, [5, 6, 7], { niche: [9] }),
+    g(6, "Too soon after", 19005, kind),
+  ];
+  games[0].niche = [9];
+  assert.ok(likeness(games[0], games[1]) > 0.95);
+  const [x] = followUps(games, today);
+  assert.equal(x.hit.name, "Breakout");
+  assert.deepEqual(x.followers.map((f) => f.name), ["Two point oh", "Same niche, other tags"]);
+  assert.equal(x.hits, 1);
+  assert.equal(x.closest[0].name, "Two point oh");
+  assert.ok(Math.abs(x.followers[0].of - 345000 / 20e6) < 1e-9);
+});

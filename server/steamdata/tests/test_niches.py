@@ -87,3 +87,39 @@ def test_estimate_counts_missing_long_text():
     games = [game(1, long="x" * 1000), game(2, long=None)]
     out = niches.estimate(games, "list", long_chars=1000)
     assert out["games"] == 2 and out["with_long_text"] == 1 and out["usd_if_cached"] <= out["usd_if_not_cached"]
+
+
+def test_auto_waits_for_texts_then_sends_within_the_cap(tmp_path):
+    notes = []
+    claude = FakeClaude([{"id": "b1"}])
+    s = store_with_list(tmp_path, claude)
+    games = [game(a) for a in range(1, 150)] + [dict(game(500, long=None), queued=True) for _ in range(10)]
+    # Over 1% of the games still queue for their long text: nothing is sent.
+    assert s.auto(games, budget=8, notify=notes.append) == {"queued_for_text": 10}
+    games = games[:150]
+    out = s.auto(games, budget=8, notify=notes.append)
+    assert out["sent"]["requests"] == 8 and claude.calls[0][1] == "/messages/batches"
+    assert "sent 149 games" in notes[-1]
+    # Already spent near the cap: refused, said once.
+    (tmp_path / "x").mkdir()
+    s2 = store_with_list(tmp_path / "x", FakeClaude([]))
+    s2.write("INSERT INTO spend VALUES (0, 'x', 'claude-haiku-5-5', 0, 0, 0, 0, 0, 8.5)")
+    out = s2.auto(games, budget=8, notify=notes.append)
+    assert "stopped" in out and "NOT sending" in notes[-1]
+    n = len(notes)
+    s2.auto(games, budget=8, notify=notes.append)
+    assert len(notes) == n
+
+
+def test_auto_collects_and_folds(tmp_path):
+    notes = []
+    result = json.dumps({"custom_id": "c0", "result": {"type": "succeeded", "message": reply(
+        {"games": [{"i": 0, "niche": "power-washing sim", "niche2": "", "family": ""}]})}})
+    claude = FakeClaude([{"processing_status": "ended", "results_url": "https://x/results"}, result.encode(),
+                         reply({"map": []})])
+    s = store_with_list(tmp_path, claude)
+    s.write("INSERT INTO batches VALUES ('b1', 0, ?, 'sent', NULL)", (json.dumps({"c0": [[1, "h"]]}),))
+    s.write("INSERT INTO game_niche VALUES (9, 'h', NULL, NULL, 'odd one', NULL, 'm', 0)")
+    out = s.auto([game(1)], budget=8, notify=notes.append)
+    assert out["collected"][0]["saved"] == 1 and "fold" in out
+    assert "1 games sorted" in notes[0] and "all batches in" in notes[1]

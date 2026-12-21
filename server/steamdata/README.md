@@ -315,6 +315,16 @@ $P -m steamdata.niches collect                # save a finished batch's results
 $P -m steamdata.niches fold                   # new niches from the proposals
 ```
 
+Unattended: `steamdata-niches.timer` runs `niches auto` hourly. It collects finished batches (then folds),
+waits while more than 1% of the games still queue for their long text, and sends the rest as batches
+of 1,500 requests, never past `NICHES_BUDGET_USD` spent in all (set in `steamdata-niches.service`). New
+games join in batches of 100+, or once a day. It posts each step to the alerts webhook.
+
+```bash
+sudo install -m 644 /srv/fourgames/own/server/steamdata-niches.service /srv/fourgames/own/server/steamdata-niches.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now steamdata-niches.timer
+```
+
 ## Using the data
 
 - Steam: the Steam Web API Terms of Use (among other things, at most 100,000 calls a day). The

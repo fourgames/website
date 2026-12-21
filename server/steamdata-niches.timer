@@ -1,0 +1,12 @@
+# Runs steamdata-niches.service every hour (see there).
+# Install: sudo systemctl enable --now steamdata-niches.timer   Check: systemctl list-timers steamdata-niches
+[Unit]
+Description=Hourly market niches (Claude)
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

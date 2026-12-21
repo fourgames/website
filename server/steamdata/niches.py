@@ -72,6 +72,10 @@ MAX_LONG = 2000                     # characters of the long description sent (~
 TOP_TAGS = 6                        # tag names sent with each game
 NEW_MIN = 4                         # games that must share a proposed name before fold makes it a niche
 SYNC_PARALLEL = 4
+QUEUED_BELOW = 1_000_000_000        # details_due under this: put first in line by `texts`, not read yet
+BATCH_REQUESTS = 1500               # requests per Message Batch: ~80 KB each, well under the 256 MB cap
+AUTO_MIN_GAMES = 100                # auto sends a batch once this many wait, or once a day for fewer
+AUTO_WAIT_SHARE = 0.01              # auto waits while more than this share of the games still queue for text
 # A rough token count for the estimate.
 CHARS_PER_TOKEN = 2.85  # measured on the sample: 686 tokens for a 1,950-character game line
 
@@ -140,7 +144,7 @@ def read_games(steam_db: str, now: float) -> list[dict[str, Any]]:
         has_text = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'app_text'").fetchone() is not None
         now = int(now)
         rows = db.execute(
-            "SELECT a.appid, a.name, a.short_description, a.tags, a.reviews, a.coming_soon, "
+            "SELECT a.appid, a.name, a.short_description, a.tags, a.reviews, a.coming_soon, a.details_due, "
             + ("t.about " if has_text else "NULL ") + "FROM apps a "
             + ("LEFT JOIN app_text t ON t.appid = a.appid " if has_text else "")
             + "WHERE a.type = 'game' AND a.name <> '' AND ((a.coming_soon = 0 AND a.release_ts >= ?) "
@@ -149,7 +153,7 @@ def read_games(steam_db: str, now: float) -> list[dict[str, Any]]:
     finally:
         db.close()
     out = []
-    for appid, name, short, tag_json, reviews, soon, long in rows:
+    for appid, name, short, tag_json, reviews, soon, due, long in rows:
         try:
             ids = json.loads(tag_json or "[]")
         except ValueError:
@@ -161,7 +165,9 @@ def read_games(steam_db: str, now: float) -> list[dict[str, Any]]:
             long_ = clip(long_[len(short):], MAX_LONG)
         out.append({"appid": appid, "name": name.strip(), "short": short, "long": long_,
                     "tags": [tags[t] for t in ids if t in tags][:TOP_TAGS], "reviews": reviews or 0,
-                    "soon": bool(soon), "hash": game_hash(name.strip(), short, long_ or "")})
+                    "soon": bool(soon), "hash": game_hash(name.strip(), short, long_ or ""),
+                    # Still waiting in the collector's queue for its long text (texts sets details_due 1, 2, 3...).
+                    "queued": long is None and due is not None and due < QUEUED_BELOW})
     return out
 
 
@@ -387,13 +393,15 @@ class Niches:
                 {n.lower(): i for i, n in self.db.execute("SELECT id, name FROM families")})
 
     def todo(self, games: list[dict]) -> list[dict]:
-        """Games whose text is in and that aren't sorted (or whose text changed since), and aren't in an open batch."""
+        """Games whose text is in (or that the store had no long text for) and that aren't sorted (or whose
+        text changed since), and aren't in an open batch."""
         done = dict(self.db.execute("SELECT appid, hash FROM game_niche"))
         sent = set()
         for (games_json,) in self.db.execute("SELECT games FROM batches WHERE status = 'sent'"):
             for pairs in json.loads(games_json).values():
                 sent.update(a for a, _ in pairs)
-        return [g for g in games if g["long"] is not None and done.get(g["appid"]) != g["hash"] and g["appid"] not in sent]
+        return [g for g in games if (g["long"] is not None or not g.get("queued", True))
+                and done.get(g["appid"]) != g["hash"] and g["appid"] not in sent]
 
     # 1. discover
 
@@ -553,16 +561,20 @@ class Niches:
         return {"requests": len(chunks), "saved": sum(self.parallel(one, chunks))}
 
     def classify_batch(self, games: list[dict]) -> dict:
+        """Sends the games as Message Batches of up to BATCH_REQUESTS requests (the API takes 256 MB a batch)."""
         chunks = [games[i:i + PER_REQUEST] for i in range(0, len(games), PER_REQUEST)]
-        requests, ids = [], {}
-        for k, chunk in enumerate(chunks):
-            cid = f"c{k}"
-            requests.append({"custom_id": cid, "params": self.classify_params(chunk)})
-            ids[cid] = [[g["appid"], g["hash"]] for g in chunk]
-        # The Batches API takes up to 100,000 requests or 256 MB per batch.
-        out = self.claude.call("POST", "/messages/batches", {"requests": requests})
-        self.write("INSERT INTO batches VALUES (?,?,?,'sent',NULL)", (out["id"], int(self.now()), json.dumps(ids)))
-        return {"batch": out["id"], "requests": len(requests), "games": len(games)}
+        sent = []
+        for b in range(0, len(chunks), BATCH_REQUESTS):
+            requests, ids = [], {}
+            for k, chunk in enumerate(chunks[b:b + BATCH_REQUESTS]):
+                cid = f"c{k}"
+                requests.append({"custom_id": cid, "params": self.classify_params(chunk)})
+                ids[cid] = [[g["appid"], g["hash"]] for g in chunk]
+            out = self.claude.call("POST", "/messages/batches", {"requests": requests})
+            self.write("INSERT INTO batches VALUES (?,?,?,'sent',NULL)", (out["id"], int(self.now()), json.dumps(ids)))
+            sent.append(out["id"])
+            log.info("sent batch %s: %d requests", out["id"], len(requests))
+        return {"batch": sent[0] if len(sent) == 1 else sent, "requests": len(chunks), "games": len(games)}
 
     def collect(self) -> list[dict]:
         report = []
@@ -629,6 +641,60 @@ class Niches:
                 mapped += self.write("UPDATE game_niche SET niche = ?, proposed = NULL WHERE niche IS NULL AND proposed = ?", (target, prop))
         return {"proposed": len(props), "games_mapped": mapped, "new_niches": created}
 
+    # 6. auto: the hourly job
+
+    def spent(self) -> float:
+        return self.db.execute("SELECT COALESCE(SUM(usd), 0) FROM spend").fetchone()[0]
+
+    def auto(self, games: list[dict], budget: float, notify: Callable[[str], None]) -> dict:
+        """One step of the unattended run (steamdata-niches.timer, hourly): collect finished batches
+        (then fold the proposals), wait while the collector still fetches long texts, and send what's
+        left as batches, never past `budget` dollars spent in all. Tells Discord what it did."""
+        out: dict[str, Any] = {}
+        if self.db.execute("SELECT 1 FROM batches WHERE status = 'sent'").fetchone():
+            got = self.collect()
+            out["collected"] = got
+            ended = [r for r in got if r.get("status") == "ended"]
+            if ended:
+                notify(f"Niches: {len(ended)} batch{'es' if len(ended) > 1 else ''} done, {sum(r['saved'] for r in ended):,} games sorted"
+                       f" ({sum(r['failed'] for r in ended)} requests failed). Spent so far: ${self.spent():.2f}.")
+            if self.db.execute("SELECT 1 FROM batches WHERE status = 'sent'").fetchone():
+                return out  # more still running: the next hour looks again
+            if ended:
+                out["fold"] = fold = self.fold()
+                st = self.status()
+                notify(f"Niches: all batches in. Folded {fold.get('proposed', 0)} proposed names: {fold.get('games_mapped', 0)} games mapped, "
+                       f"{fold.get('new_niches', 0)} new niches. {st['sorted_with_niche']:,} games have a niche, {st['proposed_waiting']:,} wait. "
+                       f"Spent in all: ${st['usd_total']:.2f}" + (f", OVER the ${budget:.2f} cap" if st["usd_total"] > budget else "")
+                       + ". Market shows it after tonight's rebuild (or: sudo systemctl start steamdata-market).")
+                return out
+        queued = sum(1 for g in games if g.get("queued"))
+        out["queued_for_text"] = queued
+        if queued > AUTO_WAIT_SHARE * len(games):
+            return out  # the collector is still reading long texts
+        todo = self.todo(games)
+        out["todo"] = len(todo)
+        if not todo:
+            return out
+        last = self.db.execute("SELECT MAX(created) FROM batches").fetchone()[0] or 0
+        if len(todo) < AUTO_MIN_GAMES and self.now() - last < 86400:
+            return out  # a few new games: wait for more, at most a day
+        est = estimate(todo, self.list_text())
+        spent = self.spent()
+        if spent + est["usd_if_cached"] > budget:
+            out["stopped"] = est
+            # Once a day at most, so a stuck cap doesn't post every hour.
+            if self.now() - last >= 86400:
+                notify(f"Niches: NOT sending {len(todo):,} games: it would cost ${est['usd_if_cached']:.2f}-${est['usd_if_not_cached']:.2f} "
+                       f"and ${spent:.2f} is spent already, past the ${budget:.2f} cap (NICHES_BUDGET_USD in /etc/fourgames/steamdata.env).")
+                self.write("INSERT INTO batches VALUES (?,?,?,'done',?)", (f"cap-{int(self.now())}", int(self.now()), "{}", int(self.now())))
+            return out
+        sent = self.classify_batch(todo)
+        out["sent"] = sent
+        notify(f"Niches: sent {len(todo):,} games to Claude in {sent['requests']:,} requests (Message Batches, back within 24 hours). "
+               f"Estimate ${est['usd_if_cached']:.2f}-${est['usd_if_not_cached']:.2f}; spent so far ${spent:.2f}, cap ${budget:.2f}.")
+        return out
+
     # status
 
     def status(self) -> dict:
@@ -690,11 +756,12 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--min-reviews", type=int, default=0, help="only games with at least this many reviews")
     sub.add_parser("collect")
     sub.add_parser("fold")
+    sub.add_parser("auto", help="the hourly job: collect, wait for texts, send, fold (NICHES_BUDGET_USD caps the total spend)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(levelname)s %(name)s: %(message)s")
     steam_db = os.environ.get("DB_PATH", "").strip() or DEFAULT_DB_PATH
     path = os.environ.get("NICHES_DB", "").strip() or DEFAULT_NICHES_DB
-    needs_claude = args.cmd in ("discover", "split", "classify", "collect", "fold")
+    needs_claude = args.cmd in ("discover", "split", "classify", "collect", "fold", "auto")
     store = Niches(path, Claude(os.environ.get("ANTHROPIC_API_KEY", "").strip()) if needs_claude else None)
     try:
         now = time.time()
@@ -725,6 +792,12 @@ def main(argv: list[str] | None = None) -> int:
                 raise SystemExit("say --sync (a sample, now) or --batch (everything, half price, within 24 hours)")
         elif args.cmd == "collect":
             out = store.collect()
+        elif args.cmd == "auto":
+            budget = float(os.environ.get("NICHES_BUDGET_USD", "").strip() or 0)
+            if budget <= 0:
+                raise SystemExit("set NICHES_BUDGET_USD (the most to spend in all, dollars) before running auto")
+            hook = (os.environ.get("NICHES_DISCORD_WEBHOOK", "").strip() or os.environ.get("DISCORD_WEBHOOK_URL", "").strip())
+            out = store.auto(read_games(steam_db, now), budget, lambda text: discord(hook, text))
         else:
             out = store.fold()
         out = {"result": out, "usd_total": store.status()["usd_total"]} if args.cmd != "status" else out
@@ -732,6 +805,19 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         store.close()
     return 0
+
+
+def discord(webhook: str, text: str) -> None:
+    log.info("%s", text)
+    if not webhook:
+        return
+    body = json.dumps({"username": "Market niches", "content": text[:1900], "allowed_mentions": {"parse": []}}).encode()
+    req = urllib.request.Request(webhook, data=body, method="POST", headers={"Content-Type": "application/json", "User-Agent": "FourGamesSteamData/1.0"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            r.read()
+    except Exception as error:  # a failed post mustn't stop the run
+        log.warning("posting to Discord failed: %s", error)
 
 
 def load_for_market(path: str) -> tuple[dict[int, list[int]], dict[str, Any]] | None:

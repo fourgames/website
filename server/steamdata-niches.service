@@ -1,0 +1,31 @@
+# Claude's niches for the dashboard's Market (server/steamdata/niches.py): each run collects finished
+# Message Batches (then folds new proposals into the list), waits while the collector still reads long
+# store texts, and sends the games still to sort as batches, never past NICHES_BUDGET_USD spent in all
+# (the niches.db spend table counts every call). Posts what it did to the alerts webhook
+# (DISCORD_WEBHOOK_URL in feedback.env, or NICHES_DISCORD_WEBHOOK).
+# Started hourly by steamdata-niches.timer; by hand: sudo systemctl start steamdata-niches
+# Logs: journalctl -u steamdata-niches     Spend: python -m steamdata.niches status
+[Unit]
+Description=Four Games market niches (Claude)
+
+[Service]
+Type=oneshot
+User=fourgames
+WorkingDirectory=/srv/fourgames/own/server
+# The webhook from feedback.env; the Claude key from gamedata.env (read last, so its key wins).
+EnvironmentFile=-/etc/fourgames/feedback.env
+EnvironmentFile=/etc/fourgames/steamdata.env
+EnvironmentFile=/etc/fourgames/gamedata.env
+Environment=PYTHONUNBUFFERED=1
+# The most to spend on niches in all, dollars: the first full run (~103k games, estimated $5-8,
+# agreed 2026-12-21) plus the $0.57 the list and sample cost. Raise it here for more.
+Environment=NICHES_BUDGET_USD=9
+ExecStart=/srv/fourgames/steamdata-venv/bin/python -m steamdata.niches auto
+Nice=10
+CPUWeight=20
+IOSchedulingClass=idle
+MemoryMax=1500M
+TimeoutStartSec=30min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full

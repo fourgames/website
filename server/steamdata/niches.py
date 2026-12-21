@@ -1,0 +1,734 @@
+"""Niches: Claude reads each game's store text and says what you actually do in it.
+
+Steam's tags are too broad to plan a game by ("Cleaning" or "Organization" is popular, but which kind?).
+This sorts every recent game into one fine-grained niche (sometimes two) from a stable two-level list
+(a family like "cleaning sim", then niches like "power-washing sim" or "crime-scene cleanup"), so the
+dashboard's Market can show which kinds inside a popular family or tag do well, and which niches are
+new and doing well. Each game is sorted once and kept by app id; it's only sorted again when its name or
+store text changes.
+
+The list is Claude's own, merged into a stable list:
+
+  1. discover: Claude names the niche of a sample of games in its own words (Haiku 5.5), then one call
+     merges the names into families (Sonnet 5.5: the families shape everything after it).
+  2. split: each sampled name goes to a family, then each family is split into its niches (Haiku).
+  3. texts: the games to sort get their long description ("About This Game"): this marks their store
+     metadata as due, and the collector (steamdata.service) reads it at its own pace and keeps the text
+     in steam.db's app_text. A game is only sorted once its text is there.
+  4. classify: each game gets a niche from the list, or "none fits" and a proposed new name. A few games
+     straight away (--sync, for a sample), or everything through the Message Batches API (half price;
+     the list is a cached prefix, so each request pays ~10% for it).
+  5. fold: the proposed names are merged once more: into an existing niche, or a new niche when enough
+     games share it (so new kinds of game join the list as they appear).
+
+Reads steam.db read-only (except `texts`, which only moves details_due); writes its own SQLite file,
+NICHES_DB (/srv/fourgames/steamdata/niches.db). market.py adds each game's niches and the list to
+games.json when that file exists. Every Claude call's tokens and dollars go in the `spend` table;
+`estimate` says what a run would cost before anything is sent. The key is ANTHROPIC_API_KEY (the
+game-data server's, in gamedata.env).
+
+  cd /srv/fourgames/own/server
+  set -a; . /etc/fourgames/gamedata.env; set +a
+  /srv/fourgames/steamdata-venv/bin/python -m steamdata.niches status
+  ... estimate | discover | split | texts | classify --sync --limit 400 | classify --batch | collect | fold
+
+Standard library only, like the rest of steamdata.
+"""
+
+from __future__ import annotations
+
+import argparse
+import concurrent.futures
+import hashlib
+import json
+import logging
+import os
+import random
+import sqlite3
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+from typing import Any, Callable
+
+from .config import DEFAULT_DB_PATH
+
+log = logging.getLogger("steamdata.niches")
+
+DEFAULT_NICHES_DB = "/srv/fourgames/steamdata/niches.db"
+API = "https://api.anthropic.com/v1"
+VERSION = "2023-06-01"
+SORT_MODEL = "claude-haiku-5-5"     # names, splits and sorts: cheap, plenty for this
+LIST_MODEL = "claude-sonnet-5-5"    # merges the names into families, once
+# Dollars per million tokens: input, output, cache read, cache write (1 hour). The Batches API halves all.
+PRICES = {"claude-haiku-5-5": (0.10, 0.50, 0.01, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 0.10, 4.0)}
+RECENT_DAYS = 3 * 365               # released games: what market.py puts in games.json
+UPCOMING_DAYS = 540                 # coming soon: dated within this many days (or with a demo), as upcoming.json
+PER_REQUEST = 40                    # games per classify request
+PER_DISCOVER = 60                   # games per discover request
+MAX_SHORT = 600                     # characters of the short description sent
+MAX_LONG = 2000                     # characters of the long description sent (~600 tokens)
+TOP_TAGS = 6                        # tag names sent with each game
+NEW_MIN = 4                         # games that must share a proposed name before fold makes it a niche
+SYNC_PARALLEL = 4
+# A rough token count for the estimate: the current tokenizer is ~3.2 characters a token in English.
+CHARS_PER_TOKEN = 3.2
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS families (
+    id      INTEGER PRIMARY KEY,
+    name    TEXT NOT NULL UNIQUE,
+    tag     TEXT,                   -- the Steam tag it sits under most
+    about   TEXT,
+    added   INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS niches (
+    id      INTEGER PRIMARY KEY,
+    family  INTEGER,                -- families.id
+    name    TEXT NOT NULL UNIQUE,
+    tag     TEXT,
+    about   TEXT,                   -- one line: what you do
+    added   INTEGER NOT NULL,       -- unix time
+    source  TEXT NOT NULL           -- split | fold
+);
+CREATE TABLE IF NOT EXISTS game_niche (
+    appid    INTEGER PRIMARY KEY,
+    hash     TEXT NOT NULL,         -- of the name and store text sorted
+    niche    INTEGER,               -- NULL: none fitted (see proposed)
+    niche2   INTEGER,
+    proposed TEXT,                  -- Claude's name for a niche not in the list
+    family   INTEGER,               -- the family Claude put a proposed niche in
+    model    TEXT,
+    at       INTEGER NOT NULL
+);
+-- Free-form names from discover (family: set by split), so the list can be rebuilt without asking again.
+CREATE TABLE IF NOT EXISTS labels (appid INTEGER PRIMARY KEY, label TEXT NOT NULL, tag TEXT, family INTEGER, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS batches (
+    id       TEXT PRIMARY KEY,
+    created  INTEGER NOT NULL,
+    games    TEXT NOT NULL,         -- JSON {custom_id: [[appid, hash], ...]}
+    status   TEXT NOT NULL,         -- sent | done
+    done_at  INTEGER
+);
+CREATE TABLE IF NOT EXISTS spend (
+    at INTEGER NOT NULL, what TEXT NOT NULL, model TEXT NOT NULL, batch INTEGER NOT NULL,
+    input INTEGER NOT NULL, output INTEGER NOT NULL, cache_read INTEGER NOT NULL, cache_write INTEGER NOT NULL,
+    usd REAL NOT NULL
+);
+"""
+
+
+# --- The games ---------------------------------------------------------------------------------
+
+def game_hash(name: str, short: str, long: str) -> str:
+    return hashlib.sha1(f"{name}\n{short}\n{long}".encode()).hexdigest()[:16]
+
+
+def clip(text: str, n: int) -> str:
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else text[:n].rsplit(" ", 1)[0] + " …"
+
+
+def read_games(steam_db: str, now: float) -> list[dict[str, Any]]:
+    """The games to sort: released in the last three years (games.json), and coming soon with a date
+    in the next year and a half or a demo out (upcoming.json). long is None until the collector has
+    kept the game's long description."""
+    db = sqlite3.connect(f"file:{steam_db}?mode=ro", uri=True)
+    try:
+        tags = dict(db.execute("SELECT tagid, name FROM tags"))
+        has_text = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'app_text'").fetchone() is not None
+        now = int(now)
+        rows = db.execute(
+            "SELECT a.appid, a.name, a.short_description, a.tags, a.reviews, a.coming_soon, "
+            + ("t.about " if has_text else "NULL ") + "FROM apps a "
+            + ("LEFT JOIN app_text t ON t.appid = a.appid " if has_text else "")
+            + "WHERE a.type = 'game' AND a.name <> '' AND ((a.coming_soon = 0 AND a.release_ts >= ?) "
+            "OR (a.coming_soon = 1 AND ((a.release_ts BETWEEN ? AND ?) OR (a.demos IS NOT NULL AND a.demos NOT IN ('', '[]')))))",
+            (now - RECENT_DAYS * 86400, now - 30 * 86400, now + UPCOMING_DAYS * 86400)).fetchall()
+    finally:
+        db.close()
+    out = []
+    for appid, name, short, tag_json, reviews, soon, long in rows:
+        try:
+            ids = json.loads(tag_json or "[]")
+        except ValueError:
+            ids = []
+        short = clip(short, MAX_SHORT)
+        long_ = None if long is None else clip(long, MAX_LONG)
+        # The long text often starts with the short one: don't send it twice.
+        if long_ and short and long_.startswith(short[:80]):
+            long_ = clip(long_[len(short):], MAX_LONG)
+        out.append({"appid": appid, "name": name.strip(), "short": short, "long": long_,
+                    "tags": [tags[t] for t in ids if t in tags][:TOP_TAGS], "reviews": reviews or 0,
+                    "soon": bool(soon), "hash": game_hash(name.strip(), short, long_ or "")})
+    return out
+
+
+def game_line(i: int, g: dict[str, Any], long: bool = True) -> str:
+    line = f"[{i}] {g['name']} | tags: {', '.join(g['tags']) or '-'} | {g['short'] or '(no short description)'}"
+    if long and g.get("long"):
+        line += f"\n    About: {g['long']}"
+    return line
+
+
+# --- Claude ------------------------------------------------------------------------------------
+
+class ClaudeError(Exception):
+    pass
+
+
+Transport = Callable[[str, str, "dict | None", dict], "tuple[int, bytes]"]
+
+
+def urllib_transport(method: str, url: str, body: dict | None, headers: dict) -> tuple[int, bytes]:
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=600) as res:
+            return res.status, res.read()
+    except urllib.error.HTTPError as error:
+        with error:
+            return error.code, error.read() if error.fp else b""
+
+
+class Claude:
+    def __init__(self, key: str, transport: Transport = urllib_transport, sleep: Callable[[float], None] = time.sleep):
+        if not key:
+            raise ClaudeError("ANTHROPIC_API_KEY isn't set (source /etc/fourgames/gamedata.env)")
+        self.key, self.transport, self.sleep = key, transport, sleep
+
+    def call(self, method: str, path: str, body: dict | None = None, raw: bool = False) -> Any:
+        headers = {"x-api-key": self.key, "anthropic-version": VERSION, "content-type": "application/json"}
+        url = path if path.startswith("http") else API + path
+        for attempt in range(6):
+            status, data = self.transport(method, url, body, headers)
+            if status == 200:
+                return data if raw else json.loads(data)
+            if status in (429, 500, 502, 503, 504, 529) and attempt < 5:
+                wait = min(120, 5 * 2 ** attempt)
+                log.warning("Claude answered %s; trying again in %ss", status, wait)
+                self.sleep(wait)
+                continue
+            raise ClaudeError(f"Claude answered {status}: {data[:300].decode(errors='replace')}")
+        raise ClaudeError("unreachable")
+
+
+def cost(model: str, usage: dict, batch: bool) -> float:
+    p_in, p_out, p_read, p_write = PRICES[model]
+    usd = (usage.get("input_tokens", 0) * p_in + usage.get("output_tokens", 0) * p_out
+           + (usage.get("cache_read_input_tokens") or 0) * p_read
+           + (usage.get("cache_creation_input_tokens") or 0) * p_write) / 1e6
+    return usd * (0.5 if batch else 1.0)
+
+
+def message_params(model: str, system: str, prompt: str, schema: dict, max_tokens: int, cache: bool = False,
+                   effort: str = "low", thinking: bool = False) -> dict:
+    sys_block: dict[str, Any] = {"type": "text", "text": system}
+    if cache:
+        sys_block["cache_control"] = {"type": "ephemeral", "ttl": "1h"}
+    params = {"model": model, "max_tokens": max_tokens, "system": [sys_block],
+              "messages": [{"role": "user", "content": prompt}],
+              "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": schema}}}
+    if not thinking:
+        params["thinking"] = {"type": "disabled"}
+    return params
+
+
+def answer_json(message: dict) -> dict:
+    if message.get("stop_reason") in ("max_tokens", "refusal"):
+        raise ClaudeError(f"Claude stopped: {message.get('stop_reason')}")
+    text = next((b.get("text", "") for b in message.get("content", []) if b.get("type") == "text"), "")
+    try:
+        out = json.loads(text)
+    except ValueError:
+        raise ClaudeError("Claude's answer wasn't JSON") from None
+    if not isinstance(out, dict):
+        raise ClaudeError("Claude's answer wasn't an object")
+    return out
+
+
+def obj_schema(props: dict, key: str) -> dict:
+    item = {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+    return {"type": "object", "properties": {key: {"type": "array", "items": item}}, "required": [key], "additionalProperties": False}
+
+
+S, I = {"type": "string"}, {"type": "integer"}
+
+# --- The prompts -------------------------------------------------------------------------------
+
+STYLE = """A niche says what the player actually does, specific enough that two games in the same niche \
+are real competitors for the same players, and broad enough that dozens of Steam games could share it. \
+Name the core activity and, where it defines the game, the fantasy or setting. 2 to 6 words, lowercase \
+except proper names. Good: "power-washing sim", "unpacking / tidying puzzle", "horde survivor (bullet \
+heaven)", "roguelike deckbuilder", "cozy farming life sim", "idle factory incremental", "first-person \
+co-op horror with proximity chat", "precision platformer", "detective deduction (fill-in-the-blanks)", \
+"gas station / convenience store sim", "survivor-like with cards", "hidden object, hand-drawn", \
+"sokoban puzzle", "fishing sim", "visual novel romance (otome)", "2D metroidvania", "boomer shooter", \
+"tower defense roguelite", "auto battler (shop and merge)", "extraction shooter", "bus / truck driving \
+sim", "mahjong solitaire". Bad: too broad ("puzzle game", "simulation", "action", "indie"), or one game \
+only ("game about Bob's sandwich shop on Mars")."""
+
+DISCOVER_SYSTEM = f"""You sort Steam games into niches for a small indie studio choosing what to make next. \
+For each game you get its name, its strongest Steam tags and its store description. {STYLE}
+For each game give its niche and the one Steam tag it sits under most (one of its tags, or the closest \
+common Steam tag). Judge by the description first; tags are hints. Adult-only games: name them plainly \
+too (e.g. "adult visual novel")."""
+DISCOVER_SCHEMA = obj_schema({"i": I, "niche": S, "tag": S}, "games")
+
+MERGE_SYSTEM = """You build the top level of a two-level list of game niches for a small indie studio's \
+market dashboard. You get niche names that were given to a sample of recent Steam games, each with how \
+many games got it and the Steam tag it sat under. Group them into families: a family is a broad kind \
+of game ("cleaning sim", "roguelike deckbuilder", "visual novel romance", "survival horror"), about as \
+broad as a specific Steam tag. Each family is split into finer niches later, so don't split here. Aim \
+for {target} families. Every name must fit a family. For each family: its name (2 to 5 words, \
+lowercase), the Steam tag it sits under most, and "about": one short line on what you do in it."""
+MERGE_SCHEMA = obj_schema({"name": S, "tag": S, "about": S}, "niches")
+
+ASSIGN_SYSTEM = """You file niche names under families for a game market dashboard. You get the list of \
+families and a list of niche names given to Steam games. For each name, give the number of the family \
+it belongs in: the one a player would file it under first."""
+ASSIGN_SCHEMA = obj_schema({"i": I, "f": I}, "names")
+
+SPLIT_SYSTEM = f"""You split one family of games into its niches for a small indie studio choosing what \
+to make next. The point is to see which kinds of game inside a broad family do well, so be \
+fine-grained: split by what the player actually does and by the fantasy, where players would see \
+them as different games (cleaning sim: power-washing, house cleaning, crime-scene cleanup, car \
+detailing, junk / hoarder clean-out, restoration...). {STYLE}
+You get the family and the niche names given to a sample of its games (with how many games). Make \
+between 2 and {{most}} niches that together cover every name (rarer names may join a near niche); add \
+one or two you know are common on Steam if the sample missed them. A family that really is one kind of \
+game gets one niche named like the family. For each niche: its name and "about", one short line on \
+what you do."""
+SPLIT_SCHEMA = obj_schema({"name": S, "about": S}, "niches")
+
+CLASSIFY_INTRO = f"""You sort Steam games into niches for a small indie studio choosing what to make next. \
+For each game you get its name, its strongest Steam tags, its short store description and usually its \
+long one ("About"), and you pick its niche from the list below: the one that says best what the player \
+actually does. Judge by the descriptions first; tags are hints. Give "n2" only when the game is truly two \
+kinds at once (a second, different niche a player would also call it); otherwise 0. When no niche in the \
+list fits well, give n = 0, propose a new niche name in "new" in the same style as the list, and give in \
+"fam" the number of the family it belongs in (0 if none); otherwise "new" is "" and "fam" 0. {STYLE}
+Answer every game, by its number in square brackets.
+
+"""
+
+CLASSIFY_SCHEMA = obj_schema({"i": I, "n": I, "n2": I, "new": S, "fam": I}, "games")
+
+FOLD_SYSTEM = f"""You keep a stable two-level list of game niches for a small indie studio's market \
+dashboard. Games that fitted no niche in the list got a proposed name instead. You get the list and \
+the proposed names (with how many games each, and the family suggested). For each proposed name, either \
+map it to the existing niche that means the same kind of game ("n": its number), or, when it's a real \
+kind of game the list lacks, put it in a new niche ("n": 0, "niche": the new niche's name, "fam": its \
+family's number; several proposed names may share one new niche, with the same name). {STYLE}"""
+FOLD_SCHEMA = obj_schema({"proposed": S, "n": I, "niche": S, "fam": I, "about": S}, "map")
+
+
+# --- The store ---------------------------------------------------------------------------------
+
+class Niches:
+    def __init__(self, path: str, claude: Claude | None = None, now: Callable[[], float] = time.time):
+        # The sync calls run in a few threads; every write goes through the lock.
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.executescript(SCHEMA_SQL)
+        self.lock = threading.Lock()
+        self.claude, self.now = claude, now
+
+    def close(self) -> None:
+        self.db.close()
+
+    def write(self, sql: str, args: Any = (), many: bool = False) -> int:
+        with self.lock:
+            cur = self.db.executemany(sql, args) if many else self.db.execute(sql, args)
+            self.db.commit()
+            return cur.lastrowid if sql.lstrip().upper().startswith("INSERT") and not many else cur.rowcount
+
+    def record(self, what: str, model: str, usage: dict, batch: bool) -> float:
+        usd = cost(model, usage, batch)
+        self.write("INSERT INTO spend VALUES (?,?,?,?,?,?,?,?,?)", (
+            int(self.now()), what, model, int(batch), usage.get("input_tokens", 0), usage.get("output_tokens", 0),
+            usage.get("cache_read_input_tokens") or 0, usage.get("cache_creation_input_tokens") or 0, usd))
+        return usd
+
+    def ask(self, what: str, params: dict) -> dict:
+        assert self.claude
+        message = self.claude.call("POST", "/messages", params)
+        self.record(what, params["model"], message.get("usage", {}), False)
+        return answer_json(message)
+
+    def parallel(self, fn: Callable, items: list) -> list:
+        with concurrent.futures.ThreadPoolExecutor(SYNC_PARALLEL) as pool:
+            return list(pool.map(fn, items))
+
+    def families(self) -> list[tuple[int, str, str, str]]:
+        return self.db.execute("SELECT id, name, tag, about FROM families ORDER BY id").fetchall()
+
+    def niche_list(self) -> list[tuple]:
+        return self.db.execute("SELECT n.id, f.id, f.name, n.name, n.about FROM niches n LEFT JOIN families f ON f.id = n.family "
+                               "ORDER BY f.id, n.id").fetchall()
+
+    def list_text(self) -> str:
+        fams = "\n".join(f"{i}: {n}" for i, n, _, _ in self.families())
+        niches = "\n".join(f"{i}: {fn} › {n} | {a or ''}" for i, _, fn, n, a in self.niche_list())
+        return f"The families (number: name):\n{fams}\n\nThe niches (number: family › niche | what you do):\n{niches}"
+
+    def todo(self, games: list[dict]) -> list[dict]:
+        """Games whose text is in and that aren't sorted (or whose text changed since), and aren't in an open batch."""
+        done = dict(self.db.execute("SELECT appid, hash FROM game_niche"))
+        sent = set()
+        for (games_json,) in self.db.execute("SELECT games FROM batches WHERE status = 'sent'"):
+            for pairs in json.loads(games_json).values():
+                sent.update(a for a, _ in pairs)
+        return [g for g in games if g["long"] is not None and done.get(g["appid"]) != g["hash"] and g["appid"] not in sent]
+
+    # 1. discover
+
+    def discover(self, games: list[dict], sample: int, target: str, seed: int = 1) -> dict:
+        rng = random.Random(seed)
+        have = {a for (a,) in self.db.execute("SELECT appid FROM labels")}
+        pool = [g for g in games if (g["short"] or g["long"]) and not g["soon"]]
+        # Two thirds from games people bought (20+ reviews), so the list leans to what sells; a third from any.
+        known = [g for g in pool if g["reviews"] >= 20]
+        pick = rng.sample(known, min(len(known), sample * 2 // 3))
+        chosen = {g["appid"] for g in pick}
+        rest = [g for g in pool if g["appid"] not in chosen]
+        pick += rng.sample(rest, min(len(rest), sample - len(pick)))
+        pick = [g for g in pick if g["appid"] not in have]
+        chunks = [pick[i:i + PER_DISCOVER] for i in range(0, len(pick), PER_DISCOVER)]
+        log.info("naming %d sampled games in %d requests", len(pick), len(chunks))
+
+        def one(chunk: list[dict]) -> None:
+            prompt = "\n".join(game_line(i, g, long=False) for i, g in enumerate(chunk))
+            out = self.ask("discover", message_params(SORT_MODEL, DISCOVER_SYSTEM, prompt, DISCOVER_SCHEMA, 8000))
+            rows = [(chunk[r["i"]]["appid"], str(r["niche"]).strip().lower()[:80], str(r.get("tag", ""))[:40], None, int(self.now()))
+                    for r in out.get("games", []) if isinstance(r.get("i"), int) and 0 <= r["i"] < len(chunk) and str(r.get("niche", "")).strip()]
+            self.write("INSERT OR REPLACE INTO labels VALUES (?,?,?,?,?)", rows, many=True)
+
+        self.parallel(one, chunks)
+        return self.build_families(target)
+
+    def label_counts(self) -> dict[str, list]:
+        counts: dict[str, list] = {}
+        for label, tag in self.db.execute("SELECT label, tag FROM labels"):
+            c = counts.setdefault(label, [0, {}])
+            c[0] += 1
+            c[1][tag] = c[1].get(tag, 0) + 1
+        return counts
+
+    def build_families(self, target: str) -> dict:
+        counts = self.label_counts()
+        lines = [f"{label} ({n}, {max(tags, key=tags.get)})" for label, (n, tags) in sorted(counts.items(), key=lambda kv: -kv[1][0])]
+        log.info("merging %d names into families", len(lines))
+        out = self.ask("merge", message_params(LIST_MODEL, MERGE_SYSTEM.replace("{target}", target), "\n".join(lines),
+                                               MERGE_SCHEMA, 32000, effort="medium", thinking=True))
+        added = 0
+        for n in out.get("niches", []):
+            name = str(n.get("name", "")).strip().lower()[:80]
+            if name and self.write("INSERT OR IGNORE INTO families (name, tag, about, added) VALUES (?,?,?,?)",
+                                   (name, str(n.get("tag", ""))[:40], str(n.get("about", ""))[:200], int(self.now()))):
+                added += 1
+        return {"names": len(lines), "families": added}
+
+    # 2. split
+
+    def split(self, most: int = 12) -> dict:
+        fams = self.families()
+        if not fams:
+            raise ClaudeError("no families yet: run discover first")
+        fam_text = "\n".join(f"{i}: {n} | {a}" for i, n, _, a in fams)
+        valid = {f[0] for f in fams}
+        # Each distinct name goes to a family.
+        names = sorted({label for (label,) in self.db.execute("SELECT label FROM labels WHERE family IS NULL")})
+        chunks = [names[i:i + 300] for i in range(0, len(names), 300)]
+
+        def assign(chunk: list[str]) -> None:
+            prompt = fam_text + "\n\nThe names:\n" + "\n".join(f"[{i}] {n}" for i, n in enumerate(chunk))
+            out = self.ask("assign", message_params(SORT_MODEL, ASSIGN_SYSTEM, prompt, ASSIGN_SCHEMA, 16000))
+            rows = [(r["f"], chunk[r["i"]]) for r in out.get("names", [])
+                    if isinstance(r.get("i"), int) and 0 <= r["i"] < len(chunk) and r.get("f") in valid]
+            self.write("UPDATE labels SET family = ? WHERE label = ?", rows, many=True)
+
+        log.info("filing %d names under %d families", len(names), len(fams))
+        self.parallel(assign, chunks)
+        done = {f for (f,) in self.db.execute("SELECT DISTINCT family FROM niches WHERE family IS NOT NULL")}
+
+        def split_one(fam: tuple) -> int:
+            fid, fname, ftag, fabout = fam
+            labels = self.db.execute("SELECT label, COUNT(*) FROM labels WHERE family = ? GROUP BY label ORDER BY 2 DESC", (fid,)).fetchall()
+            if len(labels) < 3:
+                rows = [{"name": fname, "about": fabout}]
+            else:
+                cap = max(2, min(most, len(labels) // 3 + 1))
+                prompt = f"Family: {fname} ({fabout})\n\nNames given to its games:\n" + "\n".join(f"{l} ({n})" for l, n in labels)
+                rows = self.ask("split", message_params(SORT_MODEL, SPLIT_SYSTEM.replace("{most}", str(cap)), prompt, SPLIT_SCHEMA,
+                                                        8000, effort="medium")).get("niches", [])
+            made = 0
+            for r in rows:
+                name = str(r.get("name", "")).strip().lower()[:80]
+                if name and self.write("INSERT OR IGNORE INTO niches (family, name, tag, about, added, source) VALUES (?,?,?,?,?, 'split')",
+                                       (fid, name, ftag, str(r.get("about", ""))[:200], int(self.now()))):
+                    made += 1
+            return made
+
+        made = sum(self.parallel(split_one, [f for f in fams if f[0] not in done]))
+        return {"names": len(names), "families": len(fams), "niches_made": made,
+                "niches": self.db.execute("SELECT COUNT(*) FROM niches").fetchone()[0]}
+
+    # 3. texts
+
+    def mark_texts(self, steam_db: str, games: list[dict], limit: int = 0) -> dict:
+        """Asks the collector for the long text of the games without one: their metadata becomes due
+        now (biggest first), and the collector reads it at the store's pace (~30,000 a day spare)."""
+        need = sorted((g for g in games if g["long"] is None), key=lambda g: -g["reviews"])
+        if limit:
+            need = need[:limit]
+        db = sqlite3.connect(steam_db, timeout=60)
+        try:
+            # details_due 1, 2, 3...: before every other due game, biggest first.
+            db.executemany("UPDATE apps SET details_due = ? WHERE appid = ?", [(k + 1, g["appid"]) for k, g in enumerate(need)])
+            db.commit()
+        finally:
+            db.close()
+        return {"marked": len(need), "with_text": sum(1 for g in games if g["long"] is not None), "games": len(games)}
+
+    # 4. classify
+
+    def classify_params(self, chunk: list[dict]) -> dict:
+        return message_params(SORT_MODEL, CLASSIFY_INTRO + self.list_text(), "\n".join(game_line(i, g) for i, g in enumerate(chunk)),
+                              CLASSIFY_SCHEMA, max(2000, 70 * len(chunk)), cache=True)
+
+    def save(self, chunk: list[tuple[int, str]], out: dict, model: str) -> int:
+        valid = {i for (i,) in self.db.execute("SELECT id FROM niches")}
+        fams = {i for (i,) in self.db.execute("SELECT id FROM families")}
+        rows = []
+        for r in out.get("games", []):
+            i = r.get("i")
+            if not isinstance(i, int) or not 0 <= i < len(chunk):
+                continue
+            n = r.get("n") if r.get("n") in valid else None
+            n2 = r.get("n2") if n and r.get("n2") in valid and r.get("n2") != n else None
+            new = None if n else (str(r.get("new") or "").strip().lower()[:80] or None)
+            if n is None and not new:
+                continue  # nothing usable: it's sorted again next time
+            appid, h = chunk[i]
+            rows.append((appid, h, n, n2, new, r.get("fam") if new and r.get("fam") in fams else None, model, int(self.now())))
+        self.write("INSERT OR REPLACE INTO game_niche VALUES (?,?,?,?,?,?,?,?)", rows, many=True)
+        return len(rows)
+
+    def classify_sync(self, games: list[dict]) -> dict:
+        chunks = [games[i:i + PER_REQUEST] for i in range(0, len(games), PER_REQUEST)]
+
+        def one(chunk: list[dict]) -> int:
+            message = self.claude.call("POST", "/messages", self.classify_params(chunk))
+            self.record("classify", SORT_MODEL, message.get("usage", {}), False)
+            return self.save([(g["appid"], g["hash"]) for g in chunk], answer_json(message), message.get("model", SORT_MODEL))
+
+        return {"requests": len(chunks), "saved": sum(self.parallel(one, chunks))}
+
+    def classify_batch(self, games: list[dict]) -> dict:
+        chunks = [games[i:i + PER_REQUEST] for i in range(0, len(games), PER_REQUEST)]
+        requests, ids = [], {}
+        for k, chunk in enumerate(chunks):
+            cid = f"c{k}"
+            requests.append({"custom_id": cid, "params": self.classify_params(chunk)})
+            ids[cid] = [[g["appid"], g["hash"]] for g in chunk]
+        # The Batches API takes up to 100,000 requests or 256 MB per batch.
+        out = self.claude.call("POST", "/messages/batches", {"requests": requests})
+        self.write("INSERT INTO batches VALUES (?,?,?,'sent',NULL)", (out["id"], int(self.now()), json.dumps(ids)))
+        return {"batch": out["id"], "requests": len(requests), "games": len(games)}
+
+    def collect(self) -> list[dict]:
+        report = []
+        for bid, games_json in self.db.execute("SELECT id, games FROM batches WHERE status = 'sent'").fetchall():
+            info = self.claude.call("GET", f"/messages/batches/{bid}")
+            if info.get("processing_status") != "ended":
+                report.append({"batch": bid, "status": info.get("processing_status"), "counts": info.get("request_counts")})
+                continue
+            ids = json.loads(games_json)
+            raw = self.claude.call("GET", info["results_url"], raw=True)
+            saved = failed = 0
+            for line in raw.decode().splitlines():
+                if not line.strip():
+                    continue
+                r = json.loads(line)
+                res = r.get("result", {})
+                if res.get("type") != "succeeded":
+                    failed += 1
+                    continue
+                message = res["message"]
+                self.record("classify", SORT_MODEL, message.get("usage", {}), True)
+                try:
+                    saved += self.save([tuple(p) for p in ids.get(r["custom_id"], [])], answer_json(message), message.get("model", SORT_MODEL))
+                except ClaudeError as error:
+                    failed += 1
+                    log.warning("%s: %s", r.get("custom_id"), error)
+            self.write("UPDATE batches SET status = 'done', done_at = ? WHERE id = ?", (int(self.now()), bid))
+            report.append({"batch": bid, "status": "ended", "saved": saved, "failed": failed})
+        return report
+
+    # 5. fold
+
+    def fold(self, min_games: int = NEW_MIN) -> dict:
+        props = self.db.execute("SELECT proposed, COUNT(*), MAX(family) FROM game_niche WHERE niche IS NULL AND proposed IS NOT NULL "
+                                "GROUP BY proposed ORDER BY 2 DESC").fetchall()
+        if not props:
+            return {"proposed": 0}
+        fam_names = dict((i, n) for i, n, _, _ in self.families())
+        prompt = (self.list_text() + "\n\nProposed names (games, suggested family):\n"
+                  + "\n".join(f"{p} ({n}, {fam_names.get(f, '-')})" for p, n, f in props))
+        out = self.ask("fold", message_params(SORT_MODEL, FOLD_SYSTEM, prompt, FOLD_SCHEMA, 32000, effort="medium", thinking=True))
+        valid = {i for (i,) in self.db.execute("SELECT id FROM niches")}
+        count = {p: n for p, n, _ in props}
+        new_games: dict[str, int] = {}
+        for m in out.get("map", []):
+            if m.get("n") not in valid and m.get("niche"):
+                key = str(m["niche"]).strip().lower()[:80]
+                new_games[key] = new_games.get(key, 0) + count.get(str(m.get("proposed", "")).strip().lower(), 0)
+        mapped = created = 0
+        for m in out.get("map", []):
+            prop = str(m.get("proposed", "")).strip().lower()
+            if prop not in count:
+                continue
+            target = m.get("n") if m.get("n") in valid else None
+            if target is None and m.get("niche"):
+                key = str(m["niche"]).strip().lower()[:80]
+                if new_games.get(key, 0) < min_games:
+                    continue  # too few games yet: stays proposed, folded again later
+                row = self.db.execute("SELECT id FROM niches WHERE name = ?", (key,)).fetchone()
+                if row:
+                    target = row[0]
+                else:
+                    fam = m.get("fam") if m.get("fam") in fam_names else None
+                    target = self.write("INSERT INTO niches (family, name, tag, about, added, source) VALUES (?,?,?,?,?, 'fold')",
+                                        (fam, key, None, str(m.get("about", ""))[:200], int(self.now())))
+                    created += 1
+                    valid.add(target)
+            if target is not None:
+                mapped += self.write("UPDATE game_niche SET niche = ?, proposed = NULL WHERE niche IS NULL AND proposed = ?", (target, prop))
+        return {"proposed": len(props), "games_mapped": mapped, "new_niches": created}
+
+    # status
+
+    def status(self) -> dict:
+        q = lambda sql: self.db.execute(sql).fetchone()[0]
+        spend = self.db.execute("SELECT what, model, batch, COUNT(*), SUM(input), SUM(output), SUM(cache_read), SUM(cache_write), SUM(usd) "
+                                "FROM spend GROUP BY what, model, batch").fetchall()
+        return {"families": q("SELECT COUNT(*) FROM families"), "niches": q("SELECT COUNT(*) FROM niches"),
+                "sorted": q("SELECT COUNT(*) FROM game_niche"),
+                "sorted_with_niche": q("SELECT COUNT(*) FROM game_niche WHERE niche IS NOT NULL"),
+                "proposed_waiting": q("SELECT COUNT(*) FROM game_niche WHERE niche IS NULL"),
+                "batches_open": q("SELECT COUNT(*) FROM batches WHERE status = 'sent'"),
+                "usd_total": round(q("SELECT COALESCE(SUM(usd), 0) FROM spend"), 4),
+                "spend": [{"what": w, "model": m, "batch": bool(b), "calls": c, "input": i, "output": o, "cache_read": cr,
+                           "cache_write": cw, "usd": round(u, 4)} for w, m, b, c, i, o, cr, cw, u in spend]}
+
+
+# --- The estimate ------------------------------------------------------------------------------
+
+def estimate(games: list[dict], list_text: str, out_per_game: float = 25, per_request: int = PER_REQUEST,
+             long_chars: float | None = None) -> dict:
+    """What classify --batch would cost for these games, before sending anything. Tokens are counted
+    roughly from characters. For games whose long text isn't in yet, long_chars (the average among the
+    games that have it) stands in; out_per_game is measured by the sample run (the JSON per game)."""
+    n = len(games)
+    requests = -(-n // per_request)
+    have = [g for g in games if g["long"] is not None]
+    avg_long = long_chars if long_chars is not None else (sum(len(g["long"]) for g in have) / len(have) if have else MAX_LONG * 0.8)
+    chars = sum(len(game_line(0, g)) + 2 + (0 if g["long"] is not None else avg_long + 12) for g in games)
+    game_tokens = chars / CHARS_PER_TOKEN
+    prefix = (len(CLASSIFY_INTRO) + len(list_text)) / CHARS_PER_TOKEN
+    out_tokens = n * out_per_game + requests * 15
+    p_in, p_out, p_read, p_write = (x * 0.5 for x in PRICES[SORT_MODEL])
+    cached = (game_tokens * p_in + requests * prefix * p_read + out_tokens * p_out + 40 * prefix * p_write) / 1e6
+    uncached = (game_tokens * p_in + requests * prefix * p_in + out_tokens * p_out) / 1e6
+    return {"games": n, "with_long_text": len(have), "avg_long_chars": round(avg_long), "requests": requests,
+            "prefix_tokens": round(prefix), "game_tokens": round(game_tokens), "output_tokens": round(out_tokens),
+            "usd_if_cached": round(cached, 2), "usd_if_not_cached": round(uncached, 2)}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m steamdata.niches", description="Sorts recent Steam games into niches with Claude.")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("status")
+    sub.add_parser("estimate")
+    d = sub.add_parser("discover")
+    d.add_argument("--sample", type=int, default=3000)
+    d.add_argument("--target", default="120 to 200")
+    d.add_argument("--relist", action="store_true", help="only merge the saved names into families again")
+    sp = sub.add_parser("split")
+    sp.add_argument("--most", type=int, default=12, help="most niches per family")
+    t = sub.add_parser("texts")
+    t.add_argument("--limit", type=int, default=0)
+    c = sub.add_parser("classify")
+    c.add_argument("--sync", action="store_true", help="ask straight away (for a sample) instead of a batch")
+    c.add_argument("--batch", action="store_true", help="send every game still to do as one Message Batch")
+    c.add_argument("--limit", type=int, default=0)
+    c.add_argument("--seed", type=int, default=2)
+    sub.add_parser("collect")
+    sub.add_parser("fold")
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"), format="%(levelname)s %(name)s: %(message)s")
+    steam_db = os.environ.get("DB_PATH", "").strip() or DEFAULT_DB_PATH
+    path = os.environ.get("NICHES_DB", "").strip() or DEFAULT_NICHES_DB
+    needs_claude = args.cmd in ("discover", "split", "classify", "collect", "fold")
+    store = Niches(path, Claude(os.environ.get("ANTHROPIC_API_KEY", "").strip()) if needs_claude else None)
+    try:
+        now = time.time()
+        if args.cmd == "status":
+            out: Any = store.status()
+        elif args.cmd == "estimate":
+            games = read_games(steam_db, now)
+            out = {"all": estimate(games, store.list_text()), "still_to_do": estimate(
+                [g for g in games if g["appid"] not in {a for (a,) in store.db.execute("SELECT appid FROM game_niche")}], store.list_text())}
+        elif args.cmd == "discover":
+            out = store.build_families(args.target) if args.relist else store.discover(read_games(steam_db, now), args.sample, args.target)
+        elif args.cmd == "split":
+            out = store.split(args.most)
+        elif args.cmd == "texts":
+            out = store.mark_texts(steam_db, read_games(steam_db, now), args.limit)
+        elif args.cmd == "classify":
+            if not store.niche_list():
+                raise SystemExit("no niches yet: run discover and split first")
+            todo = store.todo(read_games(steam_db, now))
+            if args.sync:
+                rng = random.Random(args.seed)
+                todo = rng.sample(todo, min(len(todo), args.limit or 400))
+                out = store.classify_sync(todo)
+            elif args.batch:
+                out = store.classify_batch(todo[:args.limit] if args.limit else todo)
+            else:
+                raise SystemExit("say --sync (a sample, now) or --batch (everything, half price, within 24 hours)")
+        elif args.cmd == "collect":
+            out = store.collect()
+        else:
+            out = store.fold()
+        out = {"result": out, "usd_total": store.status()["usd_total"]} if args.cmd != "status" else out
+        print(json.dumps(out, indent=1))
+    finally:
+        store.close()
+    return 0
+
+
+def load_for_market(path: str) -> tuple[dict[int, list[int]], dict[str, Any]] | None:
+    """For market.py: ({appid: [niche, niche2?]}, {"families": {id: [name, tag]}, "niches": {id: [name,
+    family, about, added]}}); None without the file."""
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    except sqlite3.Error:
+        return None
+    try:
+        fams = {str(i): [n, t] for i, n, t in db.execute("SELECT id, name, tag FROM families")}
+        listed = {str(i): [n, f, a, added] for i, n, f, a, added in db.execute("SELECT id, name, family, about, added FROM niches")}
+        per = {appid: [n] + ([n2] if n2 else []) for appid, n, n2 in
+               db.execute("SELECT appid, niche, niche2 FROM game_niche WHERE niche IS NOT NULL")}
+    except sqlite3.Error:
+        return None
+    finally:
+        db.close()
+    return per, {"families": fams, "niches": listed}
+
+
+if __name__ == "__main__":
+    sys.exit(main())

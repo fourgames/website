@@ -52,7 +52,7 @@ from collections import defaultdict
 from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
-from . import cadence, insights
+from . import cadence, insights, niches as niche_store
 from .config import DEFAULT_DB_PATH, USER_AGENT
 
 log = logging.getLogger("steamdata.market")
@@ -820,19 +820,22 @@ def self_published(g: Game) -> bool:
 
 # rprice: realized price (cents); rev: estimated lifetime net revenue (dollars); earn: the earn index.
 GAME_COLUMNS = ["appid", "name", "day", "price", "reviews", "pos", "tags", "flags", "langs", "hit", "gain7", "gain28", "players",
-                "rprice", "rev", "earn", "players28"]
+                "rprice", "rev", "earn", "players28", "niche"]
 
 
-def recent_rows(games: list[Game], today: int) -> dict[str, Any]:
+def recent_rows(games: list[Game], today: int, niche_data: tuple | None = None) -> dict[str, Any]:
+    """niche: the game's niches from niches.py ([id] or [id, id2], ids into "niches"), null when not sorted yet."""
+    per, listed = niche_data or ({}, {})
     rows = []
     for g in games:
         if g.release_day is None or g.coming_soon or not today - RECENT_DAYS <= g.release_day <= today:
             continue
         rows.append([g.appid, g.name, g.release_day, g.price, g.reviews, g.positive_pct, list(g.tags[:ROW_TAGS]),
                      flags(g), g.languages, g.hit, g.gain7, g.gain28, g.players_max,
-                     _round_money(g.rprice), _round_money(g.rev), g.earn, g.players_recent])
+                     _round_money(g.rprice), _round_money(g.rev), g.earn, g.players_recent, per.get(g.appid)])
     rows.sort(key=lambda r: -r[2])
     return {"columns": GAME_COLUMNS, "rows": rows, "topTags": TOP_TAGS, "revenueModel": revenue_model(),
+            "niches": listed,
             "flags": {"linux": F_LINUX, "mac": F_MAC, "deckOk": F_DECK_OK, "deckVerified": F_DECK_VERIFIED,
                       "earlyAccess": F_EARLY, "free": F_FREE, "godot": F_GODOT, "demo": F_DEMO, "self": F_SELF, "ai": F_AI}}
 
@@ -907,15 +910,16 @@ def studios(games: list[Game]) -> tuple[dict[str, list[Game]], dict[str, list[Ga
 
 UPCOMING_COLUMNS = ["appid", "name", "day", "display", "price", "tags", "flags", "langs", "devs", "pubs",
                     "devGames", "devBest", "devReviews", "pubGames", "players",
-                    "devBestRev", "langList", "demoPlayers", "demoPeak", "demoReviews", "demoPos"]
+                    "devBestRev", "langList", "demoPlayers", "demoPeak", "demoReviews", "demoPos", "niche"]
 
 
-def upcoming_rows(games: list[Game], today: int) -> dict[str, Any]:
+def upcoming_rows(games: list[Game], today: int, niche_data: tuple | None = None) -> dict[str, Any]:
     """Coming soon with a date from a month ago (late, still coming) to UPCOMING_DAYS ahead, or with a
     demo out: the rest are mostly pages nobody works on. devBest: the studio's best released game's
     reviews (devBestRev: its estimated lifetime net revenue, dollars); pubGames: the biggest outside
     publisher's catalog (0 when self-published); demo*: its demos' traction (demo_fields)."""
     by_dev, by_pub = studios(games)
+    per = (niche_data or ({}, {}))[0]
     rows = []
     for g in games:
         if not g.coming_soon:
@@ -932,7 +936,7 @@ def upcoming_rows(games: list[Game], today: int) -> dict[str, Any]:
                      max((len(by_pub.get(p, ())) for p in g.publishers if p not in g.developers), default=0),
                      g.players_max, _round_money(best.rev) if best else None,
                      list(g.lang_names) if g.lang_names is not None else None,
-                     demo["demoPlayers"], demo["demoPeak"], demo["demoReviews"], demo["demoPos"]])
+                     demo["demoPlayers"], demo["demoPeak"], demo["demoReviews"], demo["demoPos"], per.get(g.appid)])
     rows.sort(key=lambda r: (r[2] is None, r[2] or 0))
     return {"columns": UPCOMING_COLUMNS, "rows": rows}
 
@@ -1184,7 +1188,7 @@ FILES = ("overview", "growth", "games", "godot", "trends", "upcoming")
 
 
 def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "", post: bool = True,
-          fetch: bool = True) -> dict[str, Any]:
+          fetch: bool = True, niches_path: str = "") -> dict[str, Any]:
     started = time.time()
     now = int(now if now is not None else started)
     today = cadence.day_number(now)
@@ -1218,6 +1222,7 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
                                      relaunched(db) if first is not None else set())
     finally:
         db.close()
+    niche_data = niche_store.load_for_market(niches_path)
     measured = fetch_users(os.path.join(out_dir, "steam-users.json"), now) if fetch else {}
     alerts = find_alerts(games, trend, today)
     fresh = remember_alerts(alerts, os.path.join(out_dir, "alerts-state.json"), now)
@@ -1235,9 +1240,9 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
         "growth": write_json(os.path.join(out_dir, "growth.json.gz"),
                              {**growth(games, tag_names, genre_names, today, measured), "launchDiscounts": discounts,
                               "insights": extra}),
-        "games": write_json(os.path.join(out_dir, "games.json.gz"), recent_rows(games, today)),
+        "games": write_json(os.path.join(out_dir, "games.json.gz"), recent_rows(games, today, niche_data)),
         "godot": write_json(os.path.join(out_dir, "godot.json.gz"), {"games": godot}),
-        "upcoming": write_json(os.path.join(out_dir, "upcoming.json.gz"), upcoming_rows(games, today)),
+        "upcoming": write_json(os.path.join(out_dir, "upcoming.json.gz"), upcoming_rows(games, today, niche_data)),
         "trends": write_json(os.path.join(out_dir, "trends.json.gz"), trend),
     }
     overview["seconds"] = round(time.time() - started, 1)
@@ -1255,7 +1260,8 @@ def main(argv: list[str] | None = None) -> int:
     db_path = os.environ.get("DB_PATH", "").strip() or DEFAULT_DB_PATH
     out_dir = os.environ.get("MARKET_DIR", "").strip() or DEFAULT_MARKET_DIR
     webhook = os.environ.get("MARKET_DISCORD_WEBHOOK", "").strip()
-    build(db_path, out_dir, webhook=webhook, post=not args.no_post)
+    niches_path = os.environ.get("NICHES_DB", "").strip() or niche_store.DEFAULT_NICHES_DB
+    build(db_path, out_dir, webhook=webhook, post=not args.no_post, niches_path=niches_path)
     return 0
 
 

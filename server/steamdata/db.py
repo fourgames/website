@@ -208,6 +208,9 @@ CREATE TABLE IF NOT EXISTS demo_daily (
     PRIMARY KEY (day, appid)
 ) WITHOUT ROWID;
 
+-- The store's long description ("About This Game", HTML stripped, cut to TEXT_KEEP characters),
+-- saved with each metadata fetch for niches.py; '' when the store has none.
+CREATE TABLE IF NOT EXISTS app_text (appid INTEGER PRIMARY KEY, about TEXT NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS tags (tagid INTEGER PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS categories (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS genres (id INTEGER PRIMARY KEY, name TEXT NOT NULL);
@@ -248,6 +251,7 @@ SELECT a.appid, a.name, a.type, date(a.release_ts, 'unixepoch') AS release_date,
 FROM apps a WHERE a.godot = 1;
 """
 
+TEXT_KEEP = 4000  # characters of the long description kept in app_text (~1,250 tokens)
 DUE_COLUMNS = {"snapshot": "snapshot_due", "players": "players_due", "details": "details_due", "ai": "ai_due"}
 
 # Snapshot fields that go into app_changes when they change (not on the first fill).
@@ -695,6 +699,8 @@ class Store:
             db.executemany("INSERT INTO categories (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name",
                            [c for c in details.categories if c[1]])
             self._replace_signals(appid, ("store_legal", "store_text"), signals, now)
+            about = " ".join((details.texts.get("description") or "").split())[:TEXT_KEEP]
+            db.execute("INSERT OR REPLACE INTO app_text (appid, about, at) VALUES (?, ?, ?)", (appid, about, now))
         self.refresh_godot([appid], now)
 
     # The AI disclosure

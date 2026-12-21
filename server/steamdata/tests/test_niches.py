@@ -1,0 +1,88 @@
+"""niches.py with a fake Claude: no request leaves the machine."""
+
+import json
+import sqlite3
+
+from steamdata import niches
+
+
+def reply(obj, usage=None):
+    return {"stop_reason": "end_turn", "model": niches.SORT_MODEL, "usage": usage or {"input_tokens": 1000, "output_tokens": 100},
+            "content": [{"type": "text", "text": json.dumps(obj)}]}
+
+
+class FakeClaude:
+    def __init__(self, answers):
+        self.answers, self.calls = list(answers), []
+
+    def call(self, method, path, body=None, raw=False):
+        self.calls.append((method, path, body))
+        return self.answers.pop(0)
+
+
+def store_with_list(tmp_path, claude):
+    s = niches.Niches(str(tmp_path / "n.db"), claude, now=lambda: 1_800_000_000)
+    s.db.execute("INSERT INTO families (id, name, tag, about, added) VALUES (1, 'cleaning sim', 'Cleaning', 'clean things', 0)")
+    s.db.executemany("INSERT INTO niches (id, family, name, tag, about, added, source) VALUES (?, 1, ?, 'Cleaning', '', 0, 'split')",
+                     [(10, "power-washing sim"), (11, "crime-scene cleanup")])
+    s.db.commit()
+    return s
+
+
+def game(appid, long="Wash it all."):
+    return {"appid": appid, "name": f"G{appid}", "short": "Clean.", "long": long, "tags": ["Cleaning"], "reviews": 5,
+            "soon": False, "hash": niches.game_hash(f"G{appid}", "Clean.", long or "")}
+
+
+def test_classify_saves_niches_and_proposals(tmp_path):
+    claude = FakeClaude([reply({"games": [{"i": 0, "n": 10, "n2": 11, "new": "", "fam": 0},
+                                          {"i": 1, "n": 0, "n2": 0, "new": "Car Detailing Sim", "fam": 1},
+                                          {"i": 2, "n": 99, "n2": 0, "new": "", "fam": 0}]})])
+    s = store_with_list(tmp_path, claude)
+    games = [game(1), game(2), game(3), game(4, long=None)]
+    todo = s.todo(games)
+    assert [g["appid"] for g in todo] == [1, 2, 3]  # no long text yet: waits
+    assert s.classify_sync(todo)["saved"] == 2
+    rows = s.db.execute("SELECT appid, niche, niche2, proposed, family FROM game_niche ORDER BY appid").fetchall()
+    assert rows == [(1, 10, 11, None, None), (2, None, None, "car detailing sim", 1)]
+    params = claude.calls[0][2]
+    assert params["model"] == "claude-haiku-5-5" and params["thinking"] == {"type": "disabled"}
+    assert params["system"][0]["cache_control"]["type"] == "ephemeral" and "cleaning sim › power-washing sim" in params["system"][0]["text"]
+    assert "About: Wash it all." in params["messages"][0]["content"]
+    # Sorted games aren't sorted again until their text changes; the unusable answer (3) is.
+    assert [g["appid"] for g in s.todo(games)] == [3]
+    assert [g["appid"] for g in s.todo([game(1, long="New text.")])] == [1]
+    assert s.status()["usd_total"] == round((1000 * 0.10 + 100 * 0.50) / 1e6, 4)
+
+
+def test_fold_makes_a_niche_when_enough_games_share_it(tmp_path):
+    claude = FakeClaude([reply({"map": [{"proposed": "car detailing sim", "n": 0, "niche": "car detailing sim", "fam": 1, "about": "wash cars"},
+                                        {"proposed": "blood mopping", "n": 11, "niche": "", "fam": 0, "about": ""}]})])
+    s = store_with_list(tmp_path, claude)
+    s.db.executemany("INSERT INTO game_niche VALUES (?, 'h', NULL, NULL, ?, 1, 'm', 0)",
+                     [(a, "car detailing sim") for a in range(1, 6)] + [(9, "blood mopping")])
+    s.db.commit()
+    out = s.fold(min_games=4)
+    assert out == {"proposed": 2, "games_mapped": 6, "new_niches": 1}
+    new_id = s.db.execute("SELECT id FROM niches WHERE name = 'car detailing sim'").fetchone()[0]
+    assert s.db.execute("SELECT niche FROM game_niche WHERE appid = 9").fetchone()[0] == 11
+    assert s.db.execute("SELECT COUNT(*) FROM game_niche WHERE niche = ?", (new_id,)).fetchone()[0] == 5
+
+
+def test_batch_cost_is_half_and_market_reads_it(tmp_path):
+    assert niches.cost("claude-haiku-5-5", {"input_tokens": 2_000_000, "output_tokens": 0}, batch=True) == 0.1
+    claude = FakeClaude([{"id": "b1"}])
+    s = store_with_list(tmp_path, claude)
+    assert s.classify_batch([game(1), game(2)]) == {"batch": "b1", "requests": 1, "games": 2}
+    assert s.todo([game(1)]) == []  # in an open batch
+    s.db.execute("INSERT INTO game_niche VALUES (7, 'h', 10, NULL, NULL, NULL, 'm', 0)")
+    s.db.commit()
+    s.close()
+    per, listed = niches.load_for_market(str(tmp_path / "n.db"))
+    assert per == {7: [10]} and listed["niches"]["10"][:2] == ["power-washing sim", 1] and listed["families"]["1"][0] == "cleaning sim"
+
+
+def test_estimate_counts_missing_long_text():
+    games = [game(1, long="x" * 1000), game(2, long=None)]
+    out = niches.estimate(games, "list", long_chars=1000)
+    assert out["games"] == 2 and out["with_long_text"] == 1 and out["usd_if_cached"] <= out["usd_if_not_cached"]

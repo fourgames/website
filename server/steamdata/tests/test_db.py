@@ -185,6 +185,8 @@ def test_details_and_store_text_signals(store, rng):
     assert a["godot"] == 1
     assert store.db.execute("SELECT name FROM genres WHERE id = 23").fetchone()[0] == "Indie"
     assert store.db.execute("SELECT name FROM categories WHERE id = 2").fetchone()[0] == "Single-player"
+    # The long description is kept for niches.py, HTML stripped.
+    assert store.db.execute("SELECT about FROM app_text WHERE appid = 10").fetchone()[0] == "A fine game."
     # The next refresh no longer says Godot: the signal and the flag go.
     store.save_details(10, steam.parse_details(details("Ten")), [], NOW + 100, rng, 30)
     assert app(store, 10)["godot"] == 0

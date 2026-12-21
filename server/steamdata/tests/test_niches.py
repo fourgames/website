@@ -159,3 +159,57 @@ def test_status_file(tmp_path):
     niches.write_status(str(tmp_path / "m"), s, {"state": "paused", "reason": "r"}, {"paused": True}, 20, 5.5)
     body = json.load(gzip.open(tmp_path / "m" / "niches-status.json.gz", "rt"))
     assert body["state"] == "paused" and body["paused"] and body["cap"] == 20 and body["creditRoom"] == 5.5
+
+
+# --- The owner's games and the idea checker (gamedata/nichecheck.py) ---------------------------
+
+def test_sort_own_sorts_only_new_games_and_obeys_the_stop(tmp_path):
+    claude = FakeClaude([reply({"games": [{"i": 0, "niche": "crime-scene cleanup", "niche2": "", "family": "cleaning sim"}]})])
+    s = store_with_list(tmp_path, claude)
+    s.db.execute("INSERT INTO game_niche VALUES (1, ?, 10, NULL, NULL, NULL, 'm', 0)", (game(1)["hash"],))
+    s.db.commit()
+    stopped = s.sort_own([game(1), game(2)], ("paused", "Paused on the dashboard."))
+    assert stopped["sortedNow"] == 0 and stopped["stopped"] == "Paused on the dashboard." and not claude.calls
+    assert stopped["games"]["1"]["niche"]["name"] == "power-washing sim" and "niche" not in stopped["games"]["2"]
+    out = s.sort_own([game(1), game(2)], None)
+    assert out["sortedNow"] == 1 and len(claude.calls) == 1, "only the unsorted game is sent"
+    assert "G2" in claude.calls[0][2]["messages"][0]["content"] and "G1" not in claude.calls[0][2]["messages"][0]["content"]
+    assert out["games"]["2"]["niche"] == {"id": 11, "name": "crime-scene cleanup", "about": "", "family": 1, "familyName": "cleaning sim"}
+    assert "hash" not in out["games"]["2"] and out["usd"] > 0
+
+
+def test_idea_uses_the_classify_prompt_and_counts_the_spend(tmp_path):
+    claude = FakeClaude([reply({"games": [{"i": 0, "niche": "Power-washing sim", "niche2": "power-washing sim", "family": "cleaning sim"}]}),
+                         reply({"games": [{"i": 0, "niche": "Graffiti removal", "niche2": "", "family": "Cleaning Sim"}]})])
+    s = store_with_list(tmp_path, claude)
+    out = s.idea("You wash graffiti off a city at night.", None)
+    body = claude.calls[0][2]
+    assert body["system"][0]["text"].startswith(niches.CLASSIFY_INTRO) and "› power-washing sim" in body["system"][0]["text"]
+    assert "wash graffiti" in body["messages"][0]["content"]
+    assert out["niche"]["name"] == "power-washing sim" and out["niche2"] is None and out["proposed"] is None
+    assert s.spent() == out["usd"] > 0 and s.ideas_today() == 1
+    out = s.idea("Graffiti removal with a pressure hose.", None)
+    assert out["niche"] is None and out["proposed"] == "graffiti removal" and out["proposedFamily"] == "cleaning sim"
+    assert not s.db.execute("SELECT COUNT(*) FROM game_niche").fetchone()[0], "an idea isn't kept as a game"
+    try:
+        s.idea("anything at all", ("capped", "Stopped at the cap."))
+        assert False
+    except niches.ClaudeError as error:
+        assert "cap" in str(error)
+
+
+def test_read_games_by_id(tmp_path):
+    db = sqlite3.connect(tmp_path / "steam.db")
+    db.executescript("CREATE TABLE tags (tagid INTEGER, name TEXT); CREATE TABLE apps (appid INTEGER, name TEXT, short_description TEXT, "
+                     "tags TEXT, reviews INTEGER, coming_soon INTEGER, details_due INTEGER, type TEXT, release_ts INTEGER, demos TEXT);"
+                     "INSERT INTO tags VALUES (1, 'Cleaning'); INSERT INTO apps VALUES (5, 'Old Game', 'Wash.', '[1]', 3, 0, 9, 'game', 0, NULL);")
+    db.commit()
+    got = niches.read_games_by_id(str(tmp_path / "steam.db"), [5, 6])
+    assert [(g["appid"], g["tags"], g["queued"]) for g in got] == [(5, ["Cleaning"], False)]
+
+
+def test_guard_inputs(tmp_path):
+    (tmp_path / "niches.json").write_text(json.dumps({"paused": True, "capUsd": 3}))
+    (tmp_path / "index.json").write_text(json.dumps({"claudeBilling": {"free": None}}))
+    control, cap, billing, credit = niches.guard_inputs(str(tmp_path))
+    assert control["paused"] and cap == 3.0 and billing == {"free": None} and credit is None

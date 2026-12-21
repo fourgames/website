@@ -82,3 +82,17 @@ test("after a hit: same-kind games that came later, by tags or niche", () => {
   assert.equal(x.closest[0].name, "Two point oh");
   assert.ok(Math.abs(x.followers[0].of - 345000 / 20e6) < 1e-9);
 });
+
+test("my game's niche: its rivals (most alike first, not itself) and the last year's hits", async () => {
+  const { nicheFacts, fakeIdea } = await import("./market-niche-mine.js");
+  const d = nicheData({ games, upcoming }, TODAY);
+  const self = d.all.find((g) => g.appid === 100);
+  const f = nicheFacts(d, 2, TODAY, self);
+  assert.equal(f.row.id, 2);
+  assert.equal(f.n, 39, "every other game in the niche");
+  assert.ok(!f.rivals.some((g) => g.appid === 100));
+  assert.ok(f.rivals[0].like >= f.rivals.at(-1).like);
+  assert.ok(f.hits.length && f.hits.every((g) => g.earn >= 90 && TODAY - g.day <= 365));
+  assert.equal(nicheFacts(d, null, TODAY), null);
+  assert.equal(fakeIdea(d, "A crime-scene cleanup sim where you mop up").niche.name, "crime-scene cleanup");
+});

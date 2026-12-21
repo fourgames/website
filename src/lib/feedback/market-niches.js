@@ -6,6 +6,7 @@
 //   1. New niches doing well: niches taking a growing share of releases whose recent paid games earn a
 //      hit more often than Steam's.
 //   2. Inside a family or a Steam tag: which of its niches do well.
+// Above them, "My games in their niches" and the "Idea checker" (market-niche-mine.js). The niches are
 // shown five ways (a switch, kept per browser): A table, B map, C over time, D in words, and E after a hit
 // (a breakout game, then the same-kind games that came after it; matched by niche or Steam tags, so it
 // works before any niche is sorted). B–E are drawn by market-niche-views.js.
@@ -25,6 +26,7 @@
 // The pure part, nicheData(), is exported for the test (market-niches.test.mjs).
 
 import { VIEWS, viewSwitch, mapView, timeView, wordsView, afterView, followUps } from "./market-niche-views.js";
+import { mineAndIdea, MINE_CSS } from "./market-niche-mine.js";
 
 const PREFIX = "mkv-niches-";
 const DEFAULT_CAP = 20;    // niches.py DEFAULT_CAP: dollars spent on niches in all, unless set
@@ -239,7 +241,7 @@ export function nicheView(ctx, files, redraw) {
     }
   }
   const [, letter, name, tip] = VIEWS.find(([k]) => k === v.view);
-  return h("div.mmn", head, intro, viewSwitch(h, v.view, pickView), pickBar,
+  return h("div.mmn", head, intro, mineAndIdea(ctx, v, d, today, paint), viewSwitch(h, v.view, pickView), pickBar,
     h("section.mm-section", h("h2", `${letter}. ${name}`), v.view !== "table" ? h("p.mm-small.mm-dim", tip) : null, body), how);
 }
 
@@ -320,7 +322,7 @@ function table(ctx, v, rows, { recent = false, paint, sortable = false }) {
   return h("div.mm-scroll", h("table.mm-table.mmn-table", h("thead", head), h("tbody", ...body)));
 }
 
-export const NICHE_CSS = `
+export const NICHE_CSS = MINE_CSS + `
 .mkv-merged .mmn-row { cursor: pointer; }
 .mkv-merged .mmn-row:hover td { background: var(--fb-hover); }
 .mkv-merged .mmn-row.is-open td { background: var(--fb-hover); }

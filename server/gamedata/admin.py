@@ -35,6 +35,8 @@ request, GET included, must come from the site (Origin: SITE_ORIGIN); a PUT or P
 - /v1/admin/ideas*: the owner's game ideas, scored by Claude against the market files (ideas.py).
 - /v1/admin/outreach*: the creator and press emails: drafts, approvals, status (outreach.py).
 - /v1/admin/tagcheck: Claude says which of a game's tags (and suggested ones) really fit it (tagcheck.py).
+- /v1/admin/niches/mine and /niches/idea: the niche Claude puts our games and a typed game idea in, on the
+  Market niche job's spend cap and pause (nichecheck.py).
 - POST /v1/admin/players: the game data of the players behind a game's Steam posts, for the chips
   on the dashboard's post cards. The steamids the dashboard sends are only turned into pids, never
   kept or logged.
@@ -62,7 +64,7 @@ import aiohttp
 from aiohttp import web
 from multidict import CIMultiDict
 
-from . import export, ideas, outreach, summary, tagcheck
+from . import export, ideas, nichecheck, outreach, summary, tagcheck
 from . import web as W
 from .limits import Refused, read_json
 from .signing import PID, make_pid, short, valid_steamid
@@ -147,7 +149,7 @@ def area_of(path: str) -> str | None:
         return "sales"
     if first in ("sessions", "players"):
         return "gamedata"
-    if first in ("market", "ideas", "tagcheck"):
+    if first in ("market", "ideas", "tagcheck", "niches"):
         return "market"
     if first in ("creators", "creator-skips", "outreach", "news", "launch", "events", "keys"):
         return "creators"
@@ -991,5 +993,6 @@ def add_routes(app: web.Application, prefix: str) -> None:
     add("GET", f"{v1}/keys", keys)
     ideas.add_routes(app, v1)
     tagcheck.add_routes(app, v1)
+    nichecheck.add_routes(app, v1)
     outreach.add_routes(app, v1)
     add("OPTIONS", f"{v1}/{{rest:.*}}", W.preflight)

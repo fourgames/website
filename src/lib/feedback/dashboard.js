@@ -1505,6 +1505,8 @@ function ownSalesDetail() {
 const marketHelpers = () => ({ h, svgEl, chips, about, adminGet, adminSend, saved: DATA_OVERRIDE || VIEW_AS ? null : saved, fmtNum, fmtDate, fmtDateTime, plural, copy, store, dataOverride: DATA_OVERRIDE, ownSales: ownSales(), ownSalesDetail: ownSalesDetail(),
   // Niche sorting's switch and cap (niches.json), saved like research.json; the credit Claude may still use.
   niches: () => state.niches || {}, setNiches: setNiches, creditLeft: () => creditLeft(),
+  // Our games, for section 7's "My games in their niches" (index.json games).
+  ownGames: () => (state.index?.games || []).map((g) => ({ appId: g.appId, name: g.name })),
   capsule: (appId) => [...(state.index?.games || []), ...researchGames()].find((g) => g.appId === Number(appId))?.capsule
     // Our own unreleased games have no capsule in the index yet - Deadstop had none, so every view
     // that shows store art showed a blank for the one game being readied. The site's own Steam data

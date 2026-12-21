@@ -69,6 +69,8 @@ PER_REQUEST = 20                    # games per classify request (40 mixed games
 PER_DISCOVER = 60                   # games per discover request
 MAX_SHORT = 600                     # characters of the short description sent
 MAX_LONG = 2000                     # characters of the long description sent (~600 tokens)
+MAX_IDEA = 1500                     # characters of a game idea from the dashboard's idea checker
+IDEAS_PER_DAY = 200                 # idea checks a day at most (each ~$0.002)
 TOP_TAGS = 6                        # tag names sent with each game
 NEW_MIN = 4                         # games that must share a proposed name before fold makes it a niche
 SYNC_PARALLEL = 4
@@ -159,6 +161,30 @@ def read_games(steam_db: str, now: float) -> list[dict[str, Any]]:
             (now - RECENT_DAYS * 86400, now - 30 * 86400, now + UPCOMING_DAYS * 86400)).fetchall()
     finally:
         db.close()
+    return games_from_rows(rows, tags)
+
+
+def read_games_by_id(steam_db: str, appids: list[int]) -> list[dict[str, Any]]:
+    """These games, whenever they came out (the owner's own, for Market section 7's "My games"), in the
+    same shape as read_games. Games steam.db doesn't know are left out."""
+    if not appids:
+        return []
+    db = sqlite3.connect(f"file:{steam_db}?mode=ro", uri=True)
+    try:
+        tags = dict(db.execute("SELECT tagid, name FROM tags"))
+        has_text = db.execute("SELECT 1 FROM sqlite_master WHERE name = 'app_text'").fetchone() is not None
+        rows = db.execute(
+            "SELECT a.appid, a.name, a.short_description, a.tags, a.reviews, a.coming_soon, a.details_due, "
+            + ("t.about " if has_text else "NULL ") + "FROM apps a "
+            + ("LEFT JOIN app_text t ON t.appid = a.appid " if has_text else "")
+            + f"WHERE a.appid IN ({','.join('?' * len(appids))}) AND a.name <> ''", [int(a) for a in appids]).fetchall()
+    finally:
+        db.close()
+    # Not waiting for a long text: they're sorted with whatever text there is.
+    return [{**g, "queued": False} for g in games_from_rows(rows, tags)]
+
+
+def games_from_rows(rows: list[tuple], tags: dict[int, str]) -> list[dict[str, Any]]:
     out = []
     for appid, name, short, tag_json, reviews, soon, due, long in rows:
         try:
@@ -772,6 +798,66 @@ class Niches:
                f"Estimate ${est['usd_if_cached']:.2f}-${est['usd_if_not_cached']:.2f}; spent so far ${self.spent():.2f} of the ${cap:.2f} cap.")
         return {**out, "state": "running", "reason": f"Claude is sorting {len(todo):,} games (back within 24 hours)."}
 
+    # 7. one at a time, from the dashboard (server/gamedata/nichecheck.py): the owner's games and ideas.
+    # Same prompt, list and spend table as the batches, so the cap, the pause and the credit guard
+    # cover these too; each is one Haiku request with the list cached (~$0.001-0.003).
+
+    def niche_info(self, nid: int | None) -> dict | None:
+        if nid is None:
+            return None
+        row = self.db.execute("SELECT n.id, n.name, n.about, n.family, f.name FROM niches n LEFT JOIN families f ON f.id = n.family "
+                              "WHERE n.id = ?", (nid,)).fetchone()
+        return None if row is None else {"id": row[0], "name": row[1], "about": row[2] or "", "family": row[3], "familyName": row[4] or ""}
+
+    def placed(self, appid: int) -> dict | None:
+        row = self.db.execute("SELECT hash, niche, niche2, proposed, family, at FROM game_niche WHERE appid = ?", (appid,)).fetchone()
+        if row is None:
+            return None
+        fam = self.db.execute("SELECT name FROM families WHERE id = ?", (row[4],)).fetchone() if row[4] else None
+        return {"hash": row[0], "niche": self.niche_info(row[1]), "niche2": self.niche_info(row[2]), "proposed": row[3],
+                "proposedFamily": fam[0] if fam else None, "at": row[5]}
+
+    def sort_own(self, games: list[dict], stop: tuple[str, str] | None) -> dict:
+        """The owner's games: each one's niche, sorting those not sorted yet (or whose text changed) unless
+        `stop` (stop_reason) says no. {"games": {appid: {...placed, name}}, "sortedNow": n, "usd": spent, "stopped": reason}."""
+        todo = [g for g in games if (self.placed(g["appid"]) or {}).get("hash") != g["hash"]]
+        out: dict[str, Any] = {"sortedNow": 0, "usd": 0.0, "stopped": None}
+        if todo and stop:
+            out["stopped"] = stop[1]
+        elif todo:
+            before = self.spent()
+            out["sortedNow"] = self.classify_sync(todo)["saved"]
+            out["usd"] = round(self.spent() - before, 5)
+        out["games"] = {str(g["appid"]): {"name": g["name"], **(self.placed(g["appid"]) or {})} for g in games}
+        for v in out["games"].values():
+            v.pop("hash", None)
+        return out
+
+    def idea(self, text: str, stop: tuple[str, str] | None) -> dict:
+        """Where a game idea (a sentence or two) would sit: the classify prompt with the idea as the one
+        game. Nothing is kept but the spend."""
+        if stop:
+            raise ClaudeError(stop[1])
+        g = {"name": "A game idea", "tags": [], "short": clip(text, MAX_IDEA), "long": None}
+        message = self.claude.call("POST", "/messages", self.classify_params([g]))
+        usd = self.record("idea", SORT_MODEL, message.get("usage", {}), False)
+        answer = next((r for r in answer_json(message).get("games", []) if r.get("i") == 0), None)
+        if not answer:
+            raise ClaudeError("Claude didn't place the idea; try again")
+        niches, fams = self.names()
+        clean = lambda x: str(x or "").strip().lstrip("›").strip().lower()[:80]
+        n = niches.get(clean(answer.get("niche")))
+        n2 = niches.get(clean(answer.get("niche2"))) if n else None
+        fam = fams.get(clean(answer.get("family")))
+        fam_name = self.db.execute("SELECT name FROM families WHERE id = ?", (fam,)).fetchone() if fam else None
+        return {"niche": self.niche_info(n), "niche2": self.niche_info(n2 if n2 != n else None),
+                "proposed": None if n else clean(answer.get("niche")) or None,
+                "proposedFamily": None if n else (fam_name[0] if fam_name else None),
+                "model": message.get("model", SORT_MODEL), "usd": round(usd, 5)}
+
+    def ideas_today(self) -> int:
+        return self.db.execute("SELECT COUNT(*) FROM spend WHERE what = 'idea' AND at > ?", (int(self.now()) - 86400,)).fetchone()[0]
+
     # status
 
     def status(self) -> dict:
@@ -870,16 +956,12 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "collect":
             out = store.collect()
         elif args.cmd == "auto":
-            data = os.environ.get("FEEDBACK_DATA_DIR", "").strip() or DEFAULT_FEEDBACK_DATA
-            control = read_json(os.path.join(data, "niches.json")) or {}
-            cap = control.get("capUsd")
-            cap = float(cap) if isinstance(cap, (int, float)) and cap > 0 else DEFAULT_CAP
-            billing = (read_json(os.path.join(data, "index.json")) or {}).get("claudeBilling")
+            control, cap, billing, credit = guard_inputs()
             hook = (os.environ.get("NICHES_DISCORD_WEBHOOK", "").strip() or os.environ.get("DISCORD_WEBHOOK_URL", "").strip())
             out = store.auto(read_games(steam_db, now), control, cap, lambda text: discord(hook, text),
-                             billing=billing, credit=read_json(os.path.join(data, "credit.json")))
+                             billing=billing, credit=credit)
             write_status(os.environ.get("MARKET_DIR", "").strip() or DEFAULT_MARKET_DIR, store, out, control, cap,
-                         store.credit_room(billing, read_json(os.path.join(data, "credit.json"))))
+                         store.credit_room(billing, credit))
         else:
             out = store.fold()
         out = {"result": out, "usd_total": store.status()["usd_total"]} if args.cmd != "status" else out
@@ -887,6 +969,17 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         store.close()
     return 0
+
+
+def guard_inputs(data: str | None = None) -> tuple[dict, float, dict | None, dict | None]:
+    """What every niche spend obeys, from the dashboard's files: (niches.json {paused, capUsd}, the cap,
+    index.json claudeBilling, credit.json). For Niches.stop_reason."""
+    data = data or os.environ.get("FEEDBACK_DATA_DIR", "").strip() or DEFAULT_FEEDBACK_DATA
+    control = read_json(os.path.join(data, "niches.json")) or {}
+    cap = control.get("capUsd")
+    cap = float(cap) if isinstance(cap, (int, float)) and cap > 0 else DEFAULT_CAP
+    billing = (read_json(os.path.join(data, "index.json")) or {}).get("claudeBilling")
+    return control, cap, billing, read_json(os.path.join(data, "credit.json"))
 
 
 def read_json(path: str) -> Any:

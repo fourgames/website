@@ -335,6 +335,18 @@ sudo install -m 644 /srv/fourgames/own/server/steamdata-niches.service /srv/four
 sudo systemctl daemon-reload && sudo systemctl enable --now steamdata-niches.timer
 ```
 
+Weekly post: `steamdata-weekly.timer` runs `python -m steamdata.weekly` on Mondays at 08:00 (Sweden). It
+posts about 10 lines to the alerts webhook: niches with more releases in the last 4 weeks or more hits
+among games out 2–6 weeks than their usual 4 weeks (the year before), new breakout hits (section 7's
+"after a hit" rule; "new" = not in last week's `weekly-state.json` beside niches.db) and niches `fold`
+made that week. Each line links into section 7 (`#app=market&m=niches&v=<view>&g=<group>`). It's a
+template from the numbers, with no Claude call. `--dry-run` prints the message and posts nothing.
+
+```bash
+sudo install -m 644 /srv/fourgames/own/server/steamdata-weekly.service /srv/fourgames/own/server/steamdata-weekly.timer /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now steamdata-weekly.timer
+```
+
 ## Using the data
 
 - Steam: the Steam Web API Terms of Use (among other things, at most 100,000 calls a day). The

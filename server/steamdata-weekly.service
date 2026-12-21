@@ -1,0 +1,26 @@
+# The weekly niche post (server/steamdata/weekly.py): a ~10-line Discord message summing up the
+# dashboard's Market section 7: niches with more releases or more hits lately, new breakout hits and new
+# niches, each linking into the dashboard. A template from the numbers: no Claude call, costs nothing.
+# Posts to the alerts webhook (DISCORD_WEBHOOK_URL in feedback.env, or NICHES_DISCORD_WEBHOOK).
+# Started Mondays by steamdata-weekly.timer; by hand: sudo systemctl start steamdata-weekly
+# Try it without posting: cd /srv/fourgames/own/server && /srv/fourgames/steamdata-venv/bin/python -m steamdata.weekly --dry-run
+# Logs: journalctl -u steamdata-weekly
+[Unit]
+Description=Weekly Market niche post on Discord
+
+[Service]
+Type=oneshot
+User=fourgames
+WorkingDirectory=/srv/fourgames/own/server
+EnvironmentFile=-/etc/fourgames/feedback.env
+EnvironmentFile=/etc/fourgames/steamdata.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/srv/fourgames/steamdata-venv/bin/python -m steamdata.weekly
+Nice=10
+CPUWeight=20
+IOSchedulingClass=idle
+MemoryMax=600M
+TimeoutStartSec=10min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full

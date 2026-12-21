@@ -1520,8 +1520,11 @@ function renderUptimeTop() {
 const uptimeView = () => h("iframe.uptime-frame", { src: STATUS_PAGE, title: "Four Games status" });
 
 function setHash() {
-  // Keep vue-router's history state; only the hash changes.
-  history.replaceState(history.state, "", `${location.pathname}${location.search}${state.market ? "#app=market" : state.creators ? "#app=creators" : state.uptime ? "#app=status" : state.gameData ? "#app=gamedata" : state.home ? `#app=all${state.homeSales ? "&tab=sales" : ""}` : `#app=${state.game.appId}&tab=${state.tab}`}`);
+  // Keep vue-router's history state; only the hash changes. A link into a Market tab (m, v, g: the
+  // weekly niche post) stays until the Market view has read it (market-merged.js restore()).
+  const keep = new URLSearchParams(location.hash.slice(1));
+  const link = state.market && keep.get("m") ? `&${new URLSearchParams([...keep].filter(([k]) => ["m", "v", "g"].includes(k)))}` : "";
+  history.replaceState(history.state, "", `${location.pathname}${location.search}${state.market ? `#app=market${link}` : state.creators ? "#app=creators" : state.uptime ? "#app=status" : state.gameData ? "#app=gamedata" : state.home ? `#app=all${state.homeSales ? "&tab=sales" : ""}` : `#app=${state.game.appId}&tab=${state.tab}`}`);
 }
 
 // ---------------------------------------------------------------------------

@@ -1,0 +1,13 @@
+# Runs steamdata-weekly.service each Monday at 08:00 Swedish time, after the nightly Market build (03:00 UTC).
+# Persistent: a Monday missed while the server was off posts at the next boot.
+# Install: sudo systemctl enable --now steamdata-weekly.timer   Check: systemctl list-timers steamdata-weekly
+[Unit]
+Description=Weekly Market niche post, Mondays
+
+[Timer]
+OnCalendar=Mon *-*-* 08:00:00 Europe/Stockholm
+RandomizedDelaySec=5min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

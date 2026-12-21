@@ -761,6 +761,22 @@ function restore() {
     st.seen = s && typeof s === "object" ? Object.fromEntries(Object.entries(s).filter(([, t]) => Number.isFinite(t) && t >= cut)) : {};
     save("seen", st.seen);
   } catch { st.seen = {}; }
+  // A link into one tab (the weekly niche post on Discord, server/steamdata/weekly.py):
+  // #app=market&m=niches&v=<view>&g=<all|family:id|tag:id>. Kept like a click, then taken off the address.
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const m = hash.get("m");
+  if (m && TABS.some(([id]) => id === m)) {
+    st.tab = m; save("tab", m);
+    const v = hash.get("v"), g = hash.get("g");
+    if (m === "niches" && v) { try { C.store.set("mkv-niches-view", v); } catch {} }
+    if (m === "niches" && g) {
+      const [kind, id] = g === "all" ? ["all", null] : g.split(":");
+      if (["all", "family", "tag"].includes(kind)) { try { C.store.set("mkv-niches-group", JSON.stringify({ kind, id })); } catch {} }
+    }
+    for (const k of ["m", "v", "g"]) hash.delete(k);
+    const rest = hash.toString();
+    history.replaceState(history.state, "", `${location.pathname}${location.search}${rest ? "#" + rest : ""}`);
+  }
 }
 const isNew = (it) => (it.keys || []).some((k) => !(k in st.seen));
 function markSeen(it) {

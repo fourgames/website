@@ -1,7 +1,7 @@
 // Tests for creators.js. Run: node --test src/lib/feedback/creators.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { companyDesk, companyRoute, rosterDomains, noteFlags, pitchNote } from "./creators.js";
+import { companyDesk, companyRoute, deadEnd, filterCreators, rosterDomains, noteFlags, pitchNote } from "./creators.js";
 
 // A list where one domain answers for several channels, one creator has two channels on their own
 // domain, and the rest are free mail.
@@ -73,4 +73,20 @@ test("a mailbox naming the creator is not a desk, however shared the domain", ()
   assert.equal(companyDesk(by("UC3"), roster).mailbox, "info");
   assert.equal(companyDesk(by("UC4"), roster).mailbox, "support");
   assert.equal(companyDesk(by("UC3"), roster).channels, 4);   // UC2, UC3, UC7, UC8 share that domain
+});
+
+test("no way in is only for a creator without an address, and has its own filter", () => {
+  const c = (id, e, b) => ({ id, t: id, h: "", e, b, g: [], p: [], k: {}, l: "en", cat: "gaming" });
+  const list = [c("UCa", [], 0), c("UCb", [["hi@gmail.com", "video", "gold"]], 0), c("UCc", [], 0)];
+  const d = { games: {}, tags: {}, creators: list, dead_ends: {
+    UCa: { why: "Asks not to be emailed", at: 1, asked: 1 }, UCb: { why: "nothing found", at: 1 } } };
+  assert.equal(deadEnd(list[0], d).asked, 1);
+  assert.equal(deadEnd(list[1], d), null);   // an address turned up after the mark: it counts again
+  assert.equal(deadEnd(list[2], d), null);
+  assert.equal(deadEnd(list[0], {}), null);  // an export from before the list existed
+  const f = { q: "", email: "dead", active: "all", type: "all", lang: "all", genre: "all", game: "" };
+  assert.deepEqual(filterCreators(list, f, d).map((x) => x.id), ["UCa"]);
+  d.dead_ends.UCc = { why: "Only a form", at: 1, url: "https://a.example/contact" };
+  assert.deepEqual(filterCreators(list, f, d).map((x) => x.id), ["UCa"]);   // a form is a way in
+  assert.deepEqual(filterCreators(list, { ...f, email: "form" }, d).map((x) => x.id), ["UCc"]);
 });

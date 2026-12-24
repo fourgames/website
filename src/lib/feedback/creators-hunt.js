@@ -60,23 +60,25 @@ function limitNote(h, limit, ready) {
   return el;
 }
 
-export function huntStats(all, now) {
+export function huntStats(all, now, d = null) {
   const looked = all.filter((c) => c.ra);
   const found = looked.filter((c) => c.e.some((e) => e[1] === "revealed")).length;
   const left = all.filter((c) => c.b === 1 && !c.e.length && !c.ra).length;
   // Where the whole list stands, not just this hunt: how many of everyone we know of we could write
   // to today, and how many of the rest are reachable at all (a hidden email, or a site to follow).
   const reach = all.filter((c) => c.e.length).length;
-  const reachable = all.filter((c) => !c.e.length && (c.b === 1 || c.k?.site || c.k?.twitter)).length;
+  const isDead = (c) => !c.e.length && !(c.b === 1 && !c.ra) && !!d?.dead_ends?.[c.id] && !d.dead_ends[c.id].url;
+  const dead = all.filter(isDead).length;
+  const reachable = all.filter((c) => !c.e.length && !isDead(c) && (c.b === 1 || c.k?.site || c.k?.twitter)).length;
   const days = new Map();
   for (const c of looked) days.set(dayKey(c.ra), (days.get(dayKey(c.ra)) || 0) + 1);
-  return { looked: looked.length, found, left, days, streak: streaks(days, now), reach, reachable, all: all.length };
+  return { looked: looked.length, found, left, days, streak: streaks(days, now), reach, reachable, dead, all: all.length };
 }
 
 export function huntStrip(d, C) {
   const { h } = C;
   const now = Math.floor(Date.now() / 1000);
-  const s = huntStats(d.creators, now);
+  const s = huntStats(d.creators, now, d);
   const total = s.looked + s.left;
   if (!total) return null;
   const num = (n) => C.fmtNum(n);
@@ -103,7 +105,8 @@ export function huntStrip(d, C) {
           h("span.hn-k", h("i.is-have"), h("b", num(s.reach)), " have an email"),
           h("span.hn-k", { title: `${num(s.found)} unlocked so far, about five a day` },
             h("i.is-maybe"), h("b", num(s.reachable)), ` behind YouTube's button · ${num(s.found)} done`),
-          h("span.hn-k", h("i.is-none"), h("b", num(s.all - s.reach - s.reachable)), " no way in yet")),
+          h("span.hn-k", h("i.is-none"), h("b", num(Math.max(0, s.all - s.reach - s.reachable - s.dead))), " no way in yet"),
+          s.dead ? h("span.hn-k", { title: "Everything was checked, or they asked not to be emailed" }, h("i.is-dead"), h("b", num(s.dead)), " no way in") : null),
         ),
       h("div.hn-streak", h("b.hn-big", { class: current ? "is-hot" : null }, current ? `🔥 ${current}` : "0"),
         h("div", h("div.cr-muted", `${current === 1 ? "day" : "days"} in a row · best ${best}`),
@@ -134,6 +137,7 @@ export const HUNT_CSS = `
 .crv .hn-k i { width: 9px; height: 9px; border-radius: 3px; background: var(--fb-good-text); }
 .crv .hn-k i.is-maybe { opacity: 0.35; }
 .crv .hn-k i.is-none { background: var(--fb-line); }
+.crv .hn-k i.is-dead { background: transparent; box-shadow: inset 0 0 0 1.5px var(--fb-line); }
 .crv .hn-keep { font-size: 0.78rem; font-weight: 600; color: var(--fb-warning); }
 .crv .hn-limit { display: flex; align-items: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--fb-line); }
 .crv .hn-icon { font-size: 1.3rem; }

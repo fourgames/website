@@ -31,7 +31,9 @@ broadcasts a week old (mvk "vod"); mvn how many.
 Also "skips": {appid: {creator_id: {note, at}}}, the creators the owner has ruled out per game
 (skips.py), which the page leaves out of the list and of outreach, and "notes":
 {creator_id: {note, at}}, what a channel says about being pitched (notes.py) - shown on its row and
-in the email preview, because a condition read after the email has gone is read too late.
+in the email preview, because a condition read after the email has gone is read too late. And
+"dead_ends": {creator_id: {why, at, asked?, url?}}, the ones there is no way to write to (dead_ends.py),
+which the page counts apart from the ones nobody has looked at properly yet.
 Also "press": the press list (press.py), one object per outlet (trailer channels with s subscribers,
 mv typical views and mvn once the collector read them), and "quota": today's YouTube units
 (day, spent, limit, exhausted, reset = when YouTube's quota day ends), so the page can say when
@@ -53,6 +55,7 @@ from datetime import datetime, timedelta
 from .collector import PACIFIC, quota_day
 from .config import Config, ConfigError
 from .db import Store
+from .dead_ends import prepare as prepare_dead_ends, state as dead_ends_state
 from .games import _json, connect, own_appids
 from .press import key as press_key, rows as press_rows
 from .reveal import limit_status
@@ -276,6 +279,7 @@ def build(store: Store, steam_db: str, own: set[int], now: float, daily_units: i
         "press": press,
         **skips_state(prepare_skips(store)),
         **notes_state(prepare_notes(store)),
+        **dead_ends_state(prepare_dead_ends(store), now),
         **({"quota": quota(store, daily_units, now)} if daily_units else {}),
         **({"reveal_limit": status} if (status := limit_status(store)) else {}),
     }

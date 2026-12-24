@@ -48,6 +48,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+from functools import lru_cache
 
 from .config import Config, ConfigError
 from .db import Store
@@ -79,13 +80,10 @@ def ruled_out(store: Store, appid: int) -> set[str]:
         return set()
 
 
-def preset_tiers(appids) -> dict[int, dict[str, tuple[int, float]]]:
-    """Per game, the dashboard preset each creator first makes: {appid: {channel_id: (tier, score)}},
-    tier 0 Tight, 1 Recommended, 2 Generous, 3 Wide, score the dashboard's Fit. Worked out by the
-    dashboard's own code (recommended.mjs on the latest export), so the queue and the list the owner
-    looks at can never disagree about who is in Recommended. No export or no node: {} and a warning,
-    and the queue falls back to priority() alone."""
-    appids = [a for a in appids if a]
+@lru_cache(maxsize=4)
+def dashboard(appids: tuple[int, ...]) -> dict:
+    """recommended.mjs on the latest export, once per run: {"<appid>": {channel_id: [tier, score]},
+    "doubtful": [channel_id]}. No export or no node: {} and a warning."""
     if not appids:
         return {}
     from .export import DEFAULT_DIR  # export imports this module
@@ -94,13 +92,34 @@ def preset_tiers(appids) -> dict[int, dict[str, tuple[int, float]]]:
         print(f"creators: no export at {path}, so the queue ignores the dashboard's presets", file=sys.stderr)
         return {}
     try:
-        out = subprocess.run(["node", TIERS_SCRIPT, path, *map(str, appids)], capture_output=True, text=True,
-                             timeout=300, check=True).stdout
-        return {int(a): {c: (int(t), float(sc)) for c, (t, sc) in v.items()} for a, v in json.loads(out).items()}
+        return json.loads(subprocess.run(["node", TIERS_SCRIPT, path, *map(str, appids)], capture_output=True,
+                                         text=True, timeout=300, check=True).stdout)
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         print(f"creators: the dashboard's presets couldn't be read ({error}), so the queue ignores them",
               file=sys.stderr)
         return {}
+
+
+def waiting(store: Store, appids) -> dict[str, dict]:
+    """The channels with a hidden email still worth a reveal: {channel_id: row}. One whose links gave
+    an address needs none, unless the dashboard holds that address back as probably not theirs: ten
+    of the 11 "held back" for Deadstop on 2026-12-24 had an unspent button and never came up."""
+    rows = {r["channel_id"]: r for r in store.db.execute(
+        f"""SELECT c.channel_id, c.handle, c.title, c.subscribers {CANDIDATES}
+                AND c.email_button = 1 AND c.revealed_at IS NULL""")}
+    linked = {r[0] for r in store.db.execute("SELECT channel_id FROM site_emails")}
+    linked -= set(dashboard(tuple(a for a in appids if a)).get("doubtful", []))
+    return {c: r for c, r in rows.items() if c not in linked}
+
+
+def preset_tiers(appids) -> dict[int, dict[str, tuple[int, float]]]:
+    """Per game, the dashboard preset each creator first makes: {appid: {channel_id: (tier, score)}},
+    tier 0 Tight, 1 Recommended, 2 Generous, 3 Wide, score the dashboard's Fit. Worked out by the
+    dashboard's own code (recommended.mjs on the latest export), so the queue and the list the owner
+    looks at can never disagree about who is in Recommended. No export or no node: {} and a warning,
+    and the queue falls back to priority() alone."""
+    return {int(a): {c: (int(t), float(sc)) for c, (t, sc) in v.items()}
+            for a, v in dashboard(tuple(a for a in appids if a)).items() if a != "doubtful"}
 
 
 def rank(store: Store, ids: list[str], own: set[int], now: float, steam_db: str | None = None,
@@ -193,10 +212,7 @@ def to_check(store: Store, own: set[int], now: float, limit: int, steam_db: str 
 
 def to_reveal(store: Store, own: set[int], now: float, limit: int, steam_db: str | None = None,
               target: int | None = None) -> list[dict]:
-    rows = {r["channel_id"]: r for r in store.db.execute(
-        f"""SELECT c.channel_id, c.handle, c.title, c.subscribers {CANDIDATES}
-                AND c.email_button = 1 AND c.revealed_at IS NULL
-                AND c.channel_id NOT IN (SELECT channel_id FROM site_emails)""")}
+    rows = waiting(store, [target])
     order = rank(store, list(rows), own, now, steam_db, target)[:limit]
     ours = set()
     if own and order:
@@ -217,10 +233,7 @@ def game_choices(store: Store, own: set[int], now: float, steam_db: str | None =
     counts the ones it adds to the tighter ones), which the queue opens in that order; tight plus
     recommended is about the dashboard's "to unlock" with Recommended picked.
     """
-    rows = {r["channel_id"]: r for r in store.db.execute(
-        f"""SELECT c.channel_id, c.title {CANDIDATES}
-                AND c.email_button = 1 AND c.revealed_at IS NULL
-                AND c.channel_id NOT IN (SELECT channel_id FROM site_emails)""")}
+    rows = waiting(store, sorted(own, reverse=True))
     names = {}
     if steam_db:
         try:

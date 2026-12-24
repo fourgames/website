@@ -292,3 +292,13 @@ put there for business contact. Under GDPR, writing to a published business addr
 time about something relevant to their channel, with an easy way to say no, is generally fine
 (legitimate interest). Adding them to a newsletter without consent is not. The data stays on our
 server and isn't shared.
+
+## No way in
+
+`dead_ends.py` keeps the creators there is no address for after everything was checked (About page,
+links, video descriptions, a web search), or who asked not to be emailed, with the reason. One with a
+`url` can be written to through a form or a message instead, and is counted apart. The Creators page
+shows both beside "no way in yet", which is only for the ones still to look at. A mark lasts half a
+year (a "please don't" stays) and never hides an address that turns up later.
+
+    python -m creators.dead_ends import < list.json   # [{creator, why, url?, asked?, clear?}]

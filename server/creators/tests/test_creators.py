@@ -594,3 +594,39 @@ def test_a_non_gaming_video_needs_a_known_gaming_channel(tmp_path, steam_db):
     collector.run(max_searches=4)
     kept = {r[0] for r in store.db.execute("SELECT channel_id FROM youtube_videos WHERE appid = 2")}
     assert kept == {"UCfan"}  # the news desk is new to us and this video isn't Gaming: skipped
+
+
+def test_dead_ends(tmp_path):
+    from creators import dead_ends
+    store = dead_ends.prepare(Store(str(tmp_path / "c.db")))
+    counts = dead_ends.import_list(store, [
+        {"creator": "UC1", "why": "Nothing in the About page, 800 videos or a web search"},
+        {"creator": "UC2", "why": "Asks not to be emailed", "asked": True},
+        {"creator": "UC4", "why": "Only a form", "url": "javascript:alert(1)"},
+        {"creator": "UC3"}, {"why": "no id"}, "x"], NOW)
+    assert counts == {"set": 2, "cleared": 0, "skipped": 4}
+    dead_ends.import_list(store, [{"creator": "UC5", "why": "Only a form", "url": "https://a.com/contact"}], NOW)
+    assert dead_ends.state(store, NOW)["dead_ends"]["UC5"]["url"] == "https://a.com/contact"
+    dead_ends.import_list(store, [{"creator": "UC5", "clear": True}], NOW)
+    ends = dead_ends.state(store, NOW + 60)["dead_ends"]
+    assert set(ends) == {"UC1", "UC2"} and ends["UC2"]["asked"] == 1 and "asked" not in ends["UC1"]
+    # after half a year it's worth another look, but a no stays a no
+    assert set(dead_ends.state(store, NOW + 181 * 86400)["dead_ends"]) == {"UC2"}
+    assert dead_ends.import_list(store, [{"creator": "UC2", "clear": True}], NOW)["cleared"] == 1
+    assert set(dead_ends.state(store, NOW + 60)["dead_ends"]) == {"UC1"}
+    store.close()
+
+
+def test_held_back_address_still_gets_a_reveal(tmp_path, monkeypatch):
+    from creators import reveal
+    store = Store(str(tmp_path / "c.db"))
+    for cid in ("UCgood", "UCdoubt"):  # both have the button, and an address found through a link
+        store.db.execute("INSERT INTO youtube_channels (channel_id, handle, subscribers, emails, email_button, first_seen) "
+                         "VALUES (?,?,?,?,1,?)", (cid, "@" + cid, 1000, "[]", int(NOW)))
+        store.save_video_emails(cid, "v" + cid, [f"{cid}@site.com"], int(NOW))
+    monkeypatch.setattr(reveal, "dashboard", lambda appids: {"1": {"UCdoubt": [1, 0.5]}, "doubtful": ["UCdoubt"]})
+    assert set(reveal.waiting(store, [1])) == {"UCdoubt"}
+    assert reveal.preset_tiers([1]) == {1: {"UCdoubt": (1, 0.5)}}
+    monkeypatch.setattr(reveal, "dashboard", lambda appids: {})   # no export: as before
+    assert reveal.waiting(store, [1]) == {}
+    store.close()

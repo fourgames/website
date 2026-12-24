@@ -234,6 +234,11 @@ export function skipped(c, data, appid) {
 }
 // What this channel says about being pitched (notes.py). Half of a vetted list says something, and
 // it changes what you send or where you send it, so it belongs on the row rather than in a file.
+// Checked everywhere, or asked not to be emailed (dead_ends.py): there is no way to write to them.
+// Only for a creator without an address, so a mark can never hide one that turns up later.
+export function deadEnd(c, data) {
+  return (!c.e?.length && data?.dead_ends?.[c.id]) || null;
+}
 export function pitchNote(c, data) {
   return data?.notes?.[c.id]?.note || null;
 }
@@ -542,6 +547,8 @@ export function filterCreators(list, f, data, today = now()) {
     if (f.email === "yes" && !c.e.length) return false;
     if (f.email === "no" && c.e.length) return false;
     if (f.email === "hidden" && (c.e.length || c.b !== 1)) return false;
+    if (f.email === "dead" && !(deadEnd(c, data) && !deadEnd(c, data).url)) return false;
+    if (f.email === "form" && !deadEnd(c, data)?.url) return false;
     if (EGRADES.includes(f.email) && EGRADES.indexOf(bestEmail(c)?.[2]) < EGRADES.indexOf(f.email)) return false;
     if (f.active !== "all" && activity(c, today) !== f.active) return false;
     // Both ends inclusive, so "up to 10k" keeps a channel on exactly 10,000. A channel whose number
@@ -857,7 +864,7 @@ function draw() {
           (v) => setF(PRESETS.find((pp) => pp[0] === v)[3]), "Filter preset"),
         h("span.cr-presethint", atPreset ? atPreset[2] : "Your own settings"))] : []),
     h("label.cr-flabel", { for: searchId }, "Search"), h("div.cr-span", search),
-    ...select("Email", st.f.email, [["any", "Any"], ["yes", "Has an email"], ["no", "No email yet"], ["hidden", "Hidden email only"], ["gold", "\u{1F947} Gold+ email"], ["platinum", "\u{1F3C6} Platinum+ email"], ["diamond", "\u{1F48E} Diamond email"]], "email"),
+    ...select("Email", st.f.email, [["any", "Any"], ["yes", "Has an email"], ["no", "No email yet"], ["hidden", "Hidden email only"], ["form", "By form or message"], ["dead", "No way in"], ["gold", "\u{1F947} Gold+ email"], ["platinum", "\u{1F3C6} Platinum+ email"], ["diamond", "\u{1F48E} Diamond email"]], "email"),
     ...select("Active", st.f.active, [["all", "Any"], ["active", "Active (30 days)"], ["quiet", "Quiet (30\u201390 days)"], ["inactive", "Inactive (90+ days)"], ["unknown", "Not known yet"]], "active"),
     ...select("Language", st.f.lang, [["all", "Any"], ...langs.map(([l, n]) => [l, `${LANGS[l] || (l === "?" ? "Not set" : l.toUpperCase())} (${n})`])], "lang"),
     ...select("Genre", st.f.genre, [["all", "Any"], ...genres.map(([t, n]) => [t, `${d.tags[t]} (${n})`])], "genre"),
@@ -911,7 +918,11 @@ function draw() {
         const doubtful = rows.filter((c) => trust.get(c.id)?.level === "doubtful").length;
         const missing = rows.filter((c) => !trust.get(c.id));
         const unlock = missing.filter((c) => c.b === 1 && !c.ra).length;
-        const none = missing.length - unlock;
+        // Checked everywhere and nothing found is an answer; "yet" is only for the ones still to look at.
+        const checked = missing.filter((c) => deadEnd(c, d) && !(c.b === 1 && !c.ra));
+        const form = checked.filter((c) => deadEnd(c, d).url).length;
+        const dead = checked.length - form;
+        const none = missing.length - unlock - checked.length;
         const n = rows.length || 1;
         const pct = (x) => `width:${x / n * 100}%`;
         const key = (cls, count, label, title) => count
@@ -933,7 +944,9 @@ function draw() {
             key("is-have", emails.length, "ready to send", "An address we can trust to be theirs"),
             key("is-warn", doubtful, "held back", "The address may not be theirs - open a row for the reason. Campaigns leave these out."),
             key("is-maybe", unlock, "to unlock", "Behind YouTube's View email address button: a captcha each, about five a day"),
-            key("is-none", none, "no way in yet", "No address, no hidden email, nothing to follow")));
+            key("is-none", none, "no way in yet", "No address and no hidden email so far; not everything has been checked"),
+            key("is-dead", form, "by form or message", "No address, but they have a contact form or say where to message them: the Email column links to it"),
+            key("is-dead", dead, "no way in", "Everything was checked and there is no address, or they asked not to be emailed. Looked at again after half a year.")));
       })(),
       // Sort orders the list; it never filters it, so it sits with the list and not in the filter box.
       h("label.cr-sort", h("span", "Sort"),
@@ -1051,6 +1064,8 @@ function draw() {
             return desk ? h("div", h("span.cr-flag", { title: `${desk.mailbox}@ is a general desk at ${desk.domain}, which answers for ${desk.channels} channels - a free key lands there beside invoices and sponsorship mail. A mailbox named after the creator at the same company is a different matter and is not flagged. If their channel has an unspent "View email address" button, unlocking it is how the named mailbox is usually found: that is how HandOfUncut went from info@ to a named one.` }, "company desk")) : null;
           })())
       : c.b === 1 ? h("span.cr-muted", { title: "Has a business email behind YouTube's View email address button (needs a captcha)" }, "hidden")
+      : deadEnd(c, d)?.url ? h("a.cr-muted", { href: deadEnd(c, d).url, target: "_blank", rel: "noopener", title: deadEnd(c, d).why, onclick: (e) => e.stopPropagation() }, "write here ↗")
+      : deadEnd(c, d) ? h("span.cr-muted", { title: deadEnd(c, d).why }, deadEnd(c, d).asked ? "asks for no email" : "no way in")
       : h("span.cr-muted", "–");
     const main = h("tr.cr-main", { class: open ? "is-open" : null, onclick: toggle },
       ...(f ? [h("td.cr-num", h("span.cr-fit", { title: `Closest game they covered ${Math.round(f.match * 100)}%, ${C.plural(f.small, "small game")} covered, ${Math.round(f.look * 100)}% for how often they pick up games that look like ours — ${Math.round(f.genre * 100)}% together, ${Math.round(f.gshare ?? 0)}% of the best fit here, what the Genre fit filter goes by${f.played ? `. Already ${tw ? "streamed" : "made a video of"} this game: +${Math.round(f.bonus / top * 100)} for how that did` : ""}` }, Math.round(f.score / top * 100)),
@@ -1095,7 +1110,7 @@ function draw() {
     }).filter(Boolean);
     const detail = h("tr.cr-detail", h("td", { colspan: cols },
       h("div.cr-detailgrid",
-        h("div", h("div.cr-dh", "Emails"), c.e.length ? h("ul", ...c.e.map(([e, s, g]) => h("li", h("a", { href: `mailto:${e}` }, e), egradeBadge(g), h("span.cr-muted", ` ${SOURCES[s] || s}`)))) : h("p.cr-muted", c.b === 1 ? "None public. There's one behind YouTube's View email address button (the creator-emails skill, with a captcha)." : c.b === 0 ? "None found, and no hidden one on YouTube." : "None found yet.")),
+        h("div", h("div.cr-dh", "Emails"), c.e.length ? h("ul", ...c.e.map(([e, s, g]) => h("li", h("a", { href: `mailto:${e}` }, e), egradeBadge(g), h("span.cr-muted", ` ${SOURCES[s] || s}`)))) : h("p.cr-muted", deadEnd(c, d) && !(c.b === 1 && !c.ra) ? `${deadEnd(c, d).url ? "By form or message" : "No way in"}: ${deadEnd(c, d).why}` : c.b === 1 ? "None public. There's one behind YouTube's View email address button (the creator-emails skill, with a captcha)." : c.b === 0 ? "None found, and no hidden one on YouTube." : "None found yet.")),
         h("div", h("div.cr-dh", "Channel"), tw
           ? h("p", `${subs(c.s)} followers · ${C.plural(c.n || 0, "broadcast")} of searched games`, h("br"),
             c.mv == null ? "Typical viewers: not known yet" : c.mvk === "live" ? `Typical viewers: ${num(c.mv)} live (median of ${C.plural(c.mvn, "stream")} we saw)` : `Never seen live; past broadcasts get ${num(c.mv)} views (median of ${c.mvn})`, h("br"),

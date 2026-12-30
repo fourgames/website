@@ -60,9 +60,16 @@ DEFAULT_NICHES_DB = "/srv/fourgames/steamdata/niches.db"
 API = "https://api.anthropic.com/v1"
 VERSION = "2023-06-01"
 SORT_MODEL = "claude-haiku-5-5"     # names, splits and sorts: cheap, plenty for this
+# What the dashboard may pick for sorting games (niches.json "model"); every other step keeps its own model.
+SORT_MODELS = (SORT_MODEL, "claude-sonnet-5-6", "claude-opus-5-6")
 LIST_MODEL = "claude-sonnet-5-5"    # merges the names into families, once
 # Dollars per million tokens: input, output, cache read, cache write (1 hour). The Batches API halves all.
-PRICES = {"claude-haiku-5-5": (0.10, 0.50, 0.01, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 0.10, 4.0)}
+PRICES = {"claude-haiku-5-5": (0.10, 0.50, 0.01, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 0.10, 4.0),
+          "claude-sonnet-5-6": (2.0, 10.0, 0.10, 4.0), "claude-opus-5-6": (4.0, 20.0, 0.20, 8.0)}
+# Haiku 5.5 costs five times as much for the whole request when its prompt (cached parts too) is over this.
+LONG_PROMPT = 100_000
+LONG_PROMPT_TIMES = {"claude-haiku-5-5": 5}
+ALWAYS_THINK = ("claude-sonnet-5-6", "claude-opus-5-6")
 RECENT_DAYS = 3 * 365               # released games: what market.py puts in games.json
 UPCOMING_DAYS = 540                 # coming soon: dated within this many days (or with a demo), as upcoming.json
 PER_REQUEST = 20                    # games per classify request (40 mixed games up)
@@ -72,6 +79,8 @@ MAX_LONG = 2000                     # characters of the long description sent (~
 MAX_IDEA = 1500                     # characters of a game idea from the dashboard's idea checker
 IDEAS_PER_DAY = 200                 # idea checks a day at most (each ~$0.002)
 TOP_TAGS = 6                        # tag names sent with each game
+FOLD_NAMES = 400                    # proposed names per fold, most shared first: fits one answer and a cheap prompt
+FOLD_EVERY = 20 * 3600              # auto folds at most about once a day
 NEW_MIN = 4                         # games that must share a proposed name before fold makes it a niche
 SYNC_PARALLEL = 4
 QUEUED_BELOW = 1_000_000_000        # details_due under this: put first in line by `texts`, not read yet
@@ -83,7 +92,7 @@ CAP_NOTE = ("Niche sorting stopped: it has used its ${cap:.2f} limit. Raise the 
             "<https://fourgames.se/fb-dash#app=market&m=niches>")
 CREDIT_MARGIN = 1.00                # like feedback/billing.py: stop with this much credit still unspent
 # The dashboard's files on the server (the feedback loop keeps this checkout of the data repo current):
-# niches.json {paused, capUsd} from Market section 7; credit.json and index.json claudeBilling, the credit.
+# niches.json {paused, capUsd, model} from Market section 7; credit.json and index.json claudeBilling, the credit.
 DEFAULT_FEEDBACK_DATA = "/srv/fourgames/own/feedback/data"
 DEFAULT_MARKET_DIR = "/srv/fourgames/steamdata/market"
 # A rough token count for the estimate.
@@ -257,6 +266,11 @@ class Claude:
 
 def cost(model: str, usage: dict, batch: bool) -> float:
     p_in, p_out, p_read, p_write = PRICES[model]
+    prompt = (usage.get("input_tokens", 0) + (usage.get("cache_read_input_tokens") or 0)
+              + (usage.get("cache_creation_input_tokens") or 0))
+    if prompt > LONG_PROMPT:
+        times = LONG_PROMPT_TIMES.get(model, 1)
+        p_in, p_out, p_read, p_write = (x * times for x in (p_in, p_out, p_read, p_write))
     usd = (usage.get("input_tokens", 0) * p_in + usage.get("output_tokens", 0) * p_out
            + (usage.get("cache_read_input_tokens") or 0) * p_read
            + (usage.get("cache_creation_input_tokens") or 0) * p_write) / 1e6
@@ -271,13 +285,16 @@ def message_params(model: str, system: str, prompt: str, schema: dict, max_token
     params = {"model": model, "max_tokens": max_tokens, "system": [sys_block],
               "messages": [{"role": "user", "content": prompt}],
               "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": schema}}}
-    if not thinking:
+    if model in ALWAYS_THINK:  # can't be turned off (a 400): keep it short, and leave room for it
+        params["output_config"]["effort"] = "low"
+        params["max_tokens"] = max_tokens + 8000
+    elif not thinking:
         params["thinking"] = {"type": "disabled"}
     return params
 
 
 def answer_json(message: dict) -> dict:
-    if message.get("stop_reason") in ("max_tokens", "refusal"):
+    if message.get("stop_reason") in ("max_tokens", "refusal", "schema_enforcement_failed"):
         raise ClaudeError(f"Claude stopped: {message.get('stop_reason')}")
     text = next((b.get("text", "") for b in message.get("content", []) if b.get("type") == "text"), "")
     try:
@@ -377,6 +394,7 @@ class Niches:
         self.db.executescript(SCHEMA_SQL)
         self.lock = threading.Lock()
         self.claude, self.now = claude, now
+        self.model = SORT_MODEL  # what sorts the games: use_model() sets the dashboard's pick
 
     def close(self) -> None:
         self.db.close()
@@ -386,6 +404,31 @@ class Niches:
             cur = self.db.executemany(sql, args) if many else self.db.execute(sql, args)
             self.db.commit()
             return cur.lastrowid if sql.lstrip().upper().startswith("INSERT") and not many else cur.rowcount
+
+    def use_model(self, control: dict) -> str:
+        picked = control.get("model")
+        self.model = picked if picked in SORT_MODELS else SORT_MODEL
+        return self.model
+
+    def answered_by(self, message: dict) -> str:
+        """The model to price an answer by: the one that wrote it (a batch may be older than the pick)."""
+        model = message.get("model")
+        return model if model in PRICES else self.model
+
+    def reprice(self) -> float:
+        """Once: requests over LONG_PROMPT were written down at the short-prompt price. Returns the dollars added."""
+        if self.meta("repriced"):
+            return 0.0
+        before = self.spent()
+        rows = self.db.execute("SELECT rowid, model, batch, input, output, cache_read, cache_write FROM spend "
+                               "WHERE input + cache_read + cache_write > ?", (LONG_PROMPT,)).fetchall()
+        self.write("UPDATE spend SET usd = ? WHERE rowid = ?",
+                   [(cost(m, {"input_tokens": i, "output_tokens": o, "cache_read_input_tokens": cr, "cache_creation_input_tokens": cw}, bool(b)), rid)
+                    for rid, m, b, i, o, cr, cw in rows], many=True)
+        self.meta("repriced", str(int(self.now())))
+        added = self.spent() - before
+        log.info("repriced %d long requests: $%.2f more than written down", len(rows), added)
+        return added
 
     def record(self, what: str, model: str, usage: dict, batch: bool) -> float:
         usd = cost(model, usage, batch)
@@ -563,7 +606,7 @@ class Niches:
     # 4. classify
 
     def classify_params(self, chunk: list[dict]) -> dict:
-        return message_params(SORT_MODEL, CLASSIFY_INTRO + self.list_text(), "\n".join(game_line(i, g) for i, g in enumerate(chunk)),
+        return message_params(self.model, CLASSIFY_INTRO + self.list_text(), "\n".join(game_line(i, g) for i, g in enumerate(chunk)),
                               CLASSIFY_SCHEMA, max(2000, 80 * len(chunk)), cache=True, effort="medium")
 
     def save(self, chunk: list[tuple[int, str]], out: dict, model: str) -> int:
@@ -590,8 +633,8 @@ class Niches:
 
         def one(chunk: list[dict]) -> int:
             message = self.claude.call("POST", "/messages", self.classify_params(chunk))
-            self.record("classify", SORT_MODEL, message.get("usage", {}), False)
-            return self.save([(g["appid"], g["hash"]) for g in chunk], answer_json(message), message.get("model", SORT_MODEL))
+            self.record("classify", self.answered_by(message), message.get("usage", {}), False)
+            return self.save([(g["appid"], g["hash"]) for g in chunk], answer_json(message), message.get("model", self.model))
 
         return {"requests": len(chunks), "saved": sum(self.parallel(one, chunks))}
 
@@ -630,9 +673,9 @@ class Niches:
                     failed += 1
                     continue
                 message = res["message"]
-                self.record("classify", SORT_MODEL, message.get("usage", {}), True)
+                self.record("classify", self.answered_by(message), message.get("usage", {}), True)
                 try:
-                    saved += self.save([tuple(p) for p in ids.get(r["custom_id"], [])], answer_json(message), message.get("model", SORT_MODEL))
+                    saved += self.save([tuple(p) for p in ids.get(r["custom_id"], [])], answer_json(message), message.get("model", self.model))
                 except ClaudeError as error:
                     failed += 1
                     log.warning("%s: %s", r.get("custom_id"), error)
@@ -643,8 +686,10 @@ class Niches:
     # 5. fold
 
     def fold(self, min_games: int = NEW_MIN) -> dict:
+        """FOLD_NAMES names at a time, the most shared first (in turn by chance among equals): all of them
+        (35,000) made a 755,000-token request whose answer was cut off."""
         props = self.db.execute("SELECT proposed, COUNT(*), MAX(family) FROM game_niche WHERE niche IS NULL AND proposed IS NOT NULL "
-                                "GROUP BY proposed ORDER BY 2 DESC").fetchall()
+                                "GROUP BY proposed ORDER BY 2 DESC, RANDOM() LIMIT ?", (FOLD_NAMES,)).fetchall()
         if not props:
             return {"proposed": 0}
         fam_names = dict((i, n) for i, n, _, _ in self.families())
@@ -740,6 +785,8 @@ class Niches:
         that the cap is reached, once: the owner can raise it. The steps go to the log and the dashboard;
         the credit running out is told by feedback/billing.py."""
         out: dict[str, Any] = {}
+        self.reprice()
+        self.use_model(control)
         stop = self.stop_reason(control, cap, billing, credit)
         if stop and self.db.execute("SELECT 1 FROM batches WHERE status = 'sent'").fetchone():
             out["canceled"] = self.cancel_open()
@@ -754,7 +801,10 @@ class Niches:
                 return {**out, "state": "stopping" if stop else "running",
                         "reason": stop[1] if stop else "Claude is sorting a batch (back within 24 hours)."}
             if ended:
-                out["fold"] = fold = self.fold()
+                fold: dict = {}
+                if self.now() - float(self.meta("last_fold") or 0) > FOLD_EVERY:
+                    self.meta("last_fold", str(int(self.now())))  # before asking: a failed one waits a day too
+                    out["fold"] = fold = self.fold()
                 st = self.status()
                 log.info("%s", f"Niches: all batches in. {fold.get('new_niches', 0)} new niches from proposals; {st['sorted_with_niche']:,} games have a niche. "
                        f"Spent on niches in all: ${st['usd_total']:.2f}. Market shows it after tonight's rebuild.")
@@ -782,7 +832,7 @@ class Niches:
         if len(todo) < AUTO_MIN_GAMES and self.now() - last < 86400:
             return {**out, "state": "idle", "reason": f"{len(todo)} new games wait: sent once 100 wait, or within a day."}
         # Only as many games as the cap and the credit leave room for, priced as if nothing were cached.
-        est = estimate(todo, self.list_text())
+        est = estimate(todo, self.list_text(), model=self.model)
         per_game = est["usd_if_not_cached"] / max(1, len(todo))
         room = cap - self.spent()
         left = self.credit_room(billing, credit)
@@ -798,7 +848,7 @@ class Niches:
             self.meta("stopped", "capped")
             return {**out, "state": "capped", "reason": reason}
         todo = sorted(todo, key=lambda g: (g["soon"], -g["reviews"]))[:fit]
-        est = estimate(todo, self.list_text())
+        est = estimate(todo, self.list_text(), model=self.model)
         sent = self.classify_batch(todo)
         self.meta("last_sent", str(int(self.now())))
         out["sent"] = sent
@@ -808,7 +858,7 @@ class Niches:
 
     # 7. one at a time, from the dashboard (server/gamedata/nichecheck.py): the owner's games and ideas.
     # Same prompt, list and spend table as the batches, so the cap, the pause and the credit guard
-    # cover these too; each is one Haiku request with the list cached (~$0.001-0.003).
+    # cover these too; each is one request with the list cached (~$0.001-0.003).
 
     def niche_info(self, nid: int | None) -> dict | None:
         if nid is None:
@@ -848,7 +898,7 @@ class Niches:
             raise ClaudeError(stop[1])
         g = {"name": "A game idea", "tags": [], "short": clip(text, MAX_IDEA), "long": None}
         message = self.claude.call("POST", "/messages", self.classify_params([g]))
-        usd = self.record("idea", SORT_MODEL, message.get("usage", {}), False)
+        usd = self.record("idea", self.answered_by(message), message.get("usage", {}), False)
         answer = next((r for r in answer_json(message).get("games", []) if r.get("i") == 0), None)
         if not answer:
             raise ClaudeError("Claude didn't place the idea; try again")
@@ -861,7 +911,7 @@ class Niches:
         return {"niche": self.niche_info(n), "niche2": self.niche_info(n2 if n2 != n else None),
                 "proposed": None if n else clean(answer.get("niche")) or None,
                 "proposedFamily": None if n else (fam_name[0] if fam_name else None),
-                "model": message.get("model", SORT_MODEL), "usd": round(usd, 5)}
+                "model": message.get("model", self.model), "usd": round(usd, 5)}
 
     def ideas_today(self) -> int:
         return self.db.execute("SELECT COUNT(*) FROM spend WHERE what = 'idea' AND at > ?", (int(self.now()) - 86400,)).fetchone()[0]
@@ -885,7 +935,7 @@ class Niches:
 # --- The estimate ------------------------------------------------------------------------------
 
 def estimate(games: list[dict], list_text: str, out_per_game: float = 40, per_request: int = PER_REQUEST,
-             long_chars: float | None = None) -> dict:
+             long_chars: float | None = None, model: str = SORT_MODEL) -> dict:
     """What classify --batch would cost for these games, before sending anything. Tokens are counted
     roughly from characters. For games whose long text isn't in yet, long_chars (the average among the
     games that have it) stands in; out_per_game is measured by the sample run (the JSON per game)."""
@@ -896,8 +946,8 @@ def estimate(games: list[dict], list_text: str, out_per_game: float = 40, per_re
     chars = sum(len(game_line(0, g)) + 2 + (0 if g["long"] is not None else avg_long + 12) for g in games)
     game_tokens = chars / CHARS_PER_TOKEN
     prefix = (len(CLASSIFY_INTRO) + len(list_text)) / CHARS_PER_TOKEN
-    out_tokens = n * out_per_game + requests * 15
-    p_in, p_out, p_read, p_write = (x * 0.5 for x in PRICES[SORT_MODEL])
+    out_tokens = n * out_per_game + requests * (1500 if model in ALWAYS_THINK else 15)  # room for the thinking
+    p_in, p_out, p_read, p_write = (x * 0.5 for x in PRICES[model])
     cached = (game_tokens * p_in + requests * prefix * p_read + out_tokens * p_out + 40 * prefix * p_write) / 1e6
     uncached = (game_tokens * p_in + requests * prefix * p_in + out_tokens * p_out) / 1e6
     return {"games": n, "with_long_text": len(have), "avg_long_chars": round(avg_long), "requests": requests,
@@ -980,7 +1030,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def guard_inputs(data: str | None = None) -> tuple[dict, float, dict | None, dict | None]:
-    """What every niche spend obeys, from the dashboard's files: (niches.json {paused, capUsd}, the cap,
+    """What every niche spend obeys, from the dashboard's files: (niches.json {paused, capUsd, model}, the cap,
     index.json claudeBilling, credit.json). For Niches.stop_reason."""
     data = data or os.environ.get("FEEDBACK_DATA_DIR", "").strip() or DEFAULT_FEEDBACK_DATA
     control = read_json(os.path.join(data, "niches.json")) or {}
@@ -1004,7 +1054,7 @@ def write_status(market_dir: str, store: Niches, out: dict, control: dict, cap: 
     import gzip
     st = store.status()
     body = {"at": int(store.now()), "state": out.get("state"), "reason": out.get("reason"), "paused": bool(control.get("paused")),
-            "cap": cap, "spent": round(st["usd_total"], 4), "creditRoom": None if room is None else round(room, 2),
+            "model": store.model, "cap": cap, "spent": round(st["usd_total"], 4), "creditRoom": None if room is None else round(room, 2),
             "sorted": st["sorted"], "withNiche": st["sorted_with_niche"], "proposed": st["proposed_waiting"],
             "openBatches": st["batches_open"], "queuedForText": out.get("queued_for_text"), "todo": out.get("todo")}
     try:

@@ -28,7 +28,11 @@ import { gapsView, GAPS_CSS } from "./market-niche-gaps.js";
 import { mineAndIdea, MINE_CSS } from "./market-niche-mine.js";
 
 const PREFIX = "mkv-niches-";
-const DEFAULT_CAP = 20;    // niches.py DEFAULT_CAP: dollars spent on niches in all, unless set
+const DEFAULT_CAP = 20;
+// Who may sort the games (server/steamdata/niches.py SORT_MODELS), and roughly what about 450 new or changed
+// games a day cost with each, at half-price batches.
+const MODELS = [["claude-haiku-5-5", "Haiku 5.5", "about $1 a month"], ["claude-sonnet-5-6", "Sonnet 5.6", "about $20 a month"],
+  ["claude-opus-5-6", "Opus 5.6", "about $45 a month"]];    // niches.py DEFAULT_CAP: dollars spent on niches in all, unless set
 const STATE_WORDS = {
   paused: ["Paused", "is-warn"], capped: ["Stopped at the cap", "is-warn"], credit: ["Stopped: credit", "is-warn"],
   stopping: ["Stopping", "is-warn"], waiting: ["Waiting for store texts", null], running: ["Sorting", "is-ok"], idle: ["Up to date", "is-ok"],
@@ -272,9 +276,10 @@ export function nicheView(ctx, files, redraw) {
 function controls(ctx, v, files, paint) {
   const h = ctx.h, set = ctx.niches ? ctx.niches() : {}, st = files.status;
   const paused = !!set.paused, cap = Number(set.capUsd) > 0 ? Number(set.capUsd) : DEFAULT_CAP;
+  const model = MODELS.some(([id]) => id === set.model) ? set.model : MODELS[0][0];
   const money = (n) => n == null || !Number.isFinite(n) ? "–" : `$${n.toFixed(2)}`;
   const save = (fields, done) => { if (ctx.setNiches) { ctx.setNiches(fields, done); paint(); } };
-  const pending = st && (st.paused !== paused || (st.cap != null && Math.abs(st.cap - cap) > 0.001));
+  const pending = st && (st.paused !== paused || (st.cap != null && Math.abs(st.cap - cap) > 0.001) || (st.model && st.model !== model));
   const [label, cls] = paused ? STATE_WORDS.paused : STATE_WORDS[st?.state] || ["Not started", null];
   v.capInput ||= h("input.mm-select.mmn-cap", { type: "number", min: "1", step: "1", inputmode: "decimal", "aria-label": "Spending cap in dollars",
     onkeydown: (e) => { if (e.key === "Enter") v.saveCap(); } });
@@ -289,11 +294,14 @@ function controls(ctx, v, files, paint) {
     h("div.mmn-ctl-row",
       h("span", "Claude sorting"), h("span.mmn-state", { class: cls }, label),
       h("span.mmn-spent", h("b", money(spent)), " spent of $", v.capInput, " cap", h("button.mm-btn", { type: "button", onclick: v.saveCap }, "Save cap")),
+      h("label.mmn-spent", "Model ", h("select.mm-select", { onchange: (e) => save({ model: e.target.value }, `New games are sorted with ${MODELS.find(([id]) => id === e.target.value)[1]}`) },
+        MODELS.map(([id, name, price]) => h("option", { value: id, selected: id === model || null }, `${name}, ${price}`)))),
       h("button.mm-btn.mmn-pause", { type: "button", onclick: () => save({ paused: !paused }, paused ? "Niche sorting resumed: the server picks it up within 15 minutes" : "Niche sorting paused: no more Claude credit used (within 15 minutes)") },
         paused ? "Resume sorting" : "Pause sorting")),
     h("div.mmn-meter", { role: "img", "aria-label": `${money(spent)} of ${money(cap)} spent` }, h("span", { style: `width:${Math.min(100, Math.max(0, (spent || 0) / cap * 100))}%` })),
     h("p.mm-small.mm-dim", pending ? "Saved. The server picks this up within 10 minutes."
       : [paused ? "No Claude credit is used until you resume." : st?.reason || (files.statusError ? "The server's job hasn't reported yet." : "Loading what the server's job is doing…"),
+        "The model sorts new games; the ones already sorted stay as they are.",
         left != null ? `Claude credit left, shared with research games: ${money(left)}.` : ""].filter(Boolean).join(" ")));
 }
 

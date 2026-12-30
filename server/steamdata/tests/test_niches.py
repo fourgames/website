@@ -3,6 +3,8 @@
 import json
 import sqlite3
 
+import pytest
+
 from steamdata import niches
 
 
@@ -71,7 +73,7 @@ def test_fold_makes_a_niche_when_enough_games_share_it(tmp_path):
 
 
 def test_batch_cost_is_half_and_market_reads_it(tmp_path):
-    assert niches.cost("claude-haiku-5-5", {"input_tokens": 2_000_000, "output_tokens": 0}, batch=True) == 0.1
+    assert niches.cost("claude-haiku-5-5", {"input_tokens": 100_000, "output_tokens": 0}, batch=True) == 0.005
     claude = FakeClaude([{"id": "b1"}])
     s = store_with_list(tmp_path, claude)
     assert s.classify_batch([game(1), game(2)]) == {"batch": "b1", "requests": 1, "games": 2}
@@ -215,3 +217,39 @@ def test_guard_inputs(tmp_path):
     (tmp_path / "index.json").write_text(json.dumps({"claudeBilling": {"free": None}}))
     control, cap, billing, credit = niches.guard_inputs(str(tmp_path))
     assert control["paused"] and cap == 3.0 and billing == {"free": None} and credit is None
+
+
+def test_long_haiku_prompts_cost_five_times_and_old_rows_are_repriced_once(tmp_path):
+    short, long = {"input_tokens": 100_000, "output_tokens": 0}, {"input_tokens": 60_000, "cache_read_input_tokens": 60_000}
+    assert niches.cost("claude-haiku-5-5", short, False) == pytest.approx(0.01)
+    assert niches.cost("claude-haiku-5-5", long, False) == pytest.approx(5 * (0.006 + 0.0006))
+    assert niches.cost("claude-sonnet-5-6", {"input_tokens": 1_000_000}, True) == pytest.approx(1.0)
+    s = niches.Niches(str(tmp_path / "n.db"))
+    s.write("INSERT INTO spend VALUES (1,'fold','claude-haiku-5-5',0,1000000,0,0,0,0.1)")
+    s.write("INSERT INTO spend VALUES (1,'classify','claude-haiku-5-5',1,50000,0,0,0,0.0025)")
+    assert s.reprice() == pytest.approx(0.4) and s.spent() == pytest.approx(0.5025)
+    assert s.reprice() == 0 and s.spent() == pytest.approx(0.5025)
+
+
+def test_the_dashboard_picks_the_sorting_model(tmp_path):
+    s = niches.Niches(str(tmp_path / "n.db"))
+    g = {"appid": 1, "name": "A", "tags": [], "short": "x", "long": None, "hash": "h"}
+    assert s.classify_params([g])["thinking"] == {"type": "disabled"}
+    assert s.use_model({"model": "something-else"}) == niches.SORT_MODEL
+    assert s.use_model({"model": "claude-sonnet-5-6"}) == "claude-sonnet-5-6"
+    params = s.classify_params([g])
+    assert params["model"] == "claude-sonnet-5-6" and "thinking" not in params and params["output_config"]["effort"] == "low"
+    # A batch sent before the pick is priced by the model that answered.
+    assert s.answered_by({"model": "claude-haiku-5-5"}) == "claude-haiku-5-5"
+    assert all(m in niches.PRICES for m in niches.SORT_MODELS)
+
+
+def test_fold_takes_the_most_shared_names_first(tmp_path, monkeypatch):
+    monkeypatch.setattr(niches, "FOLD_NAMES", 1)
+    s = niches.Niches(str(tmp_path / "n.db"))
+    for i, name in enumerate(["shared", "shared", "alone"]):
+        s.write("INSERT INTO game_niche VALUES (?,'h',NULL,NULL,?,NULL,'m',1)", (i, name))
+    asked = []
+    s.ask = lambda what, params: asked.append(params["messages"][0]["content"]) or {"map": []}
+    assert s.fold()["proposed"] == 1
+    assert "shared (2" in asked[0] and "alone" not in asked[0]

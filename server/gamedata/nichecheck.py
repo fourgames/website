@@ -92,7 +92,9 @@ def _mine(setup: Setup, appids: list[int]) -> dict[str, Any]:
     store, steam_db = _store(setup)
     try:
         games = niches.read_games_by_id(steam_db, appids)
-        stop = store.stop_reason(*niches.guard_inputs())
+        guard = niches.guard_inputs()
+        store.use_model(guard[0])
+        stop = store.stop_reason(*guard)
         try:
             out = store.sort_own(games, stop)
         except niches.ClaudeError as error:
@@ -107,7 +109,9 @@ def _idea(setup: Setup, text: str) -> dict[str, Any]:
     from steamdata import niches
     store, _ = _store(setup)
     try:
-        stop = store.stop_reason(*niches.guard_inputs())
+        guard = niches.guard_inputs()
+        store.use_model(guard[0])
+        stop = store.stop_reason(*guard)
         if stop:
             raise Refused(409, f"niches_{stop[0]}", stop[1])
         if store.ideas_today() >= niches.IDEAS_PER_DAY:

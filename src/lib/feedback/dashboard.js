@@ -1335,10 +1335,10 @@ function askResearch() {
   }).then((got) => got && setResearch(got.appId, { name: got.name, at: now(), group: got.group }, "Added: read on the next run"));
 }
 
-// Market section 7: pause or resume niche sorting, or set its spend cap (server/steamdata/niches.py auto
+// Market section 7: pause or resume niche sorting, or set its spend cap or model (server/steamdata/niches.py auto
 // reads niches.json from the data repo every 10 minutes and stops before it sends anything more).
 function setNiches(fields, done) {
-  const what = "paused" in fields ? (fields.paused ? "paused" : "resumed") : `cap $${fields.capUsd}`;
+  const what = "paused" in fields ? (fields.paused ? "paused" : "resumed") : "model" in fields ? `model ${fields.model}` : `cap $${fields.capUsd}`;
   saveData("niches", "niches.json", (data) => ({ ...data, ...fields, at: now() }), `Market niches: ${what} [skip ci]`, done);
 }
 

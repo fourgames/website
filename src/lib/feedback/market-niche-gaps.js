@@ -126,10 +126,13 @@ function card(ctx, u, r, place) {
       r.n < HINT ? h("p.mng-hint", `Only ${r.n} games: a hint, not proof.`) : null),
     h("div", h("div.mng-wall", ...shown.map((g) => h("div.mng-game", cover(ctx, u, g), h("b", { title: g.name }, g.name), h("span", `${usd(g.rev)} · ${month(g.day)}`)))),
       r.games.length > shown.length ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.all.add(r.key); u.paint(); } }, `Show all ${num(r.games.length)} games`) : null),
-    u.voices[r.id] ? says(ctx, u.voices[r.id]) : null,
-    u.creators[r.id]?.length ? tubers(ctx, u.creators[r.id]) : null,
-    r.near.length ? h("div.mng-near", h("h4", "Similar games"), h("p", "Close to this, but not counted in the numbers"),
-      h("div.mng-near-row", ...r.near.map((g) => h("div.mng-game", cover(ctx, u, g), h("b", { title: g.name }, g.name), h("span", usd(g.rev)))))) : null);
+    ...EXTRAS.map(([key, , draw]) => !u.off.has(key) && draw(ctx, u, r) || null));
+}
+
+function similarGames(ctx, u, r) {
+  const h = ctx.h;
+  return h("div.mng-near", h("h4", "Similar games"), h("p", "Close to this, but not counted in the numbers"),
+    h("div.mng-near-row", ...r.near.map((g) => h("div.mng-game", cover(ctx, u, g), h("b", { title: g.name }, g.name), h("span", usd(g.rev))))));
 }
 
 // What players say in at least two of its games (server/steamdata/voices.py): [games read, reviews, loves, complaints, wishes],
@@ -140,6 +143,37 @@ function says(ctx, v) {
   return h("div.mng-near", h("h4", "What players often say"), h("p", `From ${num(reviews)} reviews of its ${num(games)} best-known games`),
     h("div.mng-says", ...SAYS.map(([title, cls], i) => lists[i]?.length ? h("div", { class: cls }, h("h5", title),
       h("ul", ...lists[i].slice(0, POINTS).map(([text, n, quote]) => h("li", { title: quote ? `“${quote}”` : null }, h("span", text.charAt(0).toUpperCase() + text.slice(1)), h("small", `${num(n)} of ${num(games)} games`))))) : null)));
+}
+
+// Experiments (server/steamdata/experiments.py): the niche's hits against its other games. look and pitch:
+// [hits, others, [[what, hits with it, others with it], ...]]; updates: [hits, others, typical updates: hits, others].
+function versus(ctx, title, sub, [hits, others, rows]) {
+  const h = ctx.h, bar = (n, of, cls) => h("span.mng-vs", { class: cls }, h("span.mng-vs-bar", h("span", { style: `width:${n / of * 100}%` })), h("small", `${num(n)} of ${num(of)}`));
+  return h("div.mng-near", h("h4", title), h("p", sub),
+    h("table.mng-vs-table", h("thead", h("tr", h("th", ""), h("th", "Hits"), h("th", "Other games"))),
+      h("tbody", ...rows.map(([what, a, b]) => h("tr", h("th", { scope: "row" }, what.charAt(0).toUpperCase() + what.slice(1)), h("td", bar(a, hits, "is-hit")), h("td", bar(b, others)))))));
+}
+const updates = (ctx, [hits, others, a, b]) => ctx.h("div.mng-near", ctx.h("h4", "Updates after launch"), ctx.h("p", "Typical number in the first 90 days. A hit also gives a reason to keep updating."),
+  ctx.h("div.mng-stats", stat(ctx.h, num(a), `the ${num(hits)} hits`), stat(ctx.h, num(b), `the ${num(others)} other games`)));
+
+// What a card can show under its numbers, each with a switch above the cards: [key, name, draw or null].
+const EXTRAS = [
+  ["says", "What players say", (ctx, u, r) => u.voices[r.id] && says(ctx, u.voices[r.id])],
+  ["look", "Art style", (ctx, u, r) => u.tests.look?.[r.id] && versus(ctx, "Art style", "From their screenshots", u.tests.look[r.id])],
+  ["pitch", "Store pitch", (ctx, u, r) => u.tests.pitch?.[r.id] && versus(ctx, "What the store page promises", "Where hits and the other games differ most", u.tests.pitch[r.id])],
+  ["updates", "Updates after launch", (ctx, u, r) => u.tests.updates?.[r.id] && updates(ctx, u.tests.updates[r.id])],
+  ["tubers", "YouTubers", (ctx, u, r) => u.creators[r.id]?.length && tubers(ctx, u.creators[r.id])],
+  ["near", "Similar games", (ctx, u, r) => r.near.length && similarGames(ctx, u, r)],
+];
+const OFF_KEY = "fb-niche-cards-off";   // the switched-off ones, kept in this browser
+const readOff = () => { try { return new Set(JSON.parse(localStorage.getItem(OFF_KEY) || "[]")); } catch { return new Set(); } };
+function switches(ctx, u) {
+  const h = ctx.h;
+  return h("fieldset.mng-switches", h("legend", "Show on the cards"), ...EXTRAS.map(([key, name]) => h("label", h("input", { type: "checkbox", checked: !u.off.has(key) || null, onchange: (e) => {
+    if (e.target.checked) u.off.delete(key); else u.off.add(key);
+    try { localStorage.setItem(OFF_KEY, JSON.stringify([...u.off])); } catch { /* private window: lasts until reload */ }
+    u.paint();
+  } }), " ", name)));
 }
 
 // YouTubers with videos of its games, those who covered most of them first: [channel, name, subscribers, games, views].
@@ -157,7 +191,7 @@ export function gapsView(ctx, v, d, files, today, rising, family, paint) {
     const adult = new Set(Object.entries(tags).filter(([, n]) => ADULT_TAGS.includes(n.trim())).map(([t]) => Number(t)));
     const per = new Map();
     for (const g of d.sorted) if (g.reviews >= 1 && today - g.day <= 365) for (const t of g.tags) if (!BROAD.has(t) && !adult.has(t)) per.set(t, (per.get(t) || 0) + 1);
-    v.gaps = { data: gapData(d, today, files.games?.niches?.alone || {}, rising, adult, files.games?.niches?.near || {}), art: files.games?.art || {}, voices: files.games?.niches?.voices || {}, creators: files.games?.niches?.creators || {}, tag: null, all: new Set(), shown: {},
+    v.gaps = { data: gapData(d, today, files.games?.niches?.alone || {}, rising, adult, files.games?.niches?.near || {}), art: files.games?.art || {}, voices: files.games?.niches?.voices || {}, creators: files.games?.niches?.creators || {}, tests: files.games?.niches?.experiments || {}, off: readOff(), tag: null, all: new Set(), shown: {},
       tagList: [...per].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([t]) => t) };
   }
   const u = v.gaps;
@@ -177,6 +211,7 @@ export function gapsView(ctx, v, d, files, today, rising, family, paint) {
       family ? h("span", "Only ", h("b", family.name), " ", h("button.mm-btn", { type: "button", onclick: family.clear }, "Show every niche"))
         : h("label.mng-check", "Steam tag ", h("select.mm-select", { onchange: (e) => { u.tag = Number(e.target.value) || null; u.shown = {}; paint(); } },
           h("option", { value: "" }, "All"), ...u.tagList.map((t) => h("option", { value: String(t), selected: t === u.tag || null }, (tags[t] || `tag ${t}`).trim()))))),
+    switches(ctx, u),
     ...(sections.length ? sections : [h("p.mm-note", "No niche stands out here.")]));
 }
 
@@ -208,6 +243,17 @@ export const GAPS_CSS = `
 .mng-says ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
 .mng-says li { display: flex; flex-direction: column; line-height: 1.3; color: var(--fb-title); }
 .mng-says small { color: var(--fb-ink-2); }
+.mng-switches { display: flex; flex-wrap: wrap; gap: 6px 18px; border: 0; margin: 12px 0 0; padding: 0; color: var(--fb-ink-2); }
+.mng-switches legend { padding: 0; margin-bottom: 4px; font-size: 0.85rem; }
+.mng-switches label { cursor: pointer; }
+.mng-vs-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
+.mng-vs-table th { text-align: left; font-weight: 400; color: var(--fb-title); padding: 4px 12px 4px 0; }
+.mng-vs-table thead th { color: var(--fb-ink-2); font-size: 0.85rem; }
+.mng-vs-table td { width: 29%; padding: 4px 12px 4px 0; }
+.mng-vs { display: flex; align-items: center; gap: 8px; color: var(--fb-ink-2); white-space: nowrap; }
+.mng-vs-bar { flex: 1; min-width: 24px; height: 8px; border-radius: 4px; background: var(--fb-line); overflow: hidden; }
+.mng-vs-bar span { display: block; height: 100%; background: var(--fb-muted); }
+.mng-vs.is-hit .mng-vs-bar span { background: var(--mng-hit); }
 .mng-tubers { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
 .mng-tubers a { display: flex; flex-direction: column; gap: 1px; padding: 9px 11px; border: 1px solid var(--fb-line); border-radius: 9px; text-decoration: none; color: var(--fb-ink-2); font-size: 0.85rem; min-width: 0; }
 .mng-tubers a:hover { background: var(--fb-hover); }

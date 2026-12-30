@@ -302,6 +302,11 @@ only when it came up in two games or more. It runs 15 niches at a time after `ni
 cap and credit guard; by hand `python -m steamdata.voices --limit 50`. The cards' YouTubers come from the
 creator list (`creators.db`), without Claude.
 
+`experiments.py` compares a niche's hits with its other games: the art style in their screenshots and what their
+store pages promise (Haiku, ~$0.002 a niche, never told which games are hits), and their updates in the first 90
+days (no Claude, on every market build). The first two run by hand: `python -m steamdata.experiments --limit 40`.
+Each row has a switch above the cards.
+
 Claude reads the name, the first six tags, the short description and the first 2,000 characters of the
 long one. The collector keeps the long description (`app_text`, HTML stripped, 4,000 characters) with
 each metadata fetch; `niches texts` makes the games' metadata due so the collector reads them first, at

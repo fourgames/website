@@ -390,7 +390,7 @@ FOLD_SCHEMA = obj_schema({"proposed": S, "niche": S, "new": {"type": "boolean"},
 class Niches:
     def __init__(self, path: str, claude: Claude | None = None, now: Callable[[], float] = time.time):
         # The sync calls run in a few threads; every write goes through the lock.
-        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db = sqlite3.connect(path, timeout=60, check_same_thread=False)  # other jobs write here too
         self.db.executescript(SCHEMA_SQL)
         self.lock = threading.Lock()
         self.claude, self.now = claude, now

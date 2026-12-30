@@ -53,7 +53,7 @@ from collections import defaultdict
 from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
-from . import cadence, insights, niches as niche_store, similar, voices
+from . import cadence, experiments, insights, niches as niche_store, similar, voices
 from .config import DEFAULT_DB_PATH, USER_AGENT
 
 log = logging.getLogger("steamdata.market")
@@ -1341,6 +1341,8 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
             g.appid: g.earn for g in games if g.earn is not None and is_small(g) and not g.coming_soon
             and g.release_day is not None and today - RECENT_DAYS <= g.release_day <= today})
         niche_data[1]["voices"] = voices.for_market(niches_path)
+        niche_data[1]["experiments"] = {**experiments.for_market(niches_path),
+                                        "updates": experiments.after_launch(games, updates, niche_data[0], today)}
         niche_data[1]["creators"] = voices.creators_for_market(creators_path, niche_data[0])
     art = {}
     if fetch and niche_data:

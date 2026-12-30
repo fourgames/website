@@ -170,3 +170,25 @@ test("gap groups: few games that hit, sold but hardly made now, one of a kind, c
   assert.equal(pickGroups(groups, { tag: 5 }).few.length, 0);
   assert.equal(pickGroups(groups, { family: "7" }).quiet.length, 1);
 });
+
+test("new hits lead the similar games, and one breakout doesn't lead the few-games niches", async () => {
+  const { gapData, spread } = await import("./market-niche-gaps.js");
+  const g = (id, age, earn, rev, niche) => [id, `G${id}`, TODAY - age, 999, 10, 90, [492], 0, earn, rev, niche && [niche]];
+  const file = { columns: COLS, flags: { free: 32 }, rows: [
+    g(1, 500, 95, 100000, 1), g(2, 500, 95, 1000, 1), g(3, 500, 95, 1000, 1),   // three hits, one made nearly all
+    g(4, 500, 95, 5000, 2), g(5, 500, 95, 5000, 2), g(6, 500, 40, 10, 2),       // two even hits and a miss
+    g(10, 800, 99, 900000, null),   // big, but old
+    g(11, 100, 99, 90000, null),    // the new hit
+    g(12, 100, 91, 4000, null),     // new, made less than the niche's middle hit
+    g(13, 100, 60, 9000, null),     // new, no hit
+    g(14, 100, 96, 300000, null),   // a bigger new hit, less alike
+    ...rows(100, 300, 3, 800, 10, [492]),
+  ] };
+  file.niches = { families: { 7: ["f", null] }, niches: { 1: ["breakout", 7, "", 0], 2: ["even", 7, "", 0], 3: ["rest", 7, "", 0] } };
+  const { groups } = gapData(nicheData({ games: file, upcoming }, TODAY), TODAY, { 11: ["forging roguelite", 1] }, [], new Set(), { 2: [10, 12, 11, 13, 14] });
+  assert.deepEqual(groups.few.map((r) => r.name), ["Even", "Breakout"]);
+  assert.deepEqual(groups.few[0].near.map((x) => x.appid), [14, 11, 10, 12, 13], "new hits first, biggest first; the rest keep their order");
+  assert.deepEqual(groups.few[0].fresh, { 11: "Forging roguelite", 14: "" });
+  assert.equal(spread([{ rev: 5 }, { rev: 5 }]), 2);
+  assert.equal(spread([{ rev: 0 }]), 0);
+});

@@ -67,6 +67,11 @@ export function smallTeam(r, tagNames = {}) {
 }
 const RIVAL_MADE = 1e6, RIVAL_TIMES = 8;   // "No real rival"
 const EASY = 40, HIT_PULL = 8;   // how many "Easy and pays well" lists; see gapData
+// The one-click switches: [key (kept in this browser as mkv-niches-<key>), label, tooltip, test(row, tag names)].
+export const SWITCHES = [
+  ["small", "Small team only", "Hides what's too big for a small team: filmed with actors, online play, more than a year to make, or very heavy code, art or content. Claude's rating of each niche.", smallTeam],
+  ["godot", "Godot hits only", "Only niches where a game made with Godot became a hit", (r) => r.games.some((g) => g.godot && g.earn >= HIT)],
+];
 // The filters on top of a list: [key, label, [[least or most, text], ...], test(row, value)]. A one-of-a-kind game has no
 // "new last year" (null), so that filter leaves it in.
 export const FILTERS = [
@@ -233,7 +238,7 @@ function openGame(ctx, u, g, list, home) {
   const to = (k) => openGame(ctx, u, list[(i + k + list.length) % list.length], list, home), many = i >= 0 && list.length > 1;
   const big = h("img", { src: `${ART}${g.appid}/${u.art[g.appid] || "header.jpg"}`, alt: "", onerror: (e) => e.currentTarget.remove() });
   const box = h("dialog.mng.mng-close-up", { "aria-label": g.name, onclick: (e) => { if (e.target === box) box.close(); }, onclose: () => box.remove(), onkeydown: (e) => { const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (k && many) { e.preventDefault(); to(k); } } },
-    h("div", h("div.mng-cover", h("span.mng-cover-name", g.name), big), h("h3", g.name), h("p.mng-tagline", badge(ctx, u, g), aiTag(ctx, g)),
+    h("div", h("div.mng-cover", h("span.mng-cover-name", g.name), big), h("h3", g.name), h("p.mng-tagline", badge(ctx, u, g), aiTag(ctx, g), godotTag(ctx, g)),
       h("div.mng-stats", stat(h, "Made, about", usd(g.rev)), stat(h, "Price", g.price ? `$${(g.price / 100).toFixed(2)}` : "Free"), stat(h, "Reviews", num(g.reviews)), stat(h, "Released", dayName(g.day))),
       h("h4", u.mine ? `Tags, ${same} the same as ${u.mine.name.split(":")[0]}` : "Tags"), h("p.mng-chips", ...all.map((t) => h("span", { class: has.has(t) ? "is-same" : null }, (u.tagNames[t] || `tag ${t}`).trim()))),
       h("div.mng-steps", many ? h("button.mm-btn", { type: "button", onclick: () => to(-1) }, "← Previous") : null, many ? h("button.mm-btn", { type: "button", onclick: () => to(1) }, "Next →") : null,
@@ -245,7 +250,8 @@ function openGame(ctx, u, g, list, home) {
 // A game reads in order when selected and read aloud: its name, then "Hit", then the money. The tag only sits on the picture.
 const badge = (ctx, u, g) => { const isNew = u.today - g.day <= NEW; return g.earn >= HIT ? ctx.h("span.mng-hit", isNew ? "New hit" : "Hit") : isNew ? ctx.h("span.mng-hit.is-plain", "New") : null; };
 const aiTag = (ctx, g) => g.ai ? ctx.h("span.mng-hit.is-ai", { title: "Its store page says it uses AI-generated content" }, "AI") : null;
-const game = (ctx, u, g, kind = null) => ctx.h("div.mng-game", cover(ctx, u, g, kind != null), ctx.h("b", { title: g.name }, g.name), badge(ctx, u, g), aiTag(ctx, g),
+const godotTag = (ctx, g) => g.godot ? ctx.h("span.mng-hit.is-godot", { title: "Made with the Godot engine" }, "Godot") : null;
+const game = (ctx, u, g, kind = null) => ctx.h("div.mng-game", cover(ctx, u, g, kind != null), ctx.h("b", { title: g.name }, g.name), badge(ctx, u, g), aiTag(ctx, g), godotTag(ctx, g),
   ctx.h("span", `${usd(g.rev)}, ${month(g.day)}`), kind ? ctx.h("span.mng-kind", kind) : null);
 const upper = (x) => x.charAt(0).toUpperCase() + x.slice(1);
 
@@ -285,13 +291,13 @@ const percent = (x) => `${Math.round(x * 100)}%`;
 const trustDots = (h, level) => h("i.mng-trust", { "aria-hidden": "true", class: `is-${level}` }, ...[1, 2, 3].map((x) => h("i", { class: x <= level ? "is-on" : null })));
 
 function card(ctx, u, r, place, list) {
-  const h = ctx.h, all = u.all.has(r.key), shown = all ? r.games : r.games.slice(0, GAMES);
+  const h = ctx.h, all = u.all.has(r.key), games = u.godot ? [...r.games].sort((a, b) => !!b.godot - !!a.godot) : r.games, shown = all ? games : games.slice(0, GAMES);
   return h("article.mng-card", { id: place ? `mng-${r.key}` : null },
     h("div.mng-text", h("h3", place ? h("span", `${place}. `) : null, r.name), FILMED.test(r.name) ? h("span.mng-hit.is-plain.mng-film", { title: "FMV: you watch real video and choose what happens" }, "Filmed with actors") : null, u.save && r.id != null ? h("button.mng-also.mng-save", { type: "button", "aria-pressed": String(u.saved.has(r.key)), onclick: () => u.save(r) }, u.saved.has(r.key) ? "★ Saved" : "☆ Save") : null, ...also(ctx, u, r, list), r.about ? h("p", upper(r.about)) : null, r.n > 1 ? h("p", `Like ${likeGames(r)}.`) : null,
       h("div.mng-big", h("b", num(r.hits)), h("span", `of ${num(r.n)} games were hits`)), tally(ctx, r), scores(ctx, u, r),
       h("div.mng-stats", stat(h, "A typical one made", usd(r.typical)), stat(h, "A typical hit made", r.hitMade == null ? "Too few hits" : usd(r.hitMade)), stat(h, r.next ? "New that year" : "New last year", num(r.made)),
         r.next ? stat(h, "Hits the year after", r.next[0] ? `${num(r.next[1])} of ${num(r.next[0])}` : "None came out") : stat(h, "Coming soon", num(r.soon)),
-        stat(h, "Hits that use AI", `${num(r.aiHits)} of ${num(r.hits)}`))),
+        stat(h, "Hits that use AI", `${num(r.aiHits)} of ${num(r.hits)}`), stat(h, "Hits made with Godot", `${num(r.games.filter((g) => g.godot && g.earn >= HIT).length)} of ${num(r.hits)}`))),
     h("div", h("h4", "Games in this niche"), h("div.mng-wall", ...shown.map((g) => game(ctx, u, g))),
       r.games.length > shown.length ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.all.add(r.key); u.paint(); } }, `Show all ${num(r.games.length)} games`) : null,
       r.work || r.newHit ? h("div.mng-facts", work(ctx, r), newest(ctx, u, r)) : null),
@@ -413,10 +419,12 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
   u.save = (r) => { if (!v.saved.delete(r.key)) v.saved.add(r.key); try { ctx.store.set("mkv-niches-saved", JSON.stringify([...v.saved])); } catch {} if (v.list === "saved") u.dot = r.key; paint(); };
   const groups = pickGroups({ ...u.data.groups, saved: u.data.rows.filter((r) => v.saved.has(r.key)) }, { tag: u.tag, family: family?.id ?? null });
   const list = groups[v.list] ? v.list : BEST, tiles = list === "alone" || list === "rival", picked = v.picked ||= {};
-  if (v.small == null) { try { v.small = ctx.store.get("mkv-niches-small") === "1"; } catch { v.small = false; } }
+  if (!v.switches) { v.switches = {}; for (const [key] of SWITCHES) try { v.switches[key] = ctx.store.get(`mkv-niches-${key}`) === "1"; } catch {} }
   // Saved keeps everything: those were picked by hand.
-  const fits = (id) => { const all = filterRows(groups[id], picked, v.gapSort); return v.small && id !== "saved" ? all.filter((r) => smallTeam(r, tags)) : all; };
-  const rows = fits(list), hidden = v.small ? filterRows(groups[list], picked, v.gapSort).length - rows.length : 0, shown = u.shown[list] || (tiles ? TILES : CARDS), step = tiles ? TILES : MORE;
+  const switched = (id) => id === "saved" ? [] : SWITCHES.filter(([key]) => v.switches[key]);
+  const fits = (id) => filterRows(groups[id], picked, v.gapSort).filter((r) => switched(id).every(([, , , test]) => test(r, tags)));
+  u.godot = !!v.switches.godot;
+  const rows = fits(list), unswitched = switched(list).length ? filterRows(groups[list], picked) : rows, hidden = unswitched.length - rows.length, shown = u.shown[list] || (tiles ? TILES : CARDS), step = tiles ? TILES : MORE;
   const dotNow = () => u.dot && !tiles ? u.data.rows.find((r) => r.key === u.dot) : null;   // picked in the chart, outside the list
   if (want) { const at = rows.findIndex((r) => r.key === want.key); if (at >= 0) (u.at ||= {})[list] = at; else u.dot = want.key; }
   const on = [u.tag, ago, v.gapSort, ...Object.values(picked)].filter(Boolean).length;
@@ -428,7 +436,7 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
     v.list = id;
     if (r) {   // the filters it passed here may be on: it's in both, so they stay
       const at = fits(id).findIndex((x) => x.key === r.key);
-      if (at < 0) u.dot = r.key;   // "Small team only" hides it there: shown by itself
+      if (at < 0) u.dot = r.key;   // a switch hides it there: shown by itself
       (u.at ||= {})[id] = Math.max(0, at);
     }
     paint();
@@ -451,9 +459,12 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
       h("div.mng-lists", { role: "group", "aria-label": "Preset" }, ...GROUPS.filter(([id]) => id !== "easy" || u.data.groups.easy.length).filter(([id]) => id !== "saved" || v.saved.size || list === "saved").map(([id, title]) =>
         h("button", { type: "button", "aria-pressed": String(id === list), onclick: () => { u.dot = null; u.go(id); } }, title, id === BEST ? h("em", "Recommended") : null))),
       h("p", GROUPS.find(([id]) => id === list)[2]),
-      h("button.mng-small", { type: "button", role: "switch", "aria-checked": String(v.small), title: "Hides what's too big for a small team: filmed with actors, online play, more than a year to make, or very heavy code, art or content. Claude's rating of each niche.",
-        onclick: () => { v.small = !v.small; u.at = {}; u.shown = {}; u.dot = null; try { ctx.store.set("mkv-niches-small", v.small ? "1" : ""); } catch {} paint(); } },
-        h("i", { "aria-hidden": "true" }), "Small team only", hidden ? h("small", `${num(hidden)} hidden`) : null),
+      h("div.mng-switches", ...SWITCHES.map(([key, label, title, test]) => {
+        const on = !!v.switches[key], out = on && list !== "saved" ? unswitched.filter((r) => !test(r, tags)).length : 0;
+        return h("button.mng-small", { type: "button", role: "switch", "aria-checked": String(on), title,
+          onclick: () => { v.switches[key] = !on; u.at = {}; u.shown = {}; u.dot = null; try { ctx.store.set(`mkv-niches-${key}`, on ? "" : "1"); } catch {} paint(); } },
+          h("i", { "aria-hidden": "true" }), label, out ? h("small", `${num(out)} hidden`) : null);
+      })),
       h("details.mng-fold", { open: v.filtersOpen || null, ontoggle: (e) => { v.filtersOpen = e.target.open; } }, h("summary", on ? `Filters (${on} on)` : "Filters"),
         h("div.mng-filters",
           ...(family ? [h("span.mng-flabel", "Only"), h("div", h("b", family.name), " ", h("button.mm-btn", { type: "button", onclick: family.clear }, "Show every niche"))]
@@ -462,11 +473,11 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
           ...FILTERS.flatMap(([key, label, options]) => select(label, picked[key], [["", "Any"], ...options], (x) => { picked[key] = Number(x) || null; })),
           ...select("Sort", v.gapSort, SORTS, (x) => { v.gapSort = x; }))),
       h("details.mng-fold", { open: v.keyOpen || null, ontoggle: (e) => { v.keyOpen = e.target.open; } }, h("summary", "What the labels mean"),
-        h("p.mng-legend", h("span.mng-hit", "Hit"), " earned more than 90% of paid games released around the same time. ", h("span.mng-hit.is-plain", "New"), " came out in the last year. ", h("span.mng-hit.is-ai", "AI"), " says on its store page that it uses AI-generated content. A green frame: a new similar game that did as well as the niche's own hits."),
+        h("p.mng-legend", h("span.mng-hit", "Hit"), " earned more than 90% of paid games released around the same time. ", h("span.mng-hit.is-plain", "New"), " came out in the last year. ", h("span.mng-hit.is-ai", "AI"), " says on its store page that it uses AI-generated content. ", h("span.mng-hit.is-godot", "Godot"), " is made with the Godot engine. A green frame: a new similar game that did as well as the niche's own hits."),
         h("p.mng-legend", h("b", "Chance of a hit"), " was tested on the past two years: where it said about 13%, 13% became hits. ", h("b", "Trust"), " is how many games the numbers come from: under 10 is low, 30 or more is high."))),
     ago ? h("p.mng-past", h("b", `The niches on ${dayName(today)}.`), ` Only games out by then, from ${month(now - 3 * 365)} on, with what they have made up to now.`) : null,
     h("section.mng-section",
-      !rows.length && !dot ? h("p.mm-note", list === "saved" && !v.saved.size ? "Nothing saved yet: press Save on a niche to keep it here." : hidden ? "Everything here is too big for a small team. Turn off “Small team only” to see it." : ["No niche fits these filters. ", clear()])
+      !rows.length && !dot ? h("p.mm-note", list === "saved" && !v.saved.size ? "Nothing saved yet: press Save on a niche to keep it here." : hidden ? "The switches above hide everything here. Turn one off to see more." : ["No niche fits these filters. ", clear()])
         : tiles ? [h("p.mng-count", h("b", num(rows.length)), rows.length === 1 ? " game" : " games", active ? clear() : null), h("div.mng-tiles", ...rows.slice(0, shown).map((r) => tile(ctx, u, r)))]
           : dot ? h("div", { id: "mng-pager" }, h("div.mng-steps", h("button.mm-btn", { type: "button", onclick: () => { u.dot = null; paint(); } }, "← Back to the list")), card(ctx, u, dot, null, list))
             : pager(ctx, u, rows, list, active ? clear() : null),
@@ -547,6 +558,8 @@ export const GAPS_CSS = MAP_CSS + `
 .mng-game, .mng-tile { position: relative; }
 .mng-game > .mng-hit, .mng-tile > .mng-hit { position: absolute; left: 7px; top: 7px; pointer-events: none; }
 .mng-game > .mng-hit.is-ai, .mng-tile > .mng-hit.is-ai { left: auto; right: 7px; }
+.mng-game > .mng-hit.is-godot, .mng-tile > .mng-hit.is-godot { top: 32px; }   /* under "Hit": side by side they touch on a small picture */
+.mng .mng-hit.is-godot { background: #2f6d9c; color: #fff; }
 .mng .mng-hit.is-ai { background: #6d4fd8; color: #fff; }
 .mng .mm-btn, .mng select, .mng-cover-name, .mng h5 > span { user-select: none; -webkit-user-select: none; }
 .mng .mng-hit.is-plain { background: var(--fb-ink-2); color: var(--fb-card); }
@@ -616,6 +629,7 @@ export const GAPS_CSS = MAP_CSS + `
 .mng-top > p { color: var(--fb-ink-2); font-size: 0.88rem; margin: 9px 0 6px; }
 .mng-fold { display: inline-block; margin-right: 18px; vertical-align: top; } .mng-fold[open] { display: block; margin: 0; }
 .mng-fold > summary { cursor: pointer; color: var(--fb-link); font-size: 0.9rem; padding: 5px 0; }
+.mng-switches { display: flex; flex-wrap: wrap; gap: 0 26px; }
 .mng .mng-small { appearance: none; display: flex; align-items: center; gap: 9px; min-height: 36px; margin: 4px 0; padding: 4px 0; border: 0; background: none; color: var(--fb-title); font: inherit; font-size: 0.95rem; font-weight: 650; cursor: pointer; }
 .mng-small > i { position: relative; width: 38px; height: 22px; border-radius: 11px; background: var(--fb-muted); }
 .mng-small > i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }

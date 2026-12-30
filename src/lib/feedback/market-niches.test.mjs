@@ -301,3 +301,10 @@ test("small team only goes by the niche's rating, and by tags when it has none",
   assert.ok(!smallTeam(alone([1, 2]), { 1: "Indie", 2: "Online PvP" }));
   assert.ok(smallTeam(alone([1]), { 1: "Indie" }));
 });
+
+test("the Godot switch wants a hit made with Godot", async () => {
+  const { SWITCHES } = await import("./market-niche-gaps.js");
+  const godot = SWITCHES.find(([key]) => key === "godot")[3];
+  assert.ok(godot({ games: [{ godot: true, earn: 95 }, { earn: 20 }] }));
+  assert.ok(!godot({ games: [{ godot: true, earn: 40 }, { earn: 95 }] }));
+});

@@ -294,11 +294,11 @@ is Claude's own: named freely for a sample of 3,000 games (Haiku 5.5), merged in
 each family split into niches (Haiku). Then every game (released in the last three years, or coming soon
 within 18 months or with a demo) gets one niche from the list, sometimes two, or proposes a new one;
 `fold` turns proposals that 4+ games share into new niches. Each game is sorted once, kept by app id in
-`/srv/fourgames/steamdata/niches.db`, and sorted again only when its name or store text changes.
+`/srv/fourgames/steamdata/niches.db`, and sorted again after a changed name or store text at most once a year (every 90 days while coming soon).
 
-The dashboard picks the sorting model (`niches.json` `model`). `mix` is Sonnet for released games with 10+ reviews,
-once each and also those Haiku sorted before (~$39 for 33,600 games), and Haiku for the rest. In a blind test of
-2,040 games (2026-12-30), where the two differed, Sonnet's niche was right 76% of the time and Haiku's 35%.
+The dashboard picks the sorting model (`niches.json` `model`). `mix` is Sonnet for released games, most reviews
+first, once each and also those Haiku sorted before (~$1.17 per 1,000 games), and Haiku for coming ones. In a blind
+test of 300 games (2026-12-30) Sonnet put 68% in the right niche, Opus 67% and Haiku 35%.
 
 `voices.py` adds what players often say across each niche (loves, complaints, wishes): the recent English reviews
 of its best-known games, summed up once per niche by Haiku (~$0.0015 each, again after 90 days). A point counts

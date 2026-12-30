@@ -53,7 +53,13 @@ def test_classify_saves_niches_and_proposals(tmp_path):
     assert "About: Wash it all." in params["messages"][0]["content"]
     # Sorted games aren't sorted again until their text changes; the unusable answer (3) is.
     assert [g["appid"] for g in s.todo(games)] == [3]
-    assert [g["appid"] for g in s.todo([game(1, long="New text.")])] == [1]
+    edited = game(1, long="New text.")
+    assert s.todo([edited]) == []                    # an edited store text waits
+    s.now = lambda: 1_800_000_000 + 100 * 86400
+    assert s.todo([edited]) == [] and s.todo([{**edited, "soon": True}])   # 90 days while coming soon
+    s.now = lambda: 1_800_000_000 + 366 * 86400
+    assert s.todo([edited]) == [edited] and s.todo([game(1)]) == []        # a year once released, and only if edited
+    s.now = lambda: 1_800_000_000
     assert s.status()["usd_total"] == round((1000 * 0.10 + 100 * 0.50) / 1e6, 4)
 
 
@@ -255,26 +261,27 @@ def test_fold_takes_the_most_shared_names_first(tmp_path, monkeypatch):
     assert "shared (2" in asked[0] and "alone" not in asked[0]
 
 
-def test_mix_sends_reviewed_games_to_the_better_model_once(tmp_path):
+def test_mix_sends_released_games_to_the_better_model_once(tmp_path):
     claude = FakeClaude([{"id": "b1"}, {"id": "b2"}])
     s = store_with_list(tmp_path, claude)
-    known, small, soon = {**game(1), "reviews": 50}, game(2), {**game(3), "reviews": 50, "soon": True}
+    known, small, soon, new = {**game(1), "reviews": 50}, game(2), {**game(3), "soon": True}, {**game(4), "soon": True}
     s.db.executemany("INSERT INTO game_niche VALUES (?,?,10,NULL,NULL,NULL,'claude-haiku-5-5',1)", [(g["appid"], g["hash"]) for g in (known, soon)])
     s.db.commit()
-    games = [known, small, soon]
-    assert [g["appid"] for g in s.todo(games)] == [2]                   # Haiku alone: only the unsorted one
+    games = [small, known, soon, new]
+    assert [g["appid"] for g in s.todo(games)] == [2, 4]                # Haiku alone: only the unsorted ones
     out = s.auto(games, {"model": "mix"}, 20.0, lambda text: None)
     sent = [(c[2]["requests"][0]["params"]["model"], len(c[2]["requests"])) for c in claude.calls]
     assert out["state"] == "running" and sent == [("claude-haiku-5-5", 1), ("claude-sonnet-5-6", 1)]
+    assert list(json.loads(s.db.execute("SELECT games FROM batches WHERE id = 'b2'").fetchone()[0]).values())[0][0][0] == 1   # most reviews first
     s.write("UPDATE batches SET status = 'done'")
     s.write("INSERT OR REPLACE INTO game_niche VALUES (1,?,11,NULL,NULL,NULL,'claude-sonnet-5-6',2)", (known["hash"],))
-    assert [g["appid"] for g in s.todo(games)] == [2]                   # 1 is done for good
+    assert [g["appid"] for g in s.todo(games)] == [2, 4]                # 1 is done for good
 
 
 def test_mix_without_room_still_sorts_the_cheap_ones(tmp_path):
     claude = FakeClaude([{"id": "b1"}])
     s = store_with_list(tmp_path, claude)
-    games = [{**game(a), "reviews": 50 if a > 40 else 1, "long": "Wash it all. " * 100} for a in range(1, 2041)]
+    games = [{**game(a), "reviews": 50, "soon": a <= 40, "long": "Wash it all. " * 100} for a in range(1, 2041)]
     cheap = niches.estimate(games[:40], s.list_text())["usd_if_not_cached"]
     s.auto(games, {"model": "mix"}, cheap + 0.02, lambda text: None)
     assert [c[2]["requests"][0]["params"]["model"] for c in claude.calls] == ["claude-haiku-5-5"]

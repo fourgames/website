@@ -62,10 +62,12 @@ VERSION = "2023-06-01"
 SORT_MODEL = "claude-haiku-5-5"     # names, splits and sorts: cheap, plenty for this
 # What the dashboard may pick for sorting games (niches.json "model"); every other step keeps its own model.
 SORT_MODELS = (SORT_MODEL, "claude-sonnet-5-6", "claude-opus-5-6")
-# Or MIX: BETTER_MODEL for released games with MIX_REVIEWS+ reviews (the ones the page judges), once each, also those
-# SORT_MODEL sorted before; SORT_MODEL for the rest. On 2,040 games, judged blind where they differed, Sonnet's niche
-# was right 76% of the time and Haiku's 35% (2026-12-30).
-MIX, BETTER_MODEL, MIX_REVIEWS = "mix", "claude-sonnet-5-6", 10
+# Or MIX: BETTER_MODEL for every released game, once each, most reviews first, also those SORT_MODEL sorted before;
+# SORT_MODEL for coming ones. Games with few reviews count too: they show how crowded a niche is. Of 300 games judged
+# blind, Sonnet put 68% in the right niche, Opus 67% and Haiku 35% (2026-12-30).
+MIX, BETTER_MODEL = "mix", "claude-sonnet-5-6"
+# A changed store text only sorts a game again after this many days: three of four games sent were such edits.
+RESORT_DAYS, RESORT_SOON_DAYS = 365, 90
 LIST_MODEL = "claude-sonnet-5-5"    # merges the names into families, once
 # Dollars per million tokens: input, output, cache read, cache write (1 hour). The Batches API halves all.
 PRICES = {"claude-haiku-5-5": (0.10, 0.50, 0.01, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 0.10, 4.0),
@@ -417,7 +419,7 @@ class Niches:
         return MIX if self.mix else self.model
 
     def matters(self, g: dict) -> bool:
-        return self.mix and g["reviews"] >= MIX_REVIEWS and not g["soon"]
+        return self.mix and not g["soon"]
 
     def answered_by(self, message: dict) -> str:
         """The model to price an answer by: the one that wrote it (a batch may be older than the pick)."""
@@ -481,17 +483,23 @@ class Niches:
 
     def todo(self, games: list[dict]) -> list[dict]:
         """Games whose text is in (or that the store had no long text for) and that aren't sorted (or whose
-        text changed since), and aren't in an open batch."""
-        done, by = {}, {}
-        for appid, h, model in self.db.execute("SELECT appid, hash, model FROM game_niche"):
-            done[appid], by[appid] = h, model
+        text changed since, RESORT_DAYS), and aren't in an open batch."""
+        done = {appid: (h, model, at) for appid, h, model, at in self.db.execute("SELECT appid, hash, model, at FROM game_niche")}
+
+        def wants(g: dict) -> bool:
+            if g["appid"] not in done:
+                return True
+            h, model, at = done[g["appid"]]
+            if self.matters(g) and model != BETTER_MODEL:
+                return True
+            return h != g["hash"] and self.now() - at > (RESORT_SOON_DAYS if g["soon"] else RESORT_DAYS) * 86400
+
         sent = set()
         for (games_json,) in self.db.execute("SELECT games FROM batches WHERE status = 'sent'"):
             for pairs in json.loads(games_json).values():
                 sent.update(a for a, _ in pairs)
         return [g for g in games if (g["long"] is not None or not g.get("queued", True))
-                and (done.get(g["appid"]) != g["hash"] or (self.matters(g) and by.get(g["appid"]) != BETTER_MODEL))
-                and g["appid"] not in sent]
+                and g["appid"] not in sent and wants(g)]
 
     # 1. discover
 

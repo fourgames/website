@@ -787,8 +787,8 @@ function card(v, idea) {
     h("button.btn", { type: "button", disabled: !!busy, onclick: () => rescore(v, idea) }, a ? "Re-score with Claude" : "Score with Claude"),
     a && !idea.archived ? h("button.btn.primary", { type: "button", disabled: !!busy?.started, title: "Claude rewrites this idea to fix its weakest scores (keeping the hook, so it stays your game), then the new version is scored. It is kept as a new idea only if it beats this one; this one is never changed. About 2 minutes.",
       onclick: () => improve(v, idea) }, "Improve with Claude") : null,
-    v.ctx.openTags && idea.tags?.length ? h("button.btn", { type: "button", title: "Opens Tag my game with this idea's tags: which of them go with doing well among the games most like it, and which to add",
-      onclick: () => v.ctx.openTags({ tags: idea.tags, about: idea.text }) }, "Check its tags in Tag my game") : null,
+    v.ctx.openTags && idea.tags?.length ? h("button.btn", { type: "button", title: "Opens Find my tags with this idea's tags: which of them go with doing well among the games most like it, and which to add",
+      onclick: () => v.ctx.openTags({ tags: idea.tags, about: idea.text }) }, "Check its tags") : null,
     h("button.btn", { type: "button", disabled: editing, onclick: () => { v.editing.add(idea.id); v.focusNotes = idea.id; paintList(v); } }, idea.notes ? "Edit notes" : "Add notes"),
     h("button.btn", { type: "button", onclick: () => act(v, idea, () => v.api.update(idea.id, { archived: !idea.archived })) }, idea.archived ? "Unarchive" : "Archive"),
     h("button.btn.mki-danger", { type: "button", onclick: () => remove(v, idea) }, "Delete"));

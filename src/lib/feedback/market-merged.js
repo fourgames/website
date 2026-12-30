@@ -1,19 +1,17 @@
 // The dashboard's Market section, final merged design: the Briefing layout (a "Today" summary in
 // sentences, then three big question tabs) with the best parts of the other designs:
-//   1. What should I make next?  one small-team filter for the whole tab; "Rising now" (tags players
+//   1. What should I make next?  two views. AI niches (market-niches.js, market-niche-gaps.js, market-niche-map.js):
+//      Claude's niches from each game's store text, by the chance of a hit. Steam tags: one small-team filter; "Rising now" (tags players
 //      want more of: reviews per new game and share of new reviews and players climbing, with
 //      sparklines, a stage and an action); the top 25 by score
 //      as bars; every tag as a dot (rivals vs hit chance, sized by reviews, brightness by review pace); a niche table whose
 //      rows open a line in plain words; and the gap finder from market-gaps.js.
-//   2. Who should I sign?        market-sign.js (its own state and CSS).
-//   3. How is Steam doing?       games released vs Steam's peak players (this year as a dashed pace),
+//   2. How is Steam doing?       games released vs Steam's peak players (this year as a dashed pace),
 //      how many new games disclose AI on their store page (by month), what new games cost (by month and price band), what's doing well right now (releases by hit index), and all of today's alerts, folded.
-//   4. My game ideas             market-ideas.js: score an idea against the market.
-//   5. Tag my game               market-tags.js: a game's tags against the games most like it.
-//   6. Price my game             market-price.js: which prices went with doing well among games like it.
-//      ctx.openTags({ tags, about }) opens it on an idea's tags (used by My game ideas).
-//   7. Experimental: niches     market-niches.js: Claude's niches from each game's store text (which
-//      kinds inside a family or tag do well, and new niches doing well).
+//   3. My game                   three views: market-ideas.js scores an idea against the market; market-tags.js holds a
+//      game's tags against the games most like it (ctx.openTags({ tags, about }) opens it on an idea's tags);
+//      market-price.js shows which prices went with doing well among games like it.
+//   4. Who should I sign?        market-sign.js (its own state and CSS).
 // Same contract as market.js: marketTop(ctx) fills the header, marketView(ctx) returns one root that
 // redraws itself. The data files come from server/steamdata/market.py.
 
@@ -39,14 +37,12 @@ const META = ["Indie", "Free to Play", "Early Access", "Replay Value", "Great So
 // Joke and crude games (e.g. "Penis Bird") stay out of the Today box and sink to the end of the alerts.
 const CRUDE = /\b(penis|dick|cock|boobs?|tits|butt|fart|poop|hentai|waifu|sex|sexy|nsfw|porn|nude|horny|manhole|wiener|weiner)\b/i;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const TABS = [
-  ["make", "What should I make next?", "Niches where paid games often earn a hit"],
-  ["sign", "Who should I sign?", "Self-published games worth a message"],
-  ["steam", "How is Steam doing?", "Games vs players, what's working now"],
-  ["ideas", "My game ideas", "Score an idea against the market"],
-  ["tags", "Tag my game", "Better tags, from games like yours"],
-  ["price", "Price my game", "What games like yours sell for"],
-  ["niches", "Experimental: niches", "What you actually do: which kinds do well"],
+// The pages: [name, what it's for, its views: [id, name]]. st.tab is a view's id.
+const PAGES = [
+  ["What should I make next?", "Niches with the best chance of a hit", [["niches", "AI niches"], ["make", "Steam tags"]]],
+  ["How is Steam doing?", "When to release, what's working now", [["steam", ""]]],
+  ["My game", "Score an idea, find its tags and price", [["ideas", "Score my idea"], ["tags", "Find my tags"], ["price", "Set my price"]]],
+  ["Who should I sign?", "Self-published games worth a message", [["sign", ""]]],
 ];
 const SEEN_DAYS = 30;      // the Today box forgets a seen item after this long
 const F = { linux: 1, mac: 2, deckOk: 4, godot: 64, demo: 128, self: 256, ai: 512 };
@@ -738,7 +734,7 @@ export function todayItems({ trends, tagNames, upcoming, godot, growth, games = 
 let C;
 const st = {
   files: {}, loading: {}, errors: {}, root: null, cache: {}, open: {}, seen: {},
-  tab: "make", small: true, sort: "best", shown: 15, q: "", sel: null, qMin: 10,
+  tab: "niches", small: true, sort: "best", shown: 15, q: "", sel: null, qMin: 10,
   rel: { days: 30, indie: true, self: false, godot: false, adult: false }, relShown: 25,
 };
 const NEEDS = { make: ["trends", "games", "growth"], sign: ["trends", "upcoming", "godot"], steam: ["growth", "trends", "games", "godot"], ideas: ["trends", "games", "growth"], tags: ["trends", "games", "upcoming", "godot"], price: ["trends", "games", "upcoming", "godot"], niches: ["games", "upcoming", "niches-status"] };
@@ -749,7 +745,7 @@ const storeUrl = (appid) => `https://store.steampowered.com/app/${appid}/`;
 const save = (k, v) => { try { C.store.set(PREFIX + k, typeof v === "string" ? v : JSON.stringify(v)); } catch {} };
 function restore() {
   const get = (k) => { try { const v = C.store.get(PREFIX + k); return v == null ? null : v; } catch { return null; } };
-  const tab = get("tab"); if (TABS.some(([id]) => id === tab)) st.tab = tab;
+  const tab = get("view"); if (tab in NEEDS) st.tab = tab;
   const small = get("small"); if (small === "true" || small === "false") st.small = small === "true";
   const sort = get("sort"); if (["best", "quiet"].includes(sort)) st.sort = sort;
   const qMin = Number(get("qMin")); if (REVIEW_STEPS.includes(qMin)) st.qMin = qMin;
@@ -765,8 +761,8 @@ function restore() {
   // #app=market&m=niches&v=<view>&g=<all|family:id|tag:id>. Kept like a click, then taken off the address.
   const hash = new URLSearchParams(location.hash.slice(1));
   const m = hash.get("m");
-  if (m && TABS.some(([id]) => id === m)) {
-    st.tab = m; save("tab", m);
+  if (m in NEEDS) {
+    st.tab = m; save("view", m);
     const v = hash.get("v"), g = hash.get("g");
     if (m === "niches" && v) { try { C.store.set("mkv-niches-view", v); } catch {} }
     if (m === "niches" && g) {
@@ -785,7 +781,7 @@ function markSeen(it) {
   for (const k of it.keys || []) st.seen[k] = t;
   save("seen", st.seen);
 }
-function goTab(id) { st.tab = id; save("tab", id); load(NEEDS[id]); draw(); }
+function goTab(id) { st.tab = id; save("view", id); load(NEEDS[id]); draw(); }
 
 // Cached by inputs: the heavy work runs once per setting, not on every redraw.
 function memo(key, fn) { if (!(key in st.cache)) st.cache[key] = fn(); return st.cache[key]; }
@@ -852,9 +848,13 @@ async function load(names) {
 function draw() {
   if (!st.root) return;
   const y = window.scrollY, h = C.h;
-  const tabs = h("div.mm-tabs", { role: "tablist" }, ...TABS.map(([id, q, sub], i) => h("button.mm-tab", {
-    type: "button", role: "tab", "aria-selected": String(st.tab === id), onclick: () => goTab(id),
+  const has = (views) => views.some(([id]) => id === st.tab);
+  const tabs = h("div.mm-tabs", { role: "tablist" }, ...PAGES.map(([q, sub, views], i) => h("button.mm-tab", {
+    type: "button", role: "tab", "aria-selected": String(has(views)), onclick: () => { if (!has(views)) goTab(st.last?.[i] || views[0][0]); },
   }, h("span.mm-tab-n", String(i + 1)), h("span.mm-tab-q", q), h("span.mm-tab-sub", sub))));
+  const page = PAGES.findIndex(([, , views]) => has(views)), views = PAGES[page][2];
+  (st.last ||= {})[page] = st.tab;   // coming back to a page opens the view it was left on
+  const pick = views.length > 1 ? h("div.mm-views", { role: "group", "aria-label": "View" }, ...views.map(([id, name]) => h("button", { type: "button", "aria-pressed": String(id === st.tab), onclick: () => goTab(id) }, name))) : null;
   const sign = ["overview", "trends", "upcoming", "godot"];
   const body = {
     make: () => waitFor(["overview", "trends"], "Loading the niches…", makeView),
@@ -867,35 +867,35 @@ function draw() {
   }[st.tab]();
   st.root.replaceChildren(
     waitFor(["overview", "trends"], "Loading today's briefing…", todayView),
-    tabs, h("div.mm-body", { role: "tabpanel" }, body), detectionNote());
+    tabs, h("div.mm-body", { role: "tabpanel" }, pick, body), detectionNote());
   window.scrollTo(0, y);
 }
 
-// Tab 2 lives in market-sign.js; a bug there shouldn't blank the whole page.
+// Who should I sign? lives in market-sign.js; a bug there shouldn't blank the whole page.
 function signTab() {
   try { return signView(C, { overview: st.files.overview, trends: st.files.trends, upcoming: st.files.upcoming, godot: st.files.godot }, draw); }
   catch (e) { console.error(e); return C.h("p.mm-note", `This view couldn't draw: ${e.message}`); }
 }
 
-// Tab 4 lives in market-ideas.js; same guard.
+// Score my idea lives in market-ideas.js; same guard.
 function ideasTab() {
   try { return ideasView(C, { overview: st.files.overview, trends: st.files.trends, games: st.files.games, growth: st.files.growth }, draw); }
   catch (e) { console.error(e); return C.h("p.mm-note", `The ideas view couldn't draw: ${e.message}. The rest of the page still works.`); }
 }
 
-// Tab 5 lives in market-tags.js; same guard.
+// Find my tags lives in market-tags.js; same guard.
 function tagsTab() {
   try { return tagsView(C, { overview: st.files.overview, trends: st.files.trends, games: st.files.games, upcoming: st.files.upcoming, godot: st.files.godot }, draw); }
   catch (e) { console.error(e); return C.h("p.mm-note", `The tag view couldn't draw: ${e.message}. The rest of the page still works.`); }
 }
 
-// Tab 6 lives in market-price.js; same guard.
+// Set my price lives in market-price.js; same guard.
 function priceTab() {
   try { return priceView(C, { overview: st.files.overview, trends: st.files.trends, games: st.files.games, upcoming: st.files.upcoming, godot: st.files.godot }, draw); }
   catch (e) { console.error(e); return C.h("p.mm-note", `The price view couldn't draw: ${e.message}. The rest of the page still works.`); }
 }
 
-// Tab 7 lives in market-niches.js; same guard.
+// AI niches live in market-niches.js; same guard.
 function nichesTab() {
   try { return nicheView(C, { overview: st.files.overview, games: st.files.games, upcoming: st.files.upcoming, status: st.files["niches-status"] || null, statusError: st.errors["niches-status"] || null }, draw); }
   catch (e) { console.error(e); return C.h("p.mm-note", `The niche view couldn't draw: ${e.message}. The rest of the page still works.`); }
@@ -2526,7 +2526,11 @@ const CSS = `
 .mkv-merged .mm-today-fold[open] > summary::after { content: " ▾"; }
 .mkv-merged .mm-today-fold > summary:hover { color: var(--fb-link); }
 
-.mkv-merged .mm-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 0 0 16px; }
+.mkv-merged .mm-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0 0 16px; }
+.mkv-merged .mm-views { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.mkv-merged .mm-views button { appearance: none; min-height: 42px; padding: 8px 18px; border: 1px solid var(--fb-line); border-radius: 10px; background: var(--fb-card); color: var(--fb-title); font: inherit; font-weight: 650; cursor: pointer; }
+.mkv-merged .mm-views button:hover { background: var(--fb-hover); }
+.mkv-merged .mm-views button[aria-pressed="true"] { background: var(--fb-title); border-color: var(--fb-title); color: var(--fb-card); }
 .mkv-merged .mm-tab { display: grid; grid-template-columns: auto 1fr; column-gap: 10px; text-align: left; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--fb-line); background: var(--fb-card); color: var(--fb-ink); font: inherit; cursor: pointer; }
 .mkv-merged .mm-tab:hover { background: var(--fb-hover); }
 .mkv-merged .mm-tab[aria-selected="true"] { border-color: var(--fb-accent); box-shadow: inset 0 0 0 1px var(--fb-accent); }

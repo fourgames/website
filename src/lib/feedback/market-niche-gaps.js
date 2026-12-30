@@ -8,6 +8,8 @@
 // Market. Only small games are judged (Indie in the tags, or $24.99 or less), so a big publisher's sequel
 // doesn't make a niche look good, and adult games are left out. New games a year count every rival with a review.
 
+import { nicheMap, MAP_CSS } from "./market-niche-map.js";
+
 const HIT = 90, INDIE = 492, SMALL_PRICE = 2499, MIN_AGE = 14;
 // The chance that a new game in a niche becomes a hit: its hit rate pulled toward its family's as if it had PULL more such
 // games, then a quarter of the way to the average. Tested on 2026-12-30 by looking back 1 and 2 years at what came out the
@@ -198,8 +200,8 @@ const trustDots = (h, level) => h("i.mng-trust", { "aria-hidden": "true", class:
 
 function card(ctx, u, r, place, list) {
   const h = ctx.h, all = u.all.has(r.key), shown = all ? r.games : r.games.slice(0, GAMES);
-  return h("article.mng-card", { id: `mng-${r.key}` },
-    h("div.mng-text", h("h3", h("span", `${place}.`), " ", r.name), ...also(ctx, u, r, list), r.about ? h("p", upper(r.about)) : null,
+  return h("article.mng-card", { id: place ? `mng-${r.key}` : null },
+    h("div.mng-text", h("h3", place ? h("span", `${place}. `) : null, r.name), ...also(ctx, u, r, list), r.about ? h("p", upper(r.about)) : null,
       h("div.mng-big", h("b", num(r.hits)), h("span", `of ${num(r.n)} games were hits`)), tally(ctx, r), scores(ctx, u, r),
       h("div.mng-stats", stat(h, "A typical one made", usd(r.typical)), stat(h, r.next ? "New that year" : "New last year", num(r.made)),
         r.next ? stat(h, "Hits the year after", r.next[0] ? `${num(r.next[1])} of ${num(r.next[0])}` : "None came out") : stat(h, "Coming soon", num(r.soon)),
@@ -295,6 +297,7 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
   const groups = pickGroups(u.data.groups, { tag: u.tag, family: family?.id ?? null });
   const list = groups[v.list] ? v.list : BEST, tiles = list === "alone", picked = v.picked ||= {};
   const rows = filterRows(groups[list], picked, v.gapSort), shown = u.shown[list] || (tiles ? TILES : CARDS), step = tiles ? TILES : MORE;
+  const dot = u.dot && !tiles ? u.data.rows.find((r) => r.key === u.dot) : null;   // picked in the chart
   const active = u.tag || v.gapSort || Object.values(picked).some(Boolean);
   const select = (label, value, options, onpick) => { const id = `mng-f-${label.replace(/\W+/g, "")}`; return [h("label.mng-flabel", { for: id }, label),
     h("select.mm-select", { id, onchange: (e) => { u.shown = {}; onpick(e.target.value); paint(); } }, ...options.map(([x, text]) => h("option", { value: String(x), selected: String(x) === String(value ?? "") || null }, text)))]; };
@@ -322,6 +325,8 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
       ...FILTERS.flatMap(([key, label, options]) => select(label, picked[key], [["", "Any"], ...options], (x) => { picked[key] = Number(x) || null; })),
       ...select("Sort", v.gapSort, SORTS, (x) => { v.gapSort = x; })),
     ago ? h("p.mng-past", h("b", `The niches on ${dayName(today)}.`), ` Only games out by then, from ${month(now - 3 * 365)} on, with what they have made up to now.`) : null,
+    tiles ? null : nicheMap(ctx, { rows: u.data.rows.filter((r) => r.n >= 5), listed: new Set(rows.map((r) => r.key)), base: u.data.base, picked: u.dot, trustOf, usd, onpick: (r) => { u.dot = r?.key || null; paint(); } }),
+    dot ? h("div.mng-pick", card(ctx, u, dot, null, list), h("button.mm-btn", { type: "button", onclick: () => { u.dot = null; paint(); } }, "Close this niche")) : null,
     h("p.mng-count", h("b", num(rows.length)), tiles ? (rows.length === 1 ? " game" : " games") : rows.length === 1 ? " niche" : " niches",
       active ? h("button.mm-btn", { type: "button", onclick: () => { v.picked = {}; v.gapSort = ""; u.tag = null; u.shown = {}; paint(); } }, "Clear filters") : null),
     h("section.mng-section",
@@ -330,7 +335,7 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
       rows.length > shown ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.shown[list] = shown + step; paint(); } }, `Show ${num(Math.min(step, rows.length - shown))} more (${num(rows.length - shown)} left)`) : null));
 }
 
-export const GAPS_CSS = `
+export const GAPS_CSS = MAP_CSS + `
 .mng { --mng-hit: var(--fb-good-text); }
 .mng h2, .mng h3, .mng p { margin: 0; }
 .mng button { cursor: pointer; }

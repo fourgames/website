@@ -32,7 +32,10 @@ const DEFAULT_CAP = 20;
 // Who may sort the games (server/steamdata/niches.py SORT_MODELS), and roughly what about 450 new or changed
 // games a day cost with each, at half-price batches.
 const MODELS = [["claude-haiku-5-5", "Haiku 5.5", "about $1 a month"], ["claude-sonnet-5-6", "Sonnet 5.6", "about $20 a month"],
-  ["claude-opus-5-6", "Opus 5.6", "about $45 a month"]];    // niches.py DEFAULT_CAP: dollars spent on niches in all, unless set
+  ["claude-opus-5-6", "Opus 5.6", "about $45 a month"],
+  ["mix", "Sonnet for games with 10+ reviews, Haiku for the rest", "$39 once, then about $2 a month"]];
+// "mix" also sorts the reviewed games Haiku did before again, once: about this many games and dollars (2026-12-30).
+const MIX_GAMES = 33600, MIX_USD = 39;    // niches.py DEFAULT_CAP: dollars spent on niches in all, unless set
 const STATE_WORDS = {
   paused: ["Paused", "is-warn"], capped: ["Stopped at the cap", "is-warn"], credit: ["Stopped: credit", "is-warn"],
   stopping: ["Stopping", "is-warn"], waiting: ["Waiting for store texts", null], running: ["Sorting", "is-ok"], idle: ["Up to date", "is-ok"],
@@ -294,14 +297,19 @@ function controls(ctx, v, files, paint) {
     h("div.mmn-ctl-row",
       h("span", "Claude sorting"), h("span.mmn-state", { class: cls }, label),
       h("span.mmn-spent", h("b", money(spent)), " spent of $", v.capInput, " cap", h("button.mm-btn", { type: "button", onclick: v.saveCap }, "Save cap")),
-      h("label.mmn-spent", "Model ", h("select.mm-select", { onchange: (e) => save({ model: e.target.value }, `New games are sorted with ${MODELS.find(([id]) => id === e.target.value)[1]}`) },
+      h("label.mmn-spent", "Model ", h("select.mm-select.mmn-model", { onchange: (e) => {
+        const id = e.target.value, need = Math.ceil(((spent || 0) + MIX_USD * 1.1) / 10) * 10;
+        if (id === "mix" && !window.confirm(`Sonnet will sort about ${MIX_GAMES.toLocaleString("en-US")} games with 10 or more reviews again, for about $${MIX_USD} of your Claude credit.\n\n`
+          + (cap < need ? `It stops at your cap: you've used ${money(spent)} of ${money(cap)}. To do them all, also raise the cap to $${need}.` : `Your cap (${money(cap)}) leaves room for it.`))) { e.target.value = model; return; }
+        save({ model: id }, id === "mix" ? "Sonnet starts on the reviewed games within 15 minutes" : `New games are sorted with ${MODELS.find(([m]) => m === id)[1]}`);
+      } },
         MODELS.map(([id, name, price]) => h("option", { value: id, selected: id === model || null }, `${name}, ${price}`)))),
       h("button.mm-btn.mmn-pause", { type: "button", onclick: () => save({ paused: !paused }, paused ? "Niche sorting resumed: the server picks it up within 15 minutes" : "Niche sorting paused: no more Claude credit used (within 15 minutes)") },
         paused ? "Resume sorting" : "Pause sorting")),
     h("div.mmn-meter", { role: "img", "aria-label": `${money(spent)} of ${money(cap)} spent` }, h("span", { style: `width:${Math.min(100, Math.max(0, (spent || 0) / cap * 100))}%` })),
     h("p.mm-small.mm-dim", pending ? "Saved. The server picks this up within 10 minutes."
       : [paused ? "No Claude credit is used until you resume." : st?.reason || (files.statusError ? "The server's job hasn't reported yet." : "Loading what the server's job is doing…"),
-        "The model sorts new games; the ones already sorted stay as they are.",
+        model === "mix" ? "Sonnet sorts each game with 10 or more reviews once, also those Haiku did before." : "The model sorts new games; the ones already sorted stay as they are.",
         left != null ? `Claude credit left, shared with research games: ${money(left)}.` : ""].filter(Boolean).join(" ")));
 }
 
@@ -373,6 +381,7 @@ export const NICHE_CSS = MINE_CSS + GAPS_CSS + `
 .mkv-merged .mmn-state.is-ok { color: var(--fb-positive); border-color: var(--fb-positive); }
 .mkv-merged .mmn-state.is-warn { color: var(--fb-warning); border-color: var(--fb-warning); }
 .mkv-merged .mmn-spent { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.mkv-merged select.mmn-model { width: 220px; min-width: 0; max-width: 100%; }
 .mkv-merged .mmn-pause { margin-left: auto; }
 .mkv-merged .mmn-meter { height: 6px; border-radius: 3px; background: var(--fb-line); overflow: hidden; margin: 8px 0 0; }
 .mkv-merged .mmn-meter span { display: block; height: 100%; background: var(--fb-accent); }

@@ -62,6 +62,10 @@ VERSION = "2023-06-01"
 SORT_MODEL = "claude-haiku-5-5"     # names, splits and sorts: cheap, plenty for this
 # What the dashboard may pick for sorting games (niches.json "model"); every other step keeps its own model.
 SORT_MODELS = (SORT_MODEL, "claude-sonnet-5-6", "claude-opus-5-6")
+# Or MIX: BETTER_MODEL for released games with MIX_REVIEWS+ reviews (the ones the page judges), once each, also those
+# SORT_MODEL sorted before; SORT_MODEL for the rest. On 2,040 games, judged blind where they differed, Sonnet's niche
+# was right 76% of the time and Haiku's 35% (2026-12-30).
+MIX, BETTER_MODEL, MIX_REVIEWS = "mix", "claude-sonnet-5-6", 10
 LIST_MODEL = "claude-sonnet-5-5"    # merges the names into families, once
 # Dollars per million tokens: input, output, cache read, cache write (1 hour). The Batches API halves all.
 PRICES = {"claude-haiku-5-5": (0.10, 0.50, 0.01, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 0.10, 4.0),
@@ -394,7 +398,7 @@ class Niches:
         self.db.executescript(SCHEMA_SQL)
         self.lock = threading.Lock()
         self.claude, self.now = claude, now
-        self.model = SORT_MODEL  # what sorts the games: use_model() sets the dashboard's pick
+        self.model, self.mix = SORT_MODEL, False  # what sorts the games: use_model() sets the dashboard's pick
 
     def close(self) -> None:
         self.db.close()
@@ -406,9 +410,14 @@ class Niches:
             return cur.lastrowid if sql.lstrip().upper().startswith("INSERT") and not many else cur.rowcount
 
     def use_model(self, control: dict) -> str:
+        """The dashboard's pick. Under MIX, the owner's games and ideas (one at a time) get the better model."""
         picked = control.get("model")
-        self.model = picked if picked in SORT_MODELS else SORT_MODEL
-        return self.model
+        self.mix = picked == MIX
+        self.model = BETTER_MODEL if self.mix else picked if picked in SORT_MODELS else SORT_MODEL
+        return MIX if self.mix else self.model
+
+    def matters(self, g: dict) -> bool:
+        return self.mix and g["reviews"] >= MIX_REVIEWS and not g["soon"]
 
     def answered_by(self, message: dict) -> str:
         """The model to price an answer by: the one that wrote it (a batch may be older than the pick)."""
@@ -473,13 +482,16 @@ class Niches:
     def todo(self, games: list[dict]) -> list[dict]:
         """Games whose text is in (or that the store had no long text for) and that aren't sorted (or whose
         text changed since), and aren't in an open batch."""
-        done = dict(self.db.execute("SELECT appid, hash FROM game_niche"))
+        done, by = {}, {}
+        for appid, h, model in self.db.execute("SELECT appid, hash, model FROM game_niche"):
+            done[appid], by[appid] = h, model
         sent = set()
         for (games_json,) in self.db.execute("SELECT games FROM batches WHERE status = 'sent'"):
             for pairs in json.loads(games_json).values():
                 sent.update(a for a, _ in pairs)
         return [g for g in games if (g["long"] is not None or not g.get("queued", True))
-                and done.get(g["appid"]) != g["hash"] and g["appid"] not in sent]
+                and (done.get(g["appid"]) != g["hash"] or (self.matters(g) and by.get(g["appid"]) != BETTER_MODEL))
+                and g["appid"] not in sent]
 
     # 1. discover
 
@@ -832,29 +844,41 @@ class Niches:
         if len(todo) < AUTO_MIN_GAMES and self.now() - last < 86400:
             return {**out, "state": "idle", "reason": f"{len(todo)} new games wait: sent once 100 wait, or within a day."}
         # Only as many games as the cap and the credit leave room for, priced as if nothing were cached.
-        est = estimate(todo, self.list_text(), model=self.model)
-        per_game = est["usd_if_not_cached"] / max(1, len(todo))
         room = cap - self.spent()
         left = self.credit_room(billing, credit)
         if left is not None:
             room = min(room, left - CREDIT_MARGIN)
-        fit = int(room / per_game) if per_game > 0 else len(todo)
-        if fit < min(len(todo), PER_REQUEST):
-            reason = f"Not enough room under the cap or the credit for the {len(todo):,} games left (about ${est['usd_if_not_cached']:.2f})."
+        groups = [(self.model, todo)]
+        if self.mix:                    # the cheap ones first, so new games never wait for room
+            groups = [(SORT_MODEL, [g for g in todo if not self.matters(g)]), (BETTER_MODEL, [g for g in todo if self.matters(g)])]
+        send, need = [], 0.0
+        for model, group in groups:
+            if not group:
+                continue
+            usd = estimate(group, self.list_text(), model=model)["usd_if_not_cached"]
+            need += usd
+            fit = int(room / (usd / len(group))) if usd > 0 else len(group)
+            if fit >= min(len(group), PER_REQUEST):
+                send.append((model, sorted(group, key=lambda g: (g["soon"], -g["reviews"]))[:fit]))
+                room -= usd * min(1.0, fit / len(group))
+        if not send:
+            reason = f"Not enough room under the cap or the credit for the {len(todo):,} games left (about ${need:.2f})."
             if self.meta("stopped") != "capped":
                 log.info("Niches: %s", reason)
                 if left is None or cap - self.spent() <= left - CREDIT_MARGIN:  # the cap, not the credit
                     notify(CAP_NOTE.format(cap=cap))
             self.meta("stopped", "capped")
             return {**out, "state": "capped", "reason": reason}
-        todo = sorted(todo, key=lambda g: (g["soon"], -g["reviews"]))[:fit]
-        est = estimate(todo, self.list_text(), model=self.model)
-        sent = self.classify_batch(todo)
-        self.meta("last_sent", str(int(self.now())))
-        out["sent"] = sent
-        log.info("%s", f"Niches: sent {len(todo):,} games to Claude ({sent['requests']:,} requests, back within 24 hours). "
-               f"Estimate ${est['usd_if_cached']:.2f}-${est['usd_if_not_cached']:.2f}; spent so far ${self.spent():.2f} of the ${cap:.2f} cap.")
-        return {**out, "state": "running", "reason": f"Claude is sorting {len(todo):,} games (back within 24 hours)."}
+        out["sent"] = []
+        for model, group in send:
+            self.model = model
+            est = estimate(group, self.list_text(), model=model)
+            sent = self.classify_batch(group)
+            self.meta("last_sent", str(int(self.now())))
+            out["sent"].append({**sent, "model": model})
+            log.info("%s", f"Niches: sent {len(group):,} games to {model} ({sent['requests']:,} requests, back within 24 hours). "
+                   f"Estimate ${est['usd_if_cached']:.2f}-${est['usd_if_not_cached']:.2f}; spent so far ${self.spent():.2f} of the ${cap:.2f} cap.")
+        return {**out, "state": "running", "reason": f"Claude is sorting {sum(len(g) for _, g in send):,} games (back within 24 hours)."}
 
     # 7. one at a time, from the dashboard (server/gamedata/nichecheck.py): the owner's games and ideas.
     # Same prompt, list and spend table as the batches, so the cap, the pause and the credit guard
@@ -1060,7 +1084,7 @@ def write_status(market_dir: str, store: Niches, out: dict, control: dict, cap: 
     import gzip
     st = store.status()
     body = {"at": int(store.now()), "state": out.get("state"), "reason": out.get("reason"), "paused": bool(control.get("paused")),
-            "model": store.model, "cap": cap, "spent": round(st["usd_total"], 4), "creditRoom": None if room is None else round(room, 2),
+            "model": store.use_model(control), "cap": cap, "spent": round(st["usd_total"], 4), "creditRoom": None if room is None else round(room, 2),
             "sorted": st["sorted"], "withNiche": st["sorted_with_niche"], "proposed": st["proposed_waiting"],
             "openBatches": st["batches_open"], "queuedForText": out.get("queued_for_text"), "todo": out.get("todo")}
     try:

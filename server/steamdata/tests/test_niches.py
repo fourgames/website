@@ -102,7 +102,7 @@ def test_auto_waits_for_texts_then_sends_within_the_cap(tmp_path):
     assert s.auto(games, {}, 20, notes.append)["state"] == "waiting"
     games = games[:150]
     out = s.auto(games, {}, 20, notes.append)
-    assert out["state"] == "running" and out["sent"]["requests"] == 8 and claude.calls[0][1] == "/messages/batches"
+    assert out["state"] == "running" and out["sent"][0]["requests"] == 8 and claude.calls[0][1] == "/messages/batches"
     assert notes == []  # the steps aren't told on Discord
 
 
@@ -140,7 +140,7 @@ def test_auto_sends_only_what_fits_under_the_cap(tmp_path):
     games = [game(a, long="x" * 2000) for a in range(1, 2001)]
     per_game = niches.estimate(games, s.list_text())["usd_if_not_cached"] / 2000
     out = s.auto(games, {}, 100 * per_game + 0.0001, lambda t: None)
-    assert 95 <= out["sent"]["games"] <= 105  # what fits, priced per game as if nothing were cached
+    assert 95 <= out["sent"][0]["games"] <= 105  # what fits, priced per game as if nothing were cached
 
 
 def test_auto_collects_and_folds(tmp_path):
@@ -253,3 +253,28 @@ def test_fold_takes_the_most_shared_names_first(tmp_path, monkeypatch):
     s.ask = lambda what, params: asked.append(params["messages"][0]["content"]) or {"map": []}
     assert s.fold()["proposed"] == 1
     assert "shared (2" in asked[0] and "alone" not in asked[0]
+
+
+def test_mix_sends_reviewed_games_to_the_better_model_once(tmp_path):
+    claude = FakeClaude([{"id": "b1"}, {"id": "b2"}])
+    s = store_with_list(tmp_path, claude)
+    known, small, soon = {**game(1), "reviews": 50}, game(2), {**game(3), "reviews": 50, "soon": True}
+    s.db.executemany("INSERT INTO game_niche VALUES (?,?,10,NULL,NULL,NULL,'claude-haiku-5-5',1)", [(g["appid"], g["hash"]) for g in (known, soon)])
+    s.db.commit()
+    games = [known, small, soon]
+    assert [g["appid"] for g in s.todo(games)] == [2]                   # Haiku alone: only the unsorted one
+    out = s.auto(games, {"model": "mix"}, 20.0, lambda text: None)
+    sent = [(c[2]["requests"][0]["params"]["model"], len(c[2]["requests"])) for c in claude.calls]
+    assert out["state"] == "running" and sent == [("claude-haiku-5-5", 1), ("claude-sonnet-5-6", 1)]
+    s.write("UPDATE batches SET status = 'done'")
+    s.write("INSERT OR REPLACE INTO game_niche VALUES (1,?,11,NULL,NULL,NULL,'claude-sonnet-5-6',2)", (known["hash"],))
+    assert [g["appid"] for g in s.todo(games)] == [2]                   # 1 is done for good
+
+
+def test_mix_without_room_still_sorts_the_cheap_ones(tmp_path):
+    claude = FakeClaude([{"id": "b1"}])
+    s = store_with_list(tmp_path, claude)
+    games = [{**game(a), "reviews": 50 if a > 40 else 1, "long": "Wash it all. " * 100} for a in range(1, 2041)]
+    cheap = niches.estimate(games[:40], s.list_text())["usd_if_not_cached"]
+    s.auto(games, {"model": "mix"}, cheap + 0.02, lambda text: None)
+    assert [c[2]["requests"][0]["params"]["model"] for c in claude.calls] == ["claude-haiku-5-5"]

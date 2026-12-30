@@ -55,6 +55,9 @@ def test_reads_a_niche_once_and_counts_games(setup, tmp_path):
     assert got["10"][0] == 2 and got["10"][2] == [["Hammering feels great", 2, "the hammering FEELS great"]]
     assert got["10"][4] == [["More metals", 2, ""]]            # a quote that isn't in the reviews is dropped
     assert go()["read"] == 0 and len(asked) == 1               # fresh for 90 days
+    s.write("UPDATE game_niche SET at = 1800000001 WHERE appid = 1")
+    s.now = lambda: 1_800_000_100
+    assert go()["read"] == 1 and go()["read"] == 0             # its games were sorted again: read once more
 
 
 def test_pause_and_a_slow_steam_stop_it(setup):

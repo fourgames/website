@@ -68,16 +68,21 @@ def due(store: N.Niches, steam_db: str, now: float) -> list[tuple[int, str, list
             (MIN_REVIEWS, int(now) - N.RECENT_DAYS * 86400))}
     finally:
         db.close()
-    fresh = {n for (n,) in store.db.execute("SELECT niche FROM voices WHERE at > ?", (int(now) - FRESH_DAYS * 86400,))}
+    read_at = dict(store.db.execute("SELECT niche, at FROM voices WHERE at > ?", (int(now) - FRESH_DAYS * 86400,)))
     names = dict(store.db.execute("SELECT id, name FROM niches"))
     per: dict[int, list] = {}
-    for appid, niche in store.db.execute("SELECT appid, niche FROM game_niche WHERE niche IS NOT NULL"):
-        if appid in known and niche not in fresh and niche in names:
+    sorted_at = {}
+    for appid, niche, at in store.db.execute("SELECT appid, niche, at FROM game_niche WHERE niche IS NOT NULL"):
+        if appid in known and niche in names:
+            sorted_at[appid] = at
             per.setdefault(niche, []).append((known[appid][1], appid, known[appid][0]))
     rows = []
     for niche, games in per.items():
         if len(games) >= MIN_GAMES:
             top = sorted(games, reverse=True)[:GAMES]
+            # Read already, and not mostly re-sorted games since: nothing new to say.
+            if niche in read_at and 2 * sum(sorted_at[a] > read_at[niche] for _, a, _ in top) < len(top):
+                continue
             rows.append((sum(g[0] for g in top), niche, names[niche], [(a, n) for _, a, n in top]))
     return [(niche, name, games) for _, niche, name, games in sorted(rows, reverse=True)]
 
@@ -143,12 +148,13 @@ def read_one(store: N.Niches, http: Http, name: str, games: list[tuple[int, str]
 def run(store: N.Niches, steam_db: str, limit: int = PER_RUN, only: int | None = None, http: Http | None = None,
         sleep: Callable[[float], None] = time.sleep, guard: Callable[[], tuple] = N.guard_inputs) -> dict[str, Any]:
     store.write(TABLE)
-    todo = due(store, steam_db, store.now())
+    started = int(store.now())
+    todo = due(store, steam_db, started)
     if only is not None:
         todo = [t for t in todo if t[0] == only]
     http, done, failed, before = http or Http(USER_AGENT), 0, 0, store.spent()
     for niche, name, games in todo[:limit]:
-        if store.db.execute("SELECT 1 FROM voices WHERE niche = ? AND at > ?", (niche, int(store.now()) - FRESH_DAYS * 86400)).fetchone():
+        if store.db.execute("SELECT 1 FROM voices WHERE niche = ? AND at > ?", (niche, started)).fetchone():
             continue                # another run (by hand) got to it meanwhile
         stop = store.stop_reason(*guard())
         if stop:

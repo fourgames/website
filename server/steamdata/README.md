@@ -296,6 +296,10 @@ within 18 months or with a demo) gets one niche from the list, sometimes two, or
 `fold` turns proposals that 4+ games share into new niches. Each game is sorted once, kept by app id in
 `/srv/fourgames/steamdata/niches.db`, and sorted again only when its name or store text changes.
 
+The dashboard picks the sorting model (`niches.json` `model`). `mix` is Sonnet for released games with 10+ reviews,
+once each and also those Haiku sorted before (~$39 for 33,600 games), and Haiku for the rest. In a blind test of
+2,040 games (2026-12-30), where the two differed, Sonnet's niche was right 76% of the time and Haiku's 35%.
+
 `voices.py` adds what players often say across each niche (loves, complaints, wishes): the recent English reviews
 of its best-known games, summed up once per niche by Haiku (~$0.0015 each, again after 90 days). A point counts
 only when it came up in two games or more. It runs 15 niches at a time after `niches auto`, under the same pause,

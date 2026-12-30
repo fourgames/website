@@ -186,7 +186,7 @@ function tally(ctx, r) {
 const stat = (h, label, value) => h("div.mng-stat", h("span", label), h("b", value));
 
 // A niche in two lists says so, and the tag goes to it in the other one.
-const also = (ctx, u, r, list) => (r.lists || []).filter((id) => id !== list).map((id) => ctx.h("button.mng-also", { type: "button", onclick: () => u.go(id, r) }, `${list === "all" ? "In" : "Also in"}: ${GROUPS.find(([g]) => g === id)[1]}`));
+const also = (ctx, u, r, list) => (u.go ? r.lists || [] : []).filter((id) => id !== list).map((id) => ctx.h("button.mng-also", { type: "button", onclick: () => u.go(id, r) }, `${list === "all" ? "In" : "Also in"}: ${GROUPS.find(([g]) => g === id)[1]}`));
 
 // The two scores: the chance for a new game against the average, and how far to trust the niche's numbers.
 function scores(ctx, u, r) {
@@ -278,6 +278,19 @@ const tubers = (ctx, list) => { const h = ctx.h, out = { target: "_blank", rel: 
 
 const tile = (ctx, u, r) => ctx.h("article.mng-tile", cover(ctx, u, r.games[0]), ctx.h("h3", r.name), badge(ctx, u, r.games[0]), aiTag(ctx, r.games[0]), ctx.h("span", `${r.games[0].name}, ${usd(r.typical)}`));
 
+// What card() draws from: the niches and their numbers, the store art, and which parts are open.
+function cardState(files, d, today, rising, adult, later = null) {
+  const x = files.games?.niches || {};
+  return { data: gapData(d, today, x.alone || {}, rising, adult, x.near || {}, later), today, art: files.games?.art || {}, voices: x.voices || {}, creators: x.creators || {}, tests: x.experiments || {}, open: new Set(), all: new Set() };
+}
+const adultTags = (files) => new Set(Object.entries(files.overview?.tags || {}).filter(([, n]) => ADULT_TAGS.includes(n.trim())).map(([t]) => Number(t)));
+
+// The niches for another page (My game, the summary): row(id) gives a niche's numbers, card(row) its card as here.
+export function nicheKit(ctx, files, d, today, rising, paint) {
+  const u = { ...cardState(files, d, today, rising, adultTags(files)), ago: 0, paint }, byId = new Map(u.data.rows.map((r) => [r.id, r]));
+  return { ...u.data, d, row: (id) => byId.get(Number(id)) || null, card: (r) => ctx.h("div.mng", card(ctx, u, r, null, null)), scores: (r) => ctx.h("div.mng", scores(ctx, u, r)), game: (g, kind) => game(ctx, u, g, kind) };
+}
+
 // v: market-niches.js's kept state; family: the family filter ({ id, name, clear }) from a Discord link, or null.
 // past(day): [nicheData, growing niches] as of an earlier day, for looking back.
 export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
@@ -285,10 +298,10 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
   if (!v.gaps || v.gaps.ago !== ago) {
     const later = ago ? d.sorted : null, tag = v.gaps?.tag ?? null;
     if (ago) [d, rising] = past(today);
-    const adult = new Set(Object.entries(tags).filter(([, n]) => ADULT_TAGS.includes(n.trim())).map(([t]) => Number(t)));
+    const adult = adultTags(files);
     const per = new Map();
     for (const g of d.sorted) if (g.reviews >= 1 && today - g.day <= 365) for (const t of g.tags) if (!BROAD.has(t) && !adult.has(t)) per.set(t, (per.get(t) || 0) + 1);
-    v.gaps = { data: gapData(d, today, files.games?.niches?.alone || {}, rising, adult, files.games?.niches?.near || {}, later), ago, art: files.games?.art || {}, voices: files.games?.niches?.voices || {}, creators: files.games?.niches?.creators || {}, tests: files.games?.niches?.experiments || {}, open: new Set(), tag, all: new Set(), shown: {},
+    v.gaps = { ...cardState(files, d, today, rising, adult, later), ago, tag, shown: {},
       tagList: [...per].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([t]) => t) };
   }
   const u = v.gaps;

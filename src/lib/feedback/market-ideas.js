@@ -11,7 +11,11 @@
 // server/gamedata/ideas.py. With ctx.dataOverride set there is no server: a local fake keeps the ideas
 // in memory and answers with a canned analysis built from the real files (tags found by keyword).
 
+import { nicheMarket } from "./market-niches.js";
+import { fakeIdea } from "./market-niche-mine.js";
+
 const PREFIX = "mkv-ideas-";
+const NICHE_TEXT = 1500; // characters of an idea the niche check reads (server/steamdata/niches.py MAX_IDEA)
 const MAX_IDEA = 2000; // the server's limit for one idea
 const MAX_BOX = 20000; // several ideas pasted at once
 // What Claude needs to score an idea well. No blank lines inside, so several filled-in copies
@@ -77,16 +81,21 @@ const BIG = ["Massively Multiplayer", "MMORPG", "Open World", "Open World Surviv
 const ADULT = ["Nudity", "Sexual Content", "NSFW", "Hentai", "Mature", "Gore", "Violent"];
 // Stars move an idea in "Your order": 3 stars leave Claude's score as it is, each star more or less ±8.
 const STAR_STEP = 8;
-export const myRank = (idea) => (idea.analysis?.score ?? 40) + (idea.stars ? (idea.stars - 3) * STAR_STEP : 0);
+// An idea's score: half Claude's (from its Steam tags), half its AI niche's (50 = Steam's average chance of a hit, 100 =
+// twice that). No niche fits it, or not checked yet: Claude's alone. idea.nicheScore is set by withNiches().
+export const nicheScore = (chance, base) => Math.round(clamp(chance / base * 50));
+export const bothScore = (idea) => { const c = idea.analysis?.score, n = idea.nicheScore; return c == null ? n ?? null : n == null ? c : Math.round((c + n) / 2); };
+export const myRank = (idea) => (bothScore(idea) ?? 40) + (idea.stars ? (idea.stars - 3) * STAR_STEP : 0);
 const SORTS = {
-  mine: ["Your order", "Pinned first, then Claude's score moved by your stars (5★ +16, 4★ +8, 3★ ±0, 2★ −8, 1★ −16)"],
-  claude: ["Claude's score", "Claude's latest score only"],
-  market: ["Market score", "Today's market score for its tags"],
+  mine: ["Your order", "Pinned first, then its score moved by your stars (5★ +16, 4★ +8, 3★ ±0, 2★ −8, 1★ −16)"],
+  niche: ["Its niche", "The chance of a hit in its AI niche"],
+  claude: ["Its tags", "Claude's score from its Steam tags"],
+  market: ["Tags today", "Today's market score for its tags"],
   newest: ["Newest", "The most recently added first"],
 };
 export function sortIdeas(ideas, by = "mine") {
   const market = (i) => i.points?.length ? i.points[i.points.length - 1].score : -1;
-  const key = { mine: myRank, claude: (i) => i.analysis?.score ?? -1, market, newest: (i) => i.created }[by] || myRank;
+  const key = { mine: myRank, niche: (i) => i.nicheScore ?? -1, claude: (i) => i.analysis?.score ?? -1, market, newest: (i) => i.created }[by] || myRank;
   return [...ideas].sort((x, y) => (by === "mine" ? Number(!!y.pinned) - Number(!!x.pinned) : 0) || key(y) - key(x) || y.created - x.created);
 }
 const META = ["Indie", "Singleplayer", "Casual", "2D", "3D", "Free to Play", "Early Access", "Great Soundtrack", "Addictive", "Replay Value", "Classic", "Beautiful", "Masterpiece"];
@@ -382,7 +391,9 @@ export function ideasView(ctx, files, redraw) {
   kept = v;
   const { h } = ctx;
   v.root = h("section.mkv-ideas", { "aria-label": "My game ideas" });
-  v.box = h("textarea.mki-text", { rows: 5, maxlength: MAX_BOX, placeholder: "Describe the game: what you do, the hook, the look, the scope. E.g. \"A cozy organizing game in a dwarf mine: sort ore carts against a timer, 2 hours of content, made in 3 months.\"\nSeveral ideas? Paste them as a numbered list (1. … 2. …) or with a blank line between them.",
+  v.repaint = () => paintList(v);
+  try { v.places = JSON.parse(load(v, "places") || "{}") || {}; } catch { v.places = {}; }
+  v.box = h("textarea.mki-text", { rows: 4, maxlength: MAX_BOX, placeholder: "A cozy organizing game in a dwarf mine: sort ore carts against a timer, 2 hours long, made in 3 months.",
     "aria-label": "Your game idea", oninput: () => { store(v, "draft", v.box.value); paintComposer(v); } });
   v.box.value = load(v, "draft") || "";
   try { v.open = new Set(JSON.parse(load(v, "open") || "[]")); } catch {}
@@ -393,13 +404,47 @@ export function ideasView(ctx, files, redraw) {
   v.madeBox = h("div.mki-made-box", { hidden: true });
   v.root.append(
     h("div.mki-head",
-      h("h2.mki-title", "My game ideas"),
-      h("p.mki-sub", "Type a game idea and Claude scores it against today's Steam data: which tags it is, how many games in them become hits, how crowded they are and whether they're growing. It suggests pivots and other ideas. Ideas are kept and get a fresh market score every day, because timing matters: the same idea can flop early and hit a year later."),
+      h("h2.mki-title", "Score my idea"),
+      h("p.mki-sub", "Type an idea. It's scored on two things: the AI niche it's in, and its Steam tags."),
       v.mode === "test" ? h("p.mki-test", h("b", "Test mode: not saved, not Claude."), " Ideas live in this tab only, the analysis is canned from the real market files (tags found by keyword), the earlier days of the sparkline are made up. Put \"fail\" in an idea to try the error (in a list of ideas, it stops there and keeps the unsent ones in the box).") : null),
     v.composer, v.madeBox, v.list);
   paintComposer(v);
   refresh(v);
   return v.root;
+}
+
+// Which AI niche each idea is in: asked once per idea and text (server/gamedata/nichecheck.py, a fraction of a cent from
+// the niche sorting's cap), then kept in this browser. v.places: { idea id: { text, niche, proposed } }.
+const market = (v) => { try { return nicheMarket(v.ctx, v.files, v.repaint); } catch (e) { console.error(e); return null; } };
+function withNiches(v) {
+  const m = market(v);
+  for (const idea of v.ideas || []) {
+    const p = v.places[idea.id], r = p?.text === idea.text && p.niche && m ? m.row(p.niche.id) : null;
+    idea.place = p?.text === idea.text ? p : null;
+    idea.row = r;
+    idea.nicheScore = r ? nicheScore(r.chance, m.base) : null;
+  }
+}
+async function placeIdeas(v) {
+  if (v.placing || !market(v)) return;
+  v.placing = true;
+  v.placeError = null;
+  try {
+    for (;;) {
+      const idea = (v.ideas || []).find((i) => !i.archived && i.text.trim().length >= 10 && v.places[i.id]?.text !== i.text);
+      if (!idea) break;
+      const text = idea.text.trim().slice(0, NICHE_TEXT);
+      const out = v.mode === "test" ? fakeIdea(market(v).d, text) : await (await v.ctx.adminSend("niches/idea", "POST", { text })).json();
+      v.places[idea.id] = { text: idea.text, niche: out.niche && { id: out.niche.id, name: out.niche.name }, proposed: out.proposed || null };
+      store(v, "places", JSON.stringify(v.places));
+      paintList(v);
+    }
+  } catch (e) {
+    if (!e.signedOut) v.placeError = e.reason || e.message || "The niche check failed";
+  } finally {
+    v.placing = false;
+    paintList(v);
+  }
 }
 
 const store = (v, k, val) => { try { v.ctx.store?.set(PREFIX + k, val); } catch {} };
@@ -425,6 +470,7 @@ async function refresh(v) {
   }
   paintComposer(v);
   paintList(v);
+  placeIdeas(v);
 }
 
 function errorText(e) {
@@ -664,11 +710,9 @@ function paintComposer(v) {
     v.genDir = h("input.mki-gen-dir", { type: "text", maxlength: 300, placeholder: "Steer it (optional): e.g. cozy, solo, 3 months, no horror", "aria-label": "Direction for the new ideas",
       value: load(v, "gen-dir") || "", oninput: () => store(v, "gen-dir", v.genDir.value), onkeydown: (e) => { if (e.key === "Enter") generate(v); } });
     v.genButton = h("button.btn.primary", { type: "button", title: "Claude drafts 8 different ideas on the tag pairs most likely to score high in today's data; all 8 are scored like ideas you type and the best 5 are kept (the rest archived). About 5 minutes.", onclick: () => generate(v) }, "Make 5 top ideas");
-    v.composer.append(h("div.mki-gen", h("div.mki-gen-t", h("b", "Out of ideas?"), " Make ideas aimed at the highest score: 8 drafts, each on a different strong tag pair from today's data (early rising tags first, crowded ones marked down), all scored, the best 5 kept. With similar recent games for inspiration."),
-      h("div.mki-actions", v.genDir, v.genButton)));
-    v.composer.append(h("div.mki-labelrow", h("label.mki-label", { for: "mki-text" }, "Your idea (or several)"), h("span.mki-tpl", useTemplate, copyTemplate, copyInterview)),
-      h("p.mki-tip", "The more Claude knows, the better the score: 2D or 3D, the camera, solo or co-op, scope and what it's like. The template asks for all of it; fill in what you know. Not sure yet? \"Copy interview prompt\", paste it into Claude with your rough idea, answer its questions, and paste the template it gives back here."),
-      v.box, h("div.mki-actions", v.allButton, v.button, v.hint), v.status);
+    v.composer.append(h("div.mki-labelrow", h("label.mki-label", { for: "mki-text" }, "Your idea"), h("span.mki-tpl", useTemplate, copyTemplate, copyInterview)),
+      v.box, h("div.mki-actions", v.allButton, v.button, v.hint),
+      h("div.mki-gen", h("div.mki-gen-t", h("b", "Out of ideas?"), " Claude drafts 8, scores them and keeps the best 5."), h("div.mki-actions", v.genDir, v.genButton)), v.status);
   }
   const busy = !!v.submitting || !!v.generating;
   v.genButton.disabled = busy;
@@ -722,8 +766,10 @@ function paintList(v) {
         onclick: () => rescoreAll(v) }, label);
     })() : null);
   if (!all.length) { v.list.replaceChildren(head, h("p.mki-muted", "Your scored ideas show up here, best score first.")); return; }
+  withNiches(v);
+  if (!v.placing && !v.placeError && live.some((i) => v.places[i.id]?.text !== i.text)) queueMicrotask(() => placeIdeas(v));   // a new or changed idea
   const ranked = sortIdeas(shown, v.sort);
-  v.list.replaceChildren(head, ...ranked.map((idea) => card(v, idea)));
+  v.list.replaceChildren(head, ...(v.placeError ? [h("p.mki-error", `Niches: ${v.placeError} `, h("button.btn", { type: "button", onclick: () => placeIdeas(v) }, "Try again"))] : []), ...ranked.map((idea) => card(v, idea)));
   if (v.flash) {
     const el = v.list.querySelector(`[data-idea="${v.flash}"]`);
     v.flash = null;
@@ -740,46 +786,36 @@ function card(v, idea) {
   const { h } = v.ctx;
   const a = idea.analysis;
   const busy = v.busy.get(idea.id);
-  const [cls, word] = band(a?.score);
-  const points = idea.points || [];
-  const last = points[points.length - 1];
-
-  const scoreBox = h("div.mki-score",
-    h("div.mki-big", a?.score ?? "–"),
-    h("div.mki-score-t", h("span", h("i.mki-dot", { class: `mki-${cls}` }), ` ${word}`), h("small", a ? `Claude's score, ${shortDay(a.day)}` : "Not scored yet")));
-  const marketBox = h("div.mki-market",
-    h("div.mki-market-t", h("b", last ? `Market score ${last.score}` : "Market score –"), last && points.length > 1 ? delta(h, points) : null),
-    points.length ? sparkline(v.ctx, points) : null,
-    h("small.mki-muted", points.length > 1 ? `${points.length} days. From each day's Steam data for its tags, no Claude; 50 = an average tag.` : "Builds up one point a day from the Steam data for its tags, no Claude; 50 = an average tag."));
+  const both = bothScore(idea), [cls, word] = band(both);
+  const points = idea.points || [], last = points[points.length - 1], row = idea.row, m = row ? market(v) : null;
+  const percent = (x) => `${Math.round(x * 100)}%`;
+  const tile = (title, value, share, note, extra) => h("div.mki-tile", h("span.mki-tile-t", title), h("b", value), share == null ? null : h("i.mki-meter", { "aria-hidden": "true" }, h("i", { style: `width:${clamp(share)}%` })), h("small", note), extra || null);
 
   const body = [];
+  if (a || row || idea.place) body.push(h("div.mki-tiles",
+    row ? tile("Its niche", percent(row.chance), idea.nicheScore, `chance of a hit, average ${percent(m.base)}`)
+      : tile("Its niche", idea.place ? "New" : v.placing ? "…" : "–", null, idea.place ? `Nothing like it on the list${idea.place.proposed ? `: ${idea.place.proposed}` : ""}` : v.placing ? "Finding its niche" : "Not checked yet"),
+    tile("Its Steam tags", a?.score ?? "–", a?.score ?? null, "of 100, Claude's score"),
+    last ? tile("Its tags today", last.score, points.length > 1 ? null : last.score, "of 100, an average tag is 50", points.length > 1 ? sparkline(v.ctx, points) : null) : null));
+  const more = (title, ...kids) => h("details.mki-more", h("summary", title), ...kids);
   if (a) {
-    const stats = new Map((v.files.trends?.tags || []).map((r) => [r.tag, r]));
-    body.push(h("div.mki-tags", a.tags.map((t) => {
-      const r = stats.get(t.id);
-      return h("span.mki-chip", { title: `${t.why || ""}${r ? `\n${pct(r.hitRate)} of its paid games earn a hit · typical game ${typicalWords(r)} · ${r.releases} releases in 90 days` : "\nToo few recent games to rate"}` },
-        t.name, r ? h("small", ` ${pct(r.hitRate)} hit`) : null);
-    })));
-    body.push(h("p.mki-muted.mki-tagnote", "Tag numbers show where buyers are and how crowded it is. They go with doing well; they don't cause it (hits collect more player tags, and good games do well anyway)."));
-    if (a.hook) body.push(h("p.mki-hook", h("b", "The hook: "), a.hook));
-    if (a.has?.length) body.push(h("p.mki-has", h("b", "Already has: "), a.has.join(" · ")));
-    body.push(h("p.mki-verdict", a.verdict));
+    const t = a.timing || {}, stats = new Map((v.files.trends?.tags || []).map((r) => [r.tag, r]));
+    const tryIt = (text) => h("button.btn.mki-try", { type: "button", onclick: () => fill(v, text) }, "Score this instead");
+    body.push(h("p.mki-verdict", h("span.mki-pill", { class: `mki-t-${t.advice}` }, TIMING[t.advice] || t.advice), " ", a.verdict));
     body.push(h("div.mki-subs", (a.subscores || []).map((s) => {
       const meta = SUBSCORES.find(([k]) => k === s.key) || [s.key, s.key, ""];
-      return h("div.mki-sub", { title: meta[2] },
-        h("span.mki-sub-l", meta[1]),
-        h("span.mki-sub-bar", { role: "img", "aria-label": `${meta[1]} ${s.score} of 100` }, h("span", { style: `width:${s.score ?? 0}%` })),
-        h("b.mki-sub-n", s.score ?? "–"),
-        h("span.mki-sub-r", s.reason));
+      return h("div.mki-sub", { title: s.reason }, h("span.mki-sub-l", meta[1]), h("b.mki-sub-n", s.score ?? "–"),
+        h("span.mki-sub-bar", { "aria-hidden": "true" }, h("span", { class: `mki-${band(s.score)[0]}`, style: `width:${s.score ?? 0}%` })));
     })));
-    const t = a.timing || {};
-    body.push(h("div.mki-timing", h("span.mki-pill", { class: `mki-t-${t.advice}` }, TIMING[t.advice] || t.advice), h("span", t.detail), t.watch ? h("span.mki-watch", h("b", "Watch: "), t.watch) : null));
-    const tryIt = (text) => h("button.btn.mki-try", { type: "button", onclick: () => fill(v, text) }, "Score this instead");
-    if (a.pivots?.length) body.push(h("div.mki-block", h("h4", "Pivots: change this idea"), h("ul", a.pivots.map((p) => h("li", h("b", p.change), " ", h("span", p.why), tryIt(`${idea.text}\n\nPivot: ${p.change}`))))));
-    if (a.alternatives?.length) body.push(h("div.mki-block", h("h4", "Other ideas the data likes"), h("ul", a.alternatives.map((x) => h("li", h("b", x.idea), " ", h("span", x.why), tryIt(x.idea))))));
-    if (a.risks?.length) body.push(h("div.mki-block", h("h4", "Risks"), h("ul.mki-risks", a.risks.map((r) => h("li", r)))));
-    if ((idea.analyses || []).length > 1) body.push(h("p.mki-muted.mki-history", "Claude's scores so far: ", idea.analyses.map((x) => `${x.score ?? "–"} (${shortDay(x.day)})`).join(" → ")));
-  }
+    if (row) body.push(h("h4.mki-h", "The niche it's in"), m.card(row));
+    if (a.pivots?.length) body.push(more("How to make it stronger", h("ul", a.pivots.map((p) => h("li", h("b", p.change), " ", h("span", p.why), tryIt(`${idea.text}\n\nPivot: ${p.change}`))))));
+    if (a.alternatives?.length) body.push(more("Other ideas the data likes", h("ul", a.alternatives.map((x) => h("li", h("b", x.idea), " ", h("span", x.why), tryIt(x.idea))))));
+    if (a.risks?.length) body.push(more("Risks", h("ul", a.risks.map((r) => h("li", r)))));
+    body.push(more("Why these scores", h("ul", (a.subscores || []).map((s) => h("li", h("b", `${(SUBSCORES.find(([k]) => k === s.key) || [0, s.key])[1]}: `), s.reason))),
+      t.detail ? h("p", h("b", "Timing: "), t.detail) : null, t.watch ? h("p", h("b", "Watch: "), t.watch) : null, a.hook ? h("p", h("b", "The hook: "), a.hook) : null, a.has?.length ? h("p", h("b", "Already has: "), a.has.join(", ")) : null,
+      h("div.mki-tags", a.tags.map((x) => { const r = stats.get(x.id); return h("span.mki-chip", { title: x.why || null }, x.name, r ? h("small", ` ${pct(r.hitRate)} hit`) : null); })),
+      (idea.analyses || []).length > 1 ? h("p", "Claude's scores so far: ", idea.analyses.map((x) => `${x.score ?? "–"} (${shortDay(x.day)})`).join(" → ")) : null));
+  } else if (row) body.push(h("h4.mki-h", "The niche it's in"), m.card(row));
 
   const editing = v.editing.has(idea.id);
   const notes = editing ? notesForm(v, idea) : idea.notes ? h("p.mki-notes", h("b", "Notes: "), ...linkify(h, idea.notes)) : null;
@@ -797,11 +833,11 @@ function card(v, idea) {
   const open = v.open.has(idea.id);
   const toggle = () => { if (v.open.has(idea.id)) v.open.delete(idea.id); else v.open.add(idea.id); store(v, "open", JSON.stringify([...v.open])); paintList(v); };
   const summary = h("button.mki-summary", { type: "button", "aria-expanded": String(open), onclick: toggle },
-    h("span.mki-s-score", { class: `mki-${cls}` }, a?.score ?? "–"),
+    h("span.mki-s-score", { class: `mki-${cls}`, title: `${word}: half its niche, half its Steam tags` }, both ?? "–"),
     h("span.mki-s-main",
       h("b.mki-s-title", ideaTitle(idea.text)),
-      h("span.mki-s-sub", [a?.timing?.advice ? { now: "Make now", soon: "Soon", wait: "Wait" }[a.timing.advice] || a.timing.advice : null, last ? `market ${last.score}` : null,
-        ...(a?.tags || []).slice(0, 3).map((t) => t.name)].filter(Boolean).join(" · "))),
+      h("span.mki-s-sub", [a?.timing?.advice ? { now: "Make now", soon: "Soon", wait: "Wait" }[a.timing.advice] || a.timing.advice : null, row ? `${row.name}, ${percent(row.chance)} chance` : idea.place ? "New kind of game" : v.placing ? "Finding its niche…" : null, a?.score != null ? `tags ${a.score}` : null].filter(Boolean).join(" · "))),
+    row ? h("span.mki-s-art", { "aria-hidden": "true" }, ...row.games.slice(0, 3).map((g) => h("img", { src: `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${g.appid}/${v.files.games?.art?.[g.appid] || "header.jpg"}`, alt: "", loading: "lazy", onerror: (e) => e.currentTarget.remove() }))) : null,
     busy?.started ? h("span.mki-s-busy", busy.improving ? "improving…" : "scoring…") : null,
     h("span.mki-s-chev", { "aria-hidden": "true" }, open ? "▾" : "▸"));
   const headRow = h("div.mki-headrow", summary, mine(v, idea));
@@ -810,10 +846,8 @@ function card(v, idea) {
     busy?.error ? h("p.mki-error", { role: "alert" }, busy.error) : null);
   return h("article.mki-card", { "data-idea": idea.id, class: cls2 },
     headRow,
-    h("div.mki-top", scoreBox, marketBox),
-    h("p.mki-idea", idea.text),
     idea.archived ? h("p.mki-muted", "Archived: no new market points.") : null,
-    ...body, notes,
+    ...body, more("The idea as you wrote it", h("p.mki-idea", idea.text)), notes,
     busy?.started ? (busy.improving === "rewrite" ? progress(h, busy.started, 50, "Improving, step 1 of 2: ", IMPROVE_STAGES, "1-2 min")
       : progress(h, busy.started, 45, busy.improving ? "Improving, step 2 of 2, scoring the new version: " : "")) : null,
     improvedNote(v, idea),
@@ -1135,8 +1169,28 @@ const CSS = `
 .mkv-ideas .mki-hook, .mkv-ideas .mki-has { margin: 6px 0; font-size: 0.9rem; color: var(--fb-ink-2); max-width: 80ch; }
 .mkv-ideas .mki-hook b, .mkv-ideas .mki-has b { color: var(--fb-ink); }
 .mkv-ideas .mki-verdict { margin: 8px 0; line-height: 1.5; color: var(--fb-ink); max-width: 80ch; }
-.mkv-ideas .mki-subs { display: grid; grid-template-columns: max-content minmax(60px, 140px) 2.5ch minmax(0, 1fr); gap: 6px 10px; align-items: center; margin: 10px 0; font-size: 0.85rem; }
-.mkv-ideas .mki-sub { display: contents; }
+.mkv-ideas .mki-subs { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin: 14px 0; font-size: 0.85rem; }
+.mkv-ideas .mki-sub { display: grid; grid-template-columns: 1fr auto; gap: 5px 8px; align-items: baseline; }
+.mkv-ideas .mki-sub-bar { grid-column: 1 / -1; }
+.mkv-ideas .mki-sub-bar span.mki-good { background: var(--fb-positive); }
+.mkv-ideas .mki-sub-bar span.mki-ok { background: var(--fb-warning); }
+.mkv-ideas .mki-sub-bar span.mki-weak { background: var(--fb-negative); }
+.mkv-ideas .mki-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin: 6px 0 14px; }
+.mkv-ideas .mki-tile { display: flex; flex-direction: column; padding: 12px 14px; border-radius: 10px; background: var(--fb-hover); min-width: 0; }
+.mkv-ideas .mki-tile-t { color: var(--fb-ink-2); font-size: 0.85rem; }
+.mkv-ideas .mki-tile b { font-size: 1.9rem; line-height: 1.25; color: var(--fb-title); }
+.mkv-ideas .mki-tile small { color: var(--fb-ink-2); font-size: 0.8rem; margin-top: 5px; }
+.mkv-ideas .mki-meter { display: block; height: 9px; border-radius: 5px; background: var(--fb-line); overflow: hidden; }
+.mkv-ideas .mki-meter i { display: block; height: 100%; background: var(--fb-positive); }
+.mkv-ideas .mki-h { margin: 16px 0 8px; font-size: 1rem; color: var(--fb-title); }
+.mkv-ideas .mki-more { border-top: 1px solid var(--fb-line); padding: 10px 0; font-size: 0.9rem; color: var(--fb-ink-2); }
+.mkv-ideas .mki-more summary { cursor: pointer; font-weight: 650; color: var(--fb-title); }
+.mkv-ideas .mki-more ul { margin: 8px 0 0; padding-left: 18px; }
+.mkv-ideas .mki-more li { margin: 6px 0; line-height: 1.45; overflow-wrap: anywhere; }
+.mkv-ideas .mki-more b { color: var(--fb-ink); }
+.mkv-ideas .mki-s-art { display: flex; gap: 5px; flex: 0 0 auto; }
+.mkv-ideas .mki-s-art img { width: 74px; height: 35px; object-fit: cover; border-radius: 4px; }
+@media (max-width: 760px) { .mkv-ideas .mki-s-art { display: none; } }
 .mkv-ideas .mki-sub-l { color: var(--fb-ink-2); font-weight: 600; cursor: help; }
 .mkv-ideas .mki-sub-bar { height: 8px; background: var(--fb-line); border-radius: 4px; overflow: hidden; }
 .mkv-ideas .mki-sub-bar span { display: block; height: 100%; background: var(--fb-accent); border-radius: 4px; }
@@ -1156,7 +1210,7 @@ const CSS = `
 .mkv-ideas .mki-notes { font-size: 0.88rem; color: var(--fb-ink-2); white-space: pre-wrap; margin: 8px 0; }
 .mkv-ideas .mki-notes b { color: var(--fb-ink); }
 .mkv-ideas .mki-notes-form { margin: 8px 0; }
-.mkv-ideas .mki-gen { margin: 0 0 12px; padding: 0 0 12px; border-bottom: 1px solid var(--fb-line); }
+.mkv-ideas .mki-gen { margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid var(--fb-line); }
 .mkv-ideas .mki-gen-t { font-size: 0.88rem; color: var(--fb-ink-2); }
 .mkv-ideas .mki-gen-t b { color: var(--fb-ink); }
 .mkv-ideas .mki-gen-dir { flex: 1 1 240px; min-width: 0; font: inherit; font-size: 0.9rem; color: var(--fb-ink); background: var(--fb-card-2); border: 1px solid var(--fb-line); border-radius: 8px; padding: 6px 10px; }
@@ -1178,8 +1232,7 @@ const CSS = `
 .mkv-ideas .mki-meta { margin: 8px 0 0; font-size: 0.76rem; }
 .mkv-ideas .mki-history { margin: 8px 0 0; }
 @media (max-width: 560px) {
-  .mkv-ideas .mki-subs { grid-template-columns: max-content minmax(0, 1fr) 2.5ch; }
-  .mkv-ideas .mki-sub-r { grid-column: 1 / -1; margin: -2px 0 4px; }
+  .mkv-ideas .mki-headrow { flex-wrap: wrap; }
   .mkv-ideas .mki-market { max-width: none; }
   .mkv-ideas .mki-big { font-size: 2.2rem; }
 }

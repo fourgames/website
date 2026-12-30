@@ -737,7 +737,7 @@ const st = {
   tab: "niches", small: true, sort: "best", shown: 15, q: "", sel: null, qMin: 10,
   rel: { days: 30, indie: true, self: false, godot: false, adult: false }, relShown: 25,
 };
-const NEEDS = { make: ["trends", "games", "growth"], sign: ["trends", "upcoming", "godot"], steam: ["growth", "trends", "games", "godot"], ideas: ["trends", "games", "growth"], tags: ["trends", "games", "upcoming", "godot"], price: ["trends", "games", "upcoming", "godot"], niches: ["games", "upcoming", "niches-status"] };
+const NEEDS = { make: ["trends", "games", "growth"], sign: ["trends", "upcoming", "godot"], steam: ["growth", "trends", "games", "godot"], ideas: ["trends", "games", "growth", "upcoming"], tags: ["trends", "games", "upcoming", "godot"], price: ["trends", "games", "upcoming", "godot"], niches: ["games", "upcoming", "niches-status"] };
 const today = () => st.files.overview?.today ?? Math.floor(Date.now() / 1000 / DAY);
 const tagNames = () => st.files.overview?.tags || {};
 const storeUrl = (appid) => `https://store.steampowered.com/app/${appid}/`;
@@ -879,7 +879,7 @@ function signTab() {
 
 // Score my idea lives in market-ideas.js; same guard.
 function ideasTab() {
-  try { return ideasView(C, { overview: st.files.overview, trends: st.files.trends, games: st.files.games, growth: st.files.growth }, draw); }
+  try { return ideasView(C, { overview: st.files.overview, trends: st.files.trends, games: st.files.games, growth: st.files.growth, upcoming: st.files.upcoming }, draw); }
   catch (e) { console.error(e); return C.h("p.mm-note", `The ideas view couldn't draw: ${e.message}. The rest of the page still works.`); }
 }
 

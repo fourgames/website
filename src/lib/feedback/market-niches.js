@@ -24,7 +24,7 @@
 // The pure part, nicheData(), is exported for the test (market-niches.test.mjs).
 
 import { afterView, followUps } from "./market-niche-views.js";
-import { gapsView, GAPS_CSS } from "./market-niche-gaps.js";
+import { gapsView, nicheKit, GAPS_CSS } from "./market-niche-gaps.js";
 import { mineAndIdea, MINE_CSS } from "./market-niche-mine.js";
 
 const PREFIX = "mkv-niches-";
@@ -198,7 +198,18 @@ export function insideGroup(data, kind, id, today) {
 
 // --- The view --------------------------------------------------------------------------------
 
-let kept = null;
+let kept = null, kit = null;
+
+// The niches and their cards for the other Market pages, worked out once per set of files.
+export function nicheMarket(ctx, files, paint) {
+  if (!files.games || !files.upcoming) return null;
+  if (!kit || kit.games !== files.games || kit.upcoming !== files.upcoming) {
+    const today = files.overview?.today ?? Math.floor(Date.now() / 86400000), data = nicheData(files, today);
+    kit = { games: files.games, upcoming: files.upcoming, make: (p) => nicheKit(ctx, files, data, today, newNiches(data.rows), p), by: new Map() };
+  }
+  if (!kit.by.has(paint)) kit.by.set(paint, kit.make(paint));
+  return kit.by.get(paint);
+}
 
 export function nicheView(ctx, files, redraw) {
   const today = files.overview?.today ?? Math.floor(Date.now() / 86400000);

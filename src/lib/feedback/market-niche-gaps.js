@@ -1,7 +1,8 @@
 // Market section 7's gap finder: where few games of a kind come out and the ones that did sold. Pictures
 // first: every niche is a fixed card with its games' store art, hits in colour with a "Hit" mark and the rest
 // greyed. The cards stand below each other in five sections; nothing swaps or scrolls sideways. A niche's
-// numbers never change: a Steam tag or family only picks which niches are listed.
+// numbers never change: a Steam tag or family only picks which niches are listed. Under its games stand similar
+// ones Claude filed elsewhere (games.json niches.near, server/steamdata/similar.py); they aren't in the numbers.
 //
 // gapData() is the pure part (tested in market-niches.test.mjs). A hit is earn index 90+, as in the rest of
 // Market. Only small games are judged (Indie in the tags, or $24.99 or less), so a big publisher's sequel
@@ -15,6 +16,7 @@ const CROWD = 60;           // "crowded": at least this many
 const CARDS = 5, MORE = 10;  // niches in a section at first, and per "Show more"
 const TILES = 12;           // one-of-a-kind games at first, and per "Show more"
 const GAMES = 6;            // games on a card before "Show all"
+const NEAR = 8;             // similar games on a card
 const TAG_SHARE = 0.4;      // a niche belongs under a tag when this share of its games carry it
 const HINT = 5;             // fewer judged games than this: a hint, not proof
 const ART = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/";
@@ -44,8 +46,8 @@ export const isSmall = (g) => (g.allTags || []).includes(INDIE) || (g.price != n
 const madeFirst = (a, b) => (b.rev || 0) - (a.rev || 0) || b.reviews - a.reviews;
 
 // Every niche with its judged games (hits first, most made first), and the five groups, best first.
-// d: nicheData(); alone: games.json niches.alone; adultTags: Set of tag ids.
-export function gapData(d, today, alone = {}, rising = [], adultTags = new Set()) {
+// d: nicheData(); alone, near: games.json niches.alone and .near; adultTags: Set of tag ids.
+export function gapData(d, today, alone = {}, rising = [], adultTags = new Set(), near = {}) {
   const ok = (g) => isSmall(g) && !(g.allTags || []).some((t) => adultTags.has(t));
   const judged = (g) => g.earn != null && today - g.day >= MIN_AGE;
   const base = d.base.hit;
@@ -58,6 +60,8 @@ export function gapData(d, today, alone = {}, rising = [], adultTags = new Set()
     }
   }
   for (const g of d.soon) for (const id of g.niche) count(coming, id);
+  const byId = new Map(d.all.map((g) => [g.appid, g]));
+  const similar = (id) => (near[id] || []).map((a) => byId.get(a)).filter((g) => g && judged(g) && ok(g) && !ADULT_NAME.test(alone[g.appid]?.[0] || "")).slice(0, NEAR);
   const rows = [];
   for (const [id, list] of games) {
     const [name, fam, about] = d.listed[id] || [`niche ${id}`, null, ""];
@@ -65,7 +69,7 @@ export function gapData(d, today, alone = {}, rising = [], adultTags = new Set()
     const hits = list.filter((g) => g.earn >= HIT).sort(madeFirst), rest = list.filter((g) => g.earn < HIT).sort(madeFirst);
     rows.push({ key: `n${id}`, id, name: cap(name), about: (about || "").replace(/^general:\s*/i, ""), family: fam, games: [...hits, ...rest], n: list.length, hits: hits.length,
       rate: hits.length / list.length, score: (hits.length + PULL * base) / (list.length + PULL),
-      made: made.get(id) || 0, soon: coming.get(id) || 0, typical: median(list.map((g) => g.rev).filter((x) => x != null)) });
+      near: similar(id), made: made.get(id) || 0, soon: coming.get(id) || 0, typical: median(list.map((g) => g.rev).filter((x) => x != null)) });
   }
   const best = (a, b) => b.score - a.score || a.made - b.made;
   const few = rows.filter((r) => r.n <= FEW && r.hits >= 2 && r.rate >= 0.5).sort(best);
@@ -119,7 +123,9 @@ function card(ctx, u, r, place) {
       h("div.mng-stats", stat(h, usd(r.typical), "a typical one made"), stat(h, num(r.made), "new last year"), stat(h, num(r.soon), "coming soon")),
       r.n < HINT ? h("p.mng-hint", `Only ${r.n} games: a hint, not proof.`) : null),
     h("div", h("div.mng-wall", ...shown.map((g) => h("div.mng-game", cover(ctx, u, g), h("b", { title: g.name }, g.name), h("span", `${usd(g.rev)} · ${month(g.day)}`)))),
-      r.games.length > shown.length ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.all.add(r.key); u.paint(); } }, `Show all ${num(r.games.length)} games`) : null));
+      r.games.length > shown.length ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.all.add(r.key); u.paint(); } }, `Show all ${num(r.games.length)} games`) : null),
+    r.near.length ? h("div.mng-near", h("h4", "Similar games"), h("p", "Close to this, but not counted in the numbers"),
+      h("div.mng-near-row", ...r.near.map((g) => h("div.mng-game", cover(ctx, u, g), h("b", { title: g.name }, g.name), h("span", usd(g.rev)))))) : null);
 }
 
 const tile = (ctx, u, r) => ctx.h("article.mng-tile", cover(ctx, u, r.games[0]), ctx.h("h3", r.name), ctx.h("span", `${r.games[0].name} · ${usd(r.typical)}`));
@@ -131,7 +137,7 @@ export function gapsView(ctx, v, d, files, today, rising, family, paint) {
     const adult = new Set(Object.entries(tags).filter(([, n]) => ADULT_TAGS.includes(n.trim())).map(([t]) => Number(t)));
     const per = new Map();
     for (const g of d.sorted) if (g.reviews >= 1 && today - g.day <= 365) for (const t of g.tags) if (!BROAD.has(t) && !adult.has(t)) per.set(t, (per.get(t) || 0) + 1);
-    v.gaps = { data: gapData(d, today, files.games?.niches?.alone || {}, rising, adult), art: files.games?.art || {}, tag: null, all: new Set(), shown: {},
+    v.gaps = { data: gapData(d, today, files.games?.niches?.alone || {}, rising, adult, files.games?.niches?.near || {}), art: files.games?.art || {}, tag: null, all: new Set(), shown: {},
       tagList: [...per].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([t]) => t) };
   }
   const u = v.gaps;
@@ -197,11 +203,15 @@ export const GAPS_CSS = `
 .mng-game b { font-size: 0.88rem; margin-top: 5px; color: var(--fb-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mng-game > span { color: var(--fb-ink-2); font-size: 0.84rem; }
 .mng-more { margin-top: 12px; }
+.mng-near { grid-column: 1 / -1; border-top: 1px solid var(--fb-line); padding-top: 14px; }
+.mng-near h4 { margin: 0; font-size: 1rem; color: var(--fb-title); }
+.mng-near p { color: var(--fb-ink-2); font-size: 0.85rem; margin: 1px 0 10px; }
+.mng-near-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
 .mng-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 18px 14px; }
 .mng-tile h3 { font-size: 1rem; line-height: 1.25; margin-top: 7px; color: var(--fb-title); }
 .mng-tile > span { color: var(--fb-ink-2); font-size: 0.86rem; }
 @media (max-width: 760px) {
   .mng-card { grid-template-columns: 1fr; padding: 14px; }
-  .mng-wall { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mng-wall, .mng-near-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 `;

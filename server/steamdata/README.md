@@ -308,6 +308,8 @@ price) with the list as a cached prefix. market.py adds each game's niches (`nic
 (src/lib/feedback/market-niches.js), shows them. games.json also gets `niches.alone` (hits that fit no
 niche, with Claude's own name for each) and `art`: the store image address of the games section 7 draws,
 for those not at Steam's plain address. The build asks Steam for it once a month per game (`art.json`).
+`niches.near` lists each niche's similar games (`similar.py`): ones filed elsewhere whose store text has the
+same theme words, such as a forging roguelite under "blacksmith crafting sim". No Claude call.
 
 games.json also has each game's update history (from `app_news`, patch and update posts only):
 `upd90` (in the last 90 days), `updLast` (the day of the newest) and, for games with 5,000+ reviews,
@@ -416,6 +418,6 @@ journalctl -u steamdata -f                            # "app list (full): ... ap
 | Tests | `cd server && python -m pytest steamdata/tests` (with pytest; no network) |
 
 The code: `collector.py` (the lanes and the loop), `steam.py` (Steam's endpoints and replies),
-`pcgw.py` (PCGamingWiki), `engine.py` (engine hints), `market.py` (the Market numbers), `niches.py` (Claude's niches), `cadence.py` (how often), `importids.py` (hand-copied engine lists), `db.py` (the
+`pcgw.py` (PCGamingWiki), `engine.py` (engine hints), `market.py` (the Market numbers), `niches.py` (Claude's niches), `similar.py` (games close to a niche), `cadence.py` (how often), `importids.py` (hand-copied engine lists), `db.py` (the
 schema and writes), `limiter.py`, `net.py` (HTTP), `stats.py`, `config.py`. Settings are in
 `steamdata.env.example`.

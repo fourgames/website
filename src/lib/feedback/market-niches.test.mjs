@@ -161,6 +161,10 @@ test("gap groups: few games that hit, sold but hardly made now, one of a kind, c
   const one = rows.find((r) => r.name === "One");
   assert.deepEqual([one.hits, one.n, one.made], [3, 4, 0]);
   assert.ok(one.games.slice(0, 3).every((g) => g.earn >= 90) && one.games[0].rev >= one.games[1].rev, "hits first, most made first");
+  const big = file.rows.find((r) => r[3] === 6999)[0];
+  const near = gapData(d, TODAY, alone, [], new Set([77]), { 1: [aloneId, big, 999999] }).rows.find((r) => r.name === "One");
+  assert.deepEqual(near.near.map((g) => g.appid), [aloneId], "similar games: judged small ones only");
+  assert.deepEqual([near.hits, near.n], [one.hits, one.n], "similar games never count in the numbers");
   const picked = pickGroups(groups, { tag: 1 });
   assert.deepEqual(picked.few[0], one, "a tag picks niches, it never changes their numbers");
   assert.equal(pickGroups(groups, { tag: 5 }).few.length, 0);

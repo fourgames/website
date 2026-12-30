@@ -53,7 +53,7 @@ from collections import defaultdict
 from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
-from . import cadence, insights, niches as niche_store
+from . import cadence, insights, niches as niche_store, similar
 from .config import DEFAULT_DB_PATH, USER_AGENT
 
 log = logging.getLogger("steamdata.market")
@@ -221,11 +221,17 @@ ART_PER_NICHE = 12       # each niche's best earners, among small games and amon
 ART_PLAIN = "header.jpg"
 
 
-def art_wanted(games: list[Game], per: dict[int, list[int]], alone: dict[int, list], today: int) -> list[int]:
-    """The games section 7 draws: each niche's best earners (small games and all), the hits that fit no
-    niche, and the big hits of its "after a hit" view."""
+def is_small(g: Game) -> bool:
+    """The games section 7 judges, as isSmall() in market-niche-gaps.js."""
+    return INDIE in g.tags or (g.price is not None and g.price <= 2499)
+
+
+def art_wanted(games: list[Game], per: dict[int, list[int]], alone: dict[int, list], today: int,
+               near: dict[str, list[int]] | None = None) -> list[int]:
+    """The games section 7 draws: each niche's best earners (small games and all), its similar games, the
+    hits that fit no niche, and the big hits of its "after a hit" view."""
     by: dict[int, list[Game]] = {}
-    want: dict[int, None] = {}
+    want: dict[int, None] = {a: None for listed in (near or {}).values() for a in listed}
     recent = [g for g in games if g.release_day is not None and not g.coming_soon and today - RECENT_DAYS <= g.release_day <= today]
     for g in sorted(recent, key=lambda g: (-(g.earn if g.earn is not None else -1), -g.reviews)):
         for n in per.get(g.appid) or []:
@@ -233,7 +239,7 @@ def art_wanted(games: list[Game], per: dict[int, list[int]], alone: dict[int, li
         if g.earn is not None and ((g.appid in alone and g.earn >= 90) or (g.earn >= 95 and g.reviews >= 5000)):
             want[g.appid] = None
     for listed in by.values():
-        small = [g for g in listed if INDIE in g.tags or (g.price is not None and g.price <= 2499)]
+        small = [g for g in listed if is_small(g)]
         for g in listed[:ART_PER_NICHE] + small[:ART_PER_NICHE]:
             want[g.appid] = None
     return list(want)
@@ -1291,6 +1297,12 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
     now = int(now if now is not None else started)
     today = cadence.day_number(now)
     os.makedirs(out_dir, exist_ok=True)
+    close: dict[str, list] = {}
+    if niches_path and os.path.exists(niches_path):
+        try:   # before the games are loaded: see similar.py on memory
+            close = similar.for_market(db_path, niches_path)
+        except Exception:  # an extra row on the cards mustn't stop the market files
+            log.exception("similar games failed")
     db = connect(db_path)
     try:
         tag_names = names(db, "tags")
@@ -1323,9 +1335,14 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
         db.close()
     niche_data = niche_store.load_for_market(niches_path)
     measured = fetch_users(os.path.join(out_dir, "steam-users.json"), now) if fetch else {}
+    near: dict[str, list[int]] = {}
+    if niche_data:
+        near = niche_data[1]["near"] = similar.rank(close, {
+            g.appid: g.earn for g in games if g.earn is not None and is_small(g) and not g.coming_soon
+            and g.release_day is not None and today - RECENT_DAYS <= g.release_day <= today})
     art = {}
     if fetch and niche_data:
-        art = fetch_art(os.path.join(out_dir, "art.json"), art_wanted(games, niche_data[0], niche_data[1].get("alone") or {}, today), today)
+        art = fetch_art(os.path.join(out_dir, "art.json"), art_wanted(games, niche_data[0], niche_data[1].get("alone") or {}, today, near), today)
     alerts = find_alerts(games, trend, today)
     fresh = remember_alerts(alerts, os.path.join(out_dir, "alerts-state.json"), now)
     trend["alerts"] = alerts

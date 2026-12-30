@@ -9,7 +9,14 @@
 // doesn't make a niche look good, and adult games are left out. New games a year count every rival with a review.
 
 const HIT = 90, INDIE = 492, SMALL_PRICE = 2499, MIN_AGE = 14;
-const PULL = 10;            // the ranking pulls a niche's hit rate toward Steam's, as if it had this many average games more
+// The chance that a new game in a niche becomes a hit: its hit rate pulled toward its family's as if it had PULL more such
+// games, then a quarter of the way to the average. Tested on 2026-12-30 by looking back 1 and 2 years at what came out the
+// year after: said 13%, got 13% both times; said 17%, got 15 to 17%; said 5%, got 5%. The hit rate alone was far off for
+// small niches (50% became 15%), and growing, money spread or a typical game's money added next to nothing.
+const PULL = 40, FAMILY_PULL = 20, EASE = 0.75;
+// Trust: how far a niche's hit rate was from the year after's, by games judged: [from, level, word, points off].
+const TRUST = [[30, 3, "High", 4], [10, 2, "Medium", 8], [5, 1, "Low", 10], [0, 1, "Low", 17]];
+export const trustOf = (n) => TRUST.find(([from]) => n >= from);
 const FEW = 12;             // "few games": at most this many judged
 const QUIET = 5;            // "hardly anyone makes it": at most this many rivals out in the last year
 const CROWD = 60;           // "crowded": at least this many
@@ -22,16 +29,15 @@ const NEW_HITS = 4;         // of them, at most this many new hits, which come f
 const POINTS = 3;           // things players say, per list
 const TUBERS = 4;           // YouTubers on a card
 const TAG_SHARE = 0.4;      // a niche belongs under a tag when this share of its games carry it
-const HINT = 5;             // fewer judged games than this: a hint, not proof
 const ART = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/";
 const ADULT_TAGS = ["Sexual Content", "Nudity", "NSFW", "Hentai"];
 const ADULT_NAME = /\b(adult|hentai|nsfw|erotic|eroge)\b/i;
 const BROAD = new Set([INDIE, 4182]);   // Indie, Singleplayer: on nearly every game, so no kind of game
 
-// The lists, one at a time: [id, name, what it is]. Growing leads: of the games that came out the year after, 14% were
-// hits (573 of 4,217, looking back 1 and 2 years on 2026-12-30), against 9% in all niches and 6% in crowded ones; "few
-// games" had 17%, but of 66 games only, and 25% one year against 9% the other.
+// The lists, one at a time: [id, name, what it is]. "Best chance" leads because it did best when tested (see PULL); its and
+// Growing's figures are from that test.
 export const GROUPS = [
+  ["chance", "Best chance", "Highest chance that a new game becomes a hit. Looking back, 15% of new games here did, against 9% of all."],
   ["rising", "Growing", "More of them each year, and they still hit. New games here became hits about 1.5 times as often as average."],
   ["few", "Few games, most were hits", "Hardly explored, and it worked. Good for ideas, but few games to go by."],
   ["quiet", "Sold well, hardly made now", `${QUIET} or fewer came out in the last year.`],
@@ -39,17 +45,19 @@ export const GROUPS = [
   ["crowded", "Crowded", "Many games, few hits: hard to stand out."],
   ["all", "No filter", "Every niche with a judged game, best hit rate first."],
 ];
-const BEST = "rising";
+const BEST = "chance";
 // The filters on top of a list: [key, label, [[least or most, text], ...], test(row, value)]. A one-of-a-kind game has no
 // "new last year" (null), so that filter leaves it in.
 export const FILTERS = [
-  ["rate", "Hit rate", [[0.2, "20% or more"], [0.33, "33% or more"], [0.5, "50% or more"]], (r, x) => r.rate >= x],
+  ["chance", "Chance of a hit", [[0.12, "12% or more"], [0.15, "15% or more"], [0.18, "18% or more"]], (r, x) => r.chance >= x],
+  ["trust", "Trust", [[2, "Medium or high"], [3, "High"]], (r, x) => trustOf(r.n)[1] >= x],
   ["typical", "A typical one made", [[10000, "$10k or more"], [50000, "$50k or more"], [100000, "$100k or more"]], (r, x) => (r.typical || 0) >= x],
   ["made", "New last year", [[5, "5 or fewer"], [20, "20 or fewer"], [60, "60 or fewer"]], (r, x) => r.made == null || r.made <= x],
+  ["ai", "Hits that use AI", [[0.001, "At least one"], [0.5, "Half or more"]], (r, x) => r.hits > 0 && r.aiHits / r.hits >= x],
 ];
 export const SORTS = [
-  ["", "Best first"], ["typical", "Most money", (a, b) => (b.typical || 0) - (a.typical || 0)], ["rate", "Highest hit rate", (a, b) => b.rate - a.rate || b.n - a.n],
-  ["made", "Fewest new games", (a, b) => (a.made ?? 0) - (b.made ?? 0)], ["n", "Most games", (a, b) => b.n - a.n],
+  ["", "Best first"], ["typical", "Most money", (a, b) => (b.typical || 0) - (a.typical || 0)], ["chance", "Highest chance", (a, b) => (b.chance || 0) - (a.chance || 0)], ["trust", "Most trusted", (a, b) => b.n - a.n],
+  ["made", "Fewest new games", (a, b) => (a.made ?? 0) - (b.made ?? 0)],
 ];
 export function filterRows(rows, picked = {}, sort = "") {
   const out = rows.filter((r) => FILTERS.every(([key, , , test]) => !picked[key] || test(r, picked[key])));
@@ -110,20 +118,28 @@ export function gapData(d, today, alone = {}, rising = [], adultTags = new Set()
     if (ADULT_NAME.test(name)) continue;
     const hits = list.filter((g) => g.earn >= HIT).sort(madeFirst), rest = list.filter((g) => g.earn < HIT).sort(madeFirst);
     rows.push({ key: `n${id}`, id, name: cap(name), about: (about || "").replace(/^general:\s*/i, ""), family: fam, games: [...hits, ...rest], n: list.length, hits: hits.length,
-      rate: hits.length / list.length, score: (hits.length + PULL * base) / (list.length + PULL), spread: spread(hits),
+      rate: hits.length / list.length, aiHits: hits.filter((g) => g.ai).length, spread: spread(hits),
       ...beside(id, hits), made: made.get(id) || 0, soon: coming.get(id) || 0, next: later ? next.get(id) || [0, 0] : null, typical: median(list.map((g) => g.rev).filter((x) => x != null)) });
   }
-  const best = (a, b) => b.score - a.score || a.made - b.made;
+  const families = new Map();
+  for (const r of rows) { const f = families.get(r.family) || [0, 0]; f[0] += r.n; f[1] += r.hits; families.set(r.family, f); }
+  for (const r of rows) {
+    const [n, hits] = r.family == null ? [r.n, r.hits] : families.get(r.family);
+    const around = (hits - r.hits + FAMILY_PULL * base) / (n - r.n + FAMILY_PULL);   // its family without itself
+    r.chance = base + EASE * ((r.hits + PULL * around) / (r.n + PULL) - base);
+  }
+  const best = (a, b) => b.chance - a.chance || a.made - b.made;
   const few = rows.filter((r) => r.n <= FEW && r.hits >= 2 && r.rate >= 0.5).sort((a, b) => b.spread - a.spread || best(a, b));   // so one breakout doesn't lead
   const seen = new Set(few.map((r) => r.id));
   const quiet = rows.filter((r) => !seen.has(r.id) && r.n >= 5 && r.hits >= 2 && r.rate >= 2 * base && r.made <= QUIET).sort(best);
   const growing = new Set(rising.map((r) => r.id));
   const groups = {
+    chance: rows.filter((r) => r.n >= 5 && r.hits >= 2 && r.chance >= 1.4 * base).sort(best),
     few, quiet,
     alone: d.all.filter((g) => alone[g.appid]?.[1] === 1 && g.earn >= HIT && judged(g) && ok(g) && !ADULT_NAME.test(alone[g.appid][0])).sort(madeFirst)
-      .map((g) => ({ key: `a${g.appid}`, id: null, name: cap(alone[g.appid][0]), about: "", games: [g], n: 1, hits: 1, rate: 1, score: 0, made: null, soon: null, typical: g.rev, alone: true })),
+      .map((g) => ({ key: `a${g.appid}`, id: null, name: cap(alone[g.appid][0]), about: "", games: [g], n: 1, hits: 1, rate: 1, chance: null, aiHits: g.ai ? 1 : 0, made: null, soon: null, typical: g.rev, alone: true })),
     rising: rows.filter((r) => growing.has(r.id) && r.hits >= 2 && r.rate >= 1.2 * base).sort(best),
-    crowded: rows.filter((r) => r.made >= CROWD && r.rate <= 0.8 * base).sort((a, b) => a.score - b.score || b.made - a.made),
+    crowded: rows.filter((r) => r.made >= CROWD && r.rate <= 0.8 * base).sort((a, b) => a.chance - b.chance || b.made - a.made),
   };
   for (const [id, list] of Object.entries(groups)) for (const r of list) r.lists = [...(r.lists || []), id];
   groups.all = rows.sort(best);
@@ -170,15 +186,24 @@ const stat = (h, label, value) => h("div.mng-stat", h("span", label), h("b", val
 // A niche in two lists says so, and the tag goes to it in the other one.
 const also = (ctx, u, r, list) => (r.lists || []).filter((id) => id !== list).map((id) => ctx.h("button.mng-also", { type: "button", onclick: () => u.go(id, r) }, `${list === "all" ? "In" : "Also in"}: ${GROUPS.find(([g]) => g === id)[1]}`));
 
+// The two scores: the chance for a new game against the average, and how far to trust the niche's numbers.
+function scores(ctx, u, r) {
+  const h = ctx.h, [, level, word, off] = trustOf(r.n), top = 0.3, at = (x) => `${Math.min(100, x / top * 100)}%`;
+  return h("div.mng-scores",
+    h("div.mng-score", h("span", "Chance that a new game is a hit"), h("b", percent(r.chance)), h("i.mng-odds", { "aria-hidden": "true" }, h("i", { style: `width:${at(r.chance)}` }), h("u", { style: `left:${at(u.data.base)}` })), h("small", `The average is ${percent(u.data.base)}`)),
+    h("div.mng-score", { title: `With this many games, the share of hits was typically ${off} points off a year later.` }, h("span", "Trust in this"), h("b", word), trustDots(h, level), h("small", `${num(r.n)} ${r.n === 1 ? "game" : "games"} to go by`)));
+}
+const percent = (x) => `${Math.round(x * 100)}%`;
+const trustDots = (h, level) => h("i.mng-trust", { "aria-hidden": "true", class: `is-${level}` }, ...[1, 2, 3].map((x) => h("i", { class: x <= level ? "is-on" : null })));
+
 function card(ctx, u, r, place, list) {
   const h = ctx.h, all = u.all.has(r.key), shown = all ? r.games : r.games.slice(0, GAMES);
   return h("article.mng-card", { id: `mng-${r.key}` },
     h("div.mng-text", h("h3", h("span", `${place}.`), " ", r.name), ...also(ctx, u, r, list), r.about ? h("p", upper(r.about)) : null,
-      h("div.mng-big", h("b", num(r.hits)), h("span", `of ${num(r.n)} games were hits`)), tally(ctx, r),
+      h("div.mng-big", h("b", num(r.hits)), h("span", `of ${num(r.n)} games were hits`)), tally(ctx, r), scores(ctx, u, r),
       h("div.mng-stats", stat(h, "A typical one made", usd(r.typical)), stat(h, r.next ? "New that year" : "New last year", num(r.made)),
         r.next ? stat(h, "Hits the year after", r.next[0] ? `${num(r.next[1])} of ${num(r.next[0])}` : "None came out") : stat(h, "Coming soon", num(r.soon)),
-        stat(h, "Say they use AI", `${num(r.games.filter((g) => g.ai).length)} of ${num(r.games.length)}`)),
-      r.n < HINT ? h("p.mng-hint", `Only ${r.n} games: a hint, not proof.`) : null),
+        stat(h, "Hits that use AI", `${num(r.aiHits)} of ${num(r.hits)}`))),
     h("div", h("h4", "Games in this niche"), h("div.mng-wall", ...shown.map((g) => game(ctx, u, g))),
       r.games.length > shown.length ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.all.add(r.key); u.paint(); } }, `Show all ${num(r.games.length)} games`) : null),
     r.near.length ? similarGames(ctx, u, r) : null, ...more(ctx, u, r));
@@ -200,11 +225,13 @@ function similarGames(ctx, u, r) {
 
 // What players say in at least two of its games (server/steamdata/voices.py): [games read, reviews, loves, complaints, wishes],
 // each point [text, games it came up in, a player's words].
+// How far to trust each part: what players say by how many games it's from; a comparison of a few games never more than medium.
+const trust = (h, level) => h("span.mng-trusted", trustDots(h, level), `${["", "Low", "Medium", "High"][level]} trust`);
 const SAYS = [["\u{1F44D}", "Players love", "is-love"], ["\u{1F44E}", "They complain about", "is-bad"], ["\u{1F4A1}", "They ask for", "is-wish"]];
 const dots = (h, n, of) => h("span.mng-dots", { "aria-hidden": "true" }, ...Array.from({ length: of }, (_, i) => h("i", { class: i < n ? "is-on" : null })));
 function says(ctx, v) {
   const h = ctx.h, [games, reviews, ...lists] = v;
-  return h("div.mng-near", h("h4", "What players often say"), h("p", `From ${num(reviews)} reviews of its ${num(games)} best-known games. One square per game that has it.`),
+  return h("div.mng-near", h("h4", "What players often say", trust(h, games >= 5 && reviews >= 60 ? 3 : games >= 3 ? 2 : 1)), h("p", `From ${num(reviews)} reviews of its ${num(games)} best-known games. One square per game that has it.`),
     h("div.mng-says", ...SAYS.map(([icon, title, cls], i) => lists[i]?.length ? h("div", { class: cls }, h("h5", h("span", { "aria-hidden": "true" }, icon), h("b", title)),
       h("ul", ...lists[i].slice(0, POINTS).map(([text, n, quote]) => h("li", { title: quote ? `“${quote}”` : null }, h("span", upper(text)), h("small", `${num(n)} of ${num(games)} games`), dots(h, n, games))))) : null)));
 }
@@ -222,10 +249,10 @@ function versus(ctx, u, r, title, sub, [hits, others, rows]) {
     examples?.length ? h("div.mng-shots", ...examples.map(picture)) : null, h("b", upper(what)),
     meter(h, a / hits, `${num(a)} of ${num(hits)} hits`, "is-hit"), meter(h, b / others, `${num(b)} of ${num(others)} other games`))))) : null;
   const more = ([, a, b]) => a / hits > b / others;
-  return h("div.mng-near", h("h4", title), h("p", sub), h("div.mng-sides", side("More common in hits", "is-love", rows.filter(more)), side("More common in the rest", "", rows.filter((x) => !more(x)))));
+  return h("div.mng-near", h("h4", title, trust(h, hits + others >= 20 ? 2 : 1)), h("p", sub), h("div.mng-sides", side("More common in hits", "is-love", rows.filter(more)), side("More common in the rest", "", rows.filter((x) => !more(x)))));
 }
 const updates = (ctx, [hits, others, a, b]) => { const h = ctx.h, top = Math.max(a, b, 1), n = (x) => `${num(x)} ${x === 1 ? "update" : "updates"}`;
-  return h("div.mng-near", h("h4", "Updates in the first 90 days"), h("p", "A hit also gives a reason to keep updating."),
+  return h("div.mng-near", h("h4", "Updates in the first 90 days", trust(h, hits + others >= 20 ? 2 : 1)), h("p", "A hit also gives a reason to keep updating."),
     h("div.mng-updates", meter(h, a / top, `A typical hit: ${n(a)}`, "is-hit"), meter(h, b / top, `A typical other game: ${n(b)}`))); };
 
 // What "More about this niche" opens, in order; each gives null when the niche has none.
@@ -282,6 +309,7 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
   };
   return h("div.mng",
     h("p.mng-legend", h("span.mng-hit", "Hit"), " earned more than 90% of paid games released around the same time. ", h("span.mng-hit.is-plain", "New"), " came out in the last year. ", h("span.mng-hit.is-ai", "AI"), " says on its store page that it uses AI-generated content. A green frame: a new similar game that did as well as the niche's own hits."),
+    h("p.mng-legend", h("b", "Chance of a hit"), " was tested on the past two years: where it said about 13%, 13% became hits. ", h("b", "Trust"), " is how many games the numbers come from: under 10 is low, 30 or more is high."),
     h("div.mng-filters",
       h("span.mng-flabel", "Preset"),
       h("div.mng-span",
@@ -363,6 +391,21 @@ export const GAPS_CSS = `
 .mng-video:hover > i { background: #e11d1d; }
 .mng .mng-tuber-name { font-size: 0.95rem; font-weight: 700; color: var(--fb-title); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mng .mng-tuber-name:hover { text-decoration: underline; }
+.mng-scores { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 0; }
+.mng-score { display: flex; flex-direction: column; background: var(--fb-hover); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.mng-score > span { color: var(--fb-ink-2); font-size: 0.82rem; line-height: 1.25; flex: 1; }
+.mng-score > b { font-size: 1.6rem; line-height: 1.25; color: var(--fb-title); }
+.mng-score small { color: var(--fb-ink-2); font-size: 0.8rem; margin-top: 5px; }
+.mng-odds { position: relative; display: block; height: 9px; border-radius: 5px; background: var(--fb-line); }
+.mng-odds > i { display: block; height: 100%; border-radius: 5px; background: var(--mng-hit); }
+.mng-odds > u { position: absolute; top: -3px; width: 2px; height: 15px; background: var(--fb-title); }
+.mng-trust { --t: var(--fb-negative); display: inline-grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.mng-trust.is-2 { --t: var(--fb-warning); }
+.mng-trust.is-3 { --t: var(--mng-hit); }
+.mng-trust > i { height: 9px; border-radius: 3px; background: var(--fb-line); }
+.mng-trust > i.is-on { background: var(--t); }
+.mng-trusted { display: inline-flex; align-items: center; gap: 7px; margin-left: 11px; font-family: inherit; font-size: 0.8rem; font-weight: 500; color: var(--fb-ink-2); }
+.mng-trusted .mng-trust { width: 42px; }
 .mng-stat { display: flex; flex-direction: column; }
 .mng-stat b { font-size: 1.4rem; line-height: 1.2; color: var(--fb-title); }
 .mng-stat span { color: var(--fb-ink-2); font-size: 0.85rem; }

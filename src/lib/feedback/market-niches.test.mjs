@@ -209,12 +209,25 @@ test("looking back: only games out by then, and what came out the year after", a
 
 test("filters narrow a list and can be combined; a sort never drops a niche", async () => {
   const { filterRows } = await import("./market-niche-gaps.js");
-  const rows = [{ key: "a", rate: 0.6, typical: 5000, made: 2, n: 5 }, { key: "b", rate: 0.3, typical: 90000, made: 30, n: 50 }, { key: "c", rate: 1, typical: 60000, made: null, n: 1 }];
+  const rows = [{ key: "a", chance: 0.2, hits: 3, aiHits: 0, typical: 5000, made: 2, n: 5 }, { key: "b", chance: 0.1, hits: 15, aiHits: 9, typical: 90000, made: 30, n: 50 }, { key: "c", chance: 0.3, hits: 1, aiHits: 1, typical: 60000, made: null, n: 1 }];
   const keys = (...x) => filterRows(rows, ...x).map((r) => r.key).join("");
   assert.equal(keys(), "abc");
-  assert.equal(keys({ rate: 0.5 }), "ac");
+  assert.equal(keys({ chance: 0.15 }), "ac");
   assert.equal(keys({ typical: 50000, made: 5 }), "c", "a one-of-a-kind game has no count of new games");
   assert.equal(keys({}, "typical"), "bca");
-  assert.equal(keys({}, "n"), "bac");
+  assert.equal(keys({}, "trust"), "bac");
+  assert.equal(keys({ trust: 3 }), "b", "30 or more games is high trust");
+  assert.equal(keys({ ai: 0.5 }), "bc", "by the share of hits, not of games");
   assert.equal(rows.map((r) => r.key).join(""), "abc", "the list itself keeps its order");
+});
+
+test("the chance of a hit is pulled hard toward the family and the average; few games never look certain", async () => {
+  const { gapData, trustOf } = await import("./market-niche-gaps.js");
+  const today = 20000, g = (appid, niche, earn) => ({ appid, name: `g${appid}`, day: today - 100, niche: [niche], earn, rev: 1000, reviews: 50, price: 999, tags: [], allTags: [] });
+  const games = [g(1, 1, 95), g(2, 1, 95), ...Array.from({ length: 60 }, (_, i) => g(10 + i, 2, i < 30 ? 95 : 10)), ...Array.from({ length: 60 }, (_, i) => g(100 + i, 3, 10))];
+  const d = { base: { hit: 0.1 }, sorted: games, soon: [], all: games, listed: { 1: ["small", 1, ""], 2: ["proven", 2, ""], 3: ["dead", 3, ""] } };
+  const by = Object.fromEntries(gapData(d, today).rows.map((r) => [r.id, r]));
+  assert.ok(by[1].rate === 1 && by[1].chance > 0.1 && by[1].chance < 0.2, "2 of 2 is a hint");
+  assert.ok(by[2].chance > by[1].chance && by[3].chance < 0.1);
+  assert.deepEqual([2, 5, 10, 30].map((n) => trustOf(n)[2]), ["Low", "Low", "Medium", "High"]);
 });

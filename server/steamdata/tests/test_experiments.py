@@ -8,7 +8,7 @@ from steamdata import experiments as X, niches
 def test_compare_keeps_only_clear_differences():
     hits, others = {1, 2, 3, 4}, {5, 6, 7, 8}
     rows = {"co-op": {1, 2, 3, 5}, "same": {1, 2, 5, 6}, "one": {1}, "story": {5, 6, 7}}
-    assert X.compare(rows, hits, others) == [["co-op", 3, 1], ["story", 0, 3]]
+    assert X.compare(rows, hits, others) == [["co-op", 3, 1, [1, 2, 3]], ["story", 0, 3, [5, 6, 7]]]
     assert X.result(rows, {1, 2}, others) == [2, 4, []]     # too few hits to compare
 
 
@@ -41,7 +41,8 @@ def test_run_never_tells_claude_which_are_hits(tmp_path):
         niches.read_games_by_id = texts
     assert "hit" not in json.dumps(asked) and asked["look"][1]["source"]["url"].endswith("ss.600x338.jpg")
     got = X.for_market(str(tmp_path / "n.db"))
-    assert got == {"look": {"10": [3, 3, [["pixel art", 3, 0], ["anime", 0, 3]]]}, "pitch": {}}
+    shot = lambda *ids: [[a, f"steam/apps/{a}/ss.600x338.jpg"] for a in ids]
+    assert got == {"look": {"10": [3, 3, [["pixel art", 3, 0, shot(1, 2, 3)], ["anime", 0, 3, shot(4, 5, 6)]]]}, "pitch": {}}
 
 
 def test_after_launch_counts_the_first_90_days():

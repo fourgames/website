@@ -35,13 +35,14 @@ MOST_EACH = 12                      # of each looked at, most reviewed first
 SHOTS = 2                           # screenshots per game
 GAP_SHARE = 0.2                     # a difference in share smaller than this isn't shown
 SHOWN = 3
+PICTURES = 3                        # games kept as examples of each difference
 STYLES = ("pixel art", "hand-drawn 2D", "clean cartoon 2D", "anime", "low-poly 3D", "stylized 3D", "realistic 3D", "voxel 3D",
           "retro PS1-style 3D", "minimalist", "live action or photos", "mostly text and menus")
 MOODS = ("bright and cheerful", "dark and gloomy", "neither")
 
 TABLE = """CREATE TABLE IF NOT EXISTS experiments (
     niche INTEGER NOT NULL, kind TEXT NOT NULL, at INTEGER NOT NULL,
-    result TEXT NOT NULL,       -- JSON [hits compared, others compared, [[what, hits with it, others with it], ...]]
+    result TEXT NOT NULL,       -- JSON [hits compared, others compared, [[what, hits with it, others with it, examples], ...]]
     PRIMARY KEY (niche, kind)
 )"""
 
@@ -59,13 +60,14 @@ PITCH_SCHEMA = N.obj_schema({"promise": N.S, "games": {"type": "array", "items":
 
 
 def compare(rows: dict[str, set[int]], hits: set[int], others: set[int]) -> list[list]:
-    """[[what, hits with it, others with it]] where the shares differ most: SHOWN that hits have more, SHOWN fewer."""
+    """[[what, hits with it, others with it, example games]] where the shares differ most: SHOWN that hits have more,
+    SHOWN fewer. The examples come from the side that has it more."""
     out = []
     for what, games in rows.items():
         h, o = len(games & hits), len(games & others)
         diff = h / len(hits) - o / len(others)
         if abs(diff) >= GAP_SHARE and max(h, o) >= 2:
-            out.append((diff, [what, h, o]))
+            out.append((diff, [what, h, o, sorted(games & (hits if diff > 0 else others))[:PICTURES]]))
     out.sort(key=lambda r: -r[0])
     return [r for d, r in out if d > 0][:SHOWN] + [r for d, r in reversed(out) if d < 0][:SHOWN]
 
@@ -112,7 +114,10 @@ def look(store: N.Niches, http: Http, hits: list[int], others: list[int], rng: r
             for label in (g.get("style"), g.get("mood")):
                 if label and label != "neither":
                     rows.setdefault(label, set()).add(games[g["i"]])
-    return result(rows, set(hits) & set(games), set(others) & set(games))
+    got = result(rows, set(hits) & set(games), set(others) & set(games))
+    for row in got[2]:              # with the screenshot Claude judged, as the page shows it
+        row[3] = [[a, shots[a][0][len(IMAGES):]] for a in row[3]]
+    return got
 
 
 def pitch(store: N.Niches, name: str, texts: dict[int, dict], hits: list[int], others: list[int], rng: random.Random) -> list:
@@ -145,7 +150,7 @@ def run(store: N.Niches, steam_db: str, market_file: str, limit: int, only: int 
     http, before, read, failed = http or Http(USER_AGENT), store.spent(), 0, 0
     for _, niche, hits, others in todo[:limit]:
         for kind in ("look", "pitch"):
-            if (niche, kind) in done:
+            if only is None and (niche, kind) in done:
                 continue
             stop = store.stop_reason(*guard())
             if stop or failed >= 3:
@@ -168,7 +173,8 @@ def run(store: N.Niches, steam_db: str, market_file: str, limit: int, only: int 
 
 
 def for_market(path: str) -> dict[str, dict[str, list]]:
-    """{"look"|"pitch": {niche: [hits, others, [[what, hits with it, others with it], ...]]}} where something differed."""
+    """{"look"|"pitch": {niche: [hits, others, [[what, hits with it, others with it, examples], ...]]}} where something
+    differed. An example is an app id, or [app id, screenshot] for the look."""
     out: dict[str, dict[str, list]] = {"look": {}, "pitch": {}}
     if not path or not os.path.exists(path):
         return out

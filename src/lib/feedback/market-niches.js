@@ -67,6 +67,7 @@ function unpack(file, upcoming = false) {
   return file.rows.map((r) => ({
     appid: r[c.appid], name: r[c.name], day: r[c.day], niche: c.niche == null ? null : r[c.niche] || null,
     tags: (r[c.tags] || []).slice(0, 5), allTags: r[c.tags] || [],
+    ai: !!((r[c.flags] || 0) & (file.flags?.ai || 0)),   // its store page says it uses AI-generated content
     free: upcoming ? false : !!((r[c.flags] || 0) & FREE),
     earn: upcoming ? null : r[c.earn] ?? null, rev: upcoming ? null : r[c.rev] ?? null,
     reviews: upcoming ? 0 : r[c.reviews] || 0,

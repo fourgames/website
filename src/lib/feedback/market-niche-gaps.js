@@ -20,7 +20,7 @@ const NEAR = 8;             // similar games on a card
 const NEW = 365;            // days a game counts as new
 const NEW_HITS = 4;         // of them, at most this many new hits, which come first
 const POINTS = 3;           // things players say, per list
-const TUBERS = 5;           // YouTubers on a card
+const TUBERS = 4;           // YouTubers on a card
 const TAG_SHARE = 0.4;      // a niche belongs under a tag when this share of its games carry it
 const HINT = 5;             // fewer judged games than this: a hint, not proof
 const ART = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/";
@@ -141,15 +141,22 @@ export function pickGroups(groups, { tag = null, family = null } = {}) {
 
 // fresh: a new hit next to the niche (r.fresh), which gets a frame.
 function cover(ctx, u, g, fresh = false) {
-  const h = ctx.h, hit = g.earn >= HIT, isNew = u.today - g.day <= NEW;
+  const h = ctx.h, hit = g.earn >= HIT;
   const img = h("img", { src: `${ART}${g.appid}/${u.art[g.appid] || "header.jpg"}`, alt: "", loading: "lazy", decoding: "async" });
   const box = h("a.mng-cover", { class: fresh ? "is-hit is-new" : hit ? "is-hit" : "is-miss", title: `${g.name}: ${usd(g.rev)}${hit ? ", a hit" : ""}`,
     href: storeUrl(g.appid), target: "_blank", rel: "noopener", "aria-label": `${g.name} on Steam` },
-  h("span.mng-cover-name", g.name), img, hit ? h("span.mng-hit", isNew ? "New hit" : "Hit") : isNew ? h("span.mng-hit.is-plain", "New") : null);
+  h("span.mng-cover-name", { "aria-hidden": "true" }, g.name), img);
   img.addEventListener("load", () => box.classList.add("has-art"));   // the name only shows when there's no art
   img.addEventListener("error", () => img.remove());
   return box;
 }
+
+// A game reads in order when selected and read aloud: its name, then "Hit", then the money. The tag only sits on the picture.
+const badge = (ctx, u, g) => { const isNew = u.today - g.day <= NEW; return g.earn >= HIT ? ctx.h("span.mng-hit", isNew ? "New hit" : "Hit") : isNew ? ctx.h("span.mng-hit.is-plain", "New") : null; };
+const aiTag = (ctx, g) => g.ai ? ctx.h("span.mng-hit.is-ai", { title: "Its store page says it uses AI-generated content" }, "AI") : null;
+const game = (ctx, u, g, kind = null) => ctx.h("div.mng-game", cover(ctx, u, g, kind != null), ctx.h("b", { title: g.name }, g.name), badge(ctx, u, g), aiTag(ctx, g),
+  ctx.h("span", `${usd(g.rev)}, ${month(g.day)}`), kind ? ctx.h("span.mng-kind", kind) : null);
+const upper = (x) => x.charAt(0).toUpperCase() + x.slice(1);
 
 // One mark per game, filled for a hit; a bar once there are too many to count at a glance.
 function tally(ctx, r) {
@@ -158,7 +165,7 @@ function tally(ctx, r) {
   return h("span.mng-dots", { role: "img", "aria-label": label }, ...Array.from({ length: r.n }, (_, i) => h("i", { class: i < r.hits ? "is-on" : null })));
 }
 
-const stat = (h, value, label) => h("div.mng-stat", h("b", value), h("span", label));
+const stat = (h, label, value) => h("div.mng-stat", h("span", label), h("b", value));
 
 // A niche in two lists says so, and the tag goes to it in the other one.
 const also = (ctx, u, r, list) => (r.lists || []).filter((id) => id !== list).map((id) => ctx.h("button.mng-also", { type: "button", onclick: () => u.go(id, r) }, `${list === "all" ? "In" : "Also in"}: ${GROUPS.find(([g]) => g === id)[1]}`));
@@ -166,11 +173,13 @@ const also = (ctx, u, r, list) => (r.lists || []).filter((id) => id !== list).ma
 function card(ctx, u, r, place, list) {
   const h = ctx.h, all = u.all.has(r.key), shown = all ? r.games : r.games.slice(0, GAMES);
   return h("article.mng-card", { id: `mng-${r.key}` },
-    h("div.mng-text", h("h3", h("span", `${place}.`), " ", r.name), ...also(ctx, u, r, list), r.about ? h("p", r.about) : null,
+    h("div.mng-text", h("h3", h("span", `${place}.`), " ", r.name), ...also(ctx, u, r, list), r.about ? h("p", upper(r.about)) : null,
       h("div.mng-big", h("b", num(r.hits)), h("span", `of ${num(r.n)} games were hits`)), tally(ctx, r),
-      h("div.mng-stats", stat(h, usd(r.typical), "a typical one made"), stat(h, num(r.made), r.next ? "new that year" : "new last year"), r.next ? stat(h, num(r.next[0]), `the year after, ${num(r.next[1])} ${r.next[1] === 1 ? "hit" : "hits"}`) : stat(h, num(r.soon), "coming soon")),
+      h("div.mng-stats", stat(h, "A typical one made", usd(r.typical)), stat(h, r.next ? "New that year" : "New last year", num(r.made)),
+        r.next ? stat(h, "Hits the year after", r.next[0] ? `${num(r.next[1])} of ${num(r.next[0])}` : "None came out") : stat(h, "Coming soon", num(r.soon)),
+        stat(h, "Say they use AI", `${num(r.games.filter((g) => g.ai).length)} of ${num(r.games.length)}`)),
       r.n < HINT ? h("p.mng-hint", `Only ${r.n} games: a hint, not proof.`) : null),
-    h("div", h("div.mng-wall", ...shown.map((g) => h("div.mng-game", cover(ctx, u, g), h("b", { title: g.name }, g.name), h("span", `${usd(g.rev)} · ${month(g.day)}`)))),
+    h("div", h("h4", "Games in this niche"), h("div.mng-wall", ...shown.map((g) => game(ctx, u, g))),
       r.games.length > shown.length ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.all.add(r.key); u.paint(); } }, `Show all ${num(r.games.length)} games`) : null),
     r.near.length ? similarGames(ctx, u, r) : null, ...more(ctx, u, r));
 }
@@ -186,47 +195,59 @@ function more(ctx, u, r) {
 function similarGames(ctx, u, r) {
   const h = ctx.h;
   return h("div.mng-near", h("h4", { title: "Close to this, but not counted in the numbers above" }, "Similar games"),
-    h("div.mng-near-row", ...r.near.map((g) => { const kind = r.fresh[g.appid]; return h("div.mng-game", cover(ctx, u, g, kind != null), h("b", { title: g.name }, g.name),
-      h("span", `${usd(g.rev)} · ${month(g.day)}`), kind ? h("span.mng-kind", kind) : null); })));
+    h("div.mng-near-row", ...r.near.map((g) => game(ctx, u, g, r.fresh[g.appid]))));
 }
 
 // What players say in at least two of its games (server/steamdata/voices.py): [games read, reviews, loves, complaints, wishes],
 // each point [text, games it came up in, a player's words].
-const SAYS = [["Players love", "is-love"], ["They complain about", "is-bad"], ["They ask for", "is-wish"]];
+const SAYS = [["\u{1F44D}", "Players love", "is-love"], ["\u{1F44E}", "They complain about", "is-bad"], ["\u{1F4A1}", "They ask for", "is-wish"]];
+const dots = (h, n, of) => h("span.mng-dots", { "aria-hidden": "true" }, ...Array.from({ length: of }, (_, i) => h("i", { class: i < n ? "is-on" : null })));
 function says(ctx, v) {
   const h = ctx.h, [games, reviews, ...lists] = v;
-  return h("div.mng-near", h("h4", "What players often say"), h("p", `From ${num(reviews)} reviews of its ${num(games)} best-known games`),
-    h("div.mng-says", ...SAYS.map(([title, cls], i) => lists[i]?.length ? h("div", { class: cls }, h("h5", title),
-      h("ul", ...lists[i].slice(0, POINTS).map(([text, n, quote]) => h("li", { title: quote ? `“${quote}”` : null }, h("span", text.charAt(0).toUpperCase() + text.slice(1)), h("small", `${num(n)} of ${num(games)} games`))))) : null)));
+  return h("div.mng-near", h("h4", "What players often say"), h("p", `From ${num(reviews)} reviews of its ${num(games)} best-known games. One square per game that has it.`),
+    h("div.mng-says", ...SAYS.map(([icon, title, cls], i) => lists[i]?.length ? h("div", { class: cls }, h("h5", h("span", { "aria-hidden": "true" }, icon), h("b", title)),
+      h("ul", ...lists[i].slice(0, POINTS).map(([text, n, quote]) => h("li", { title: quote ? `“${quote}”` : null }, h("span", upper(text)), h("small", `${num(n)} of ${num(games)} games`), dots(h, n, games))))) : null)));
 }
 
-// Experiments (server/steamdata/experiments.py): the niche's hits against its other games. look and pitch:
-// [hits, others, [[what, hits with it, others with it], ...]]; updates: [hits, others, typical updates: hits, others].
-function versus(ctx, title, sub, [hits, others, rows]) {
-  const h = ctx.h, bar = (n, of, cls) => h("span.mng-vs", { class: cls }, h("span.mng-vs-bar", h("span", { style: `width:${n / of * 100}%` })), h("small", `${num(n)} of ${num(of)}`));
-  return h("div.mng-near", h("h4", title), h("p", sub),
-    h("table.mng-vs-table", h("thead", h("tr", h("th", ""), h("th", "Hits"), h("th", "Other games"))),
-      h("tbody", ...rows.map(([what, a, b]) => h("tr", h("th", { scope: "row" }, what.charAt(0).toUpperCase() + what.slice(1)), h("td", bar(a, hits, "is-hit")), h("td", bar(b, others)))))));
+// Experiments (server/steamdata/experiments.py): the niche's hits against its other games. look and pitch: [hits, others,
+// [[what, hits with it, others with it, examples], ...]], an example being an app id or [app id, screenshot]; updates:
+// [hits, others, typical updates: hits, others].
+const meter = (h, share, text, cls) => h("div.mng-meter", { class: cls }, h("span", text), h("i", { "aria-hidden": "true" }, h("i", { style: `width:${Math.min(100, share * 100)}%` })));
+function versus(ctx, u, r, title, sub, [hits, others, rows]) {
+  const h = ctx.h, byId = new Map(r.games.map((g) => [g.appid, g]));
+  const picture = (x) => { const [id, shot] = Array.isArray(x) ? x : [x], g = byId.get(id);
+    return g || shot ? h("a", { href: storeUrl(id), target: "_blank", rel: "noopener", title: g?.name || null, "aria-label": g ? `${g.name} on Steam` : "On Steam" },
+      h("img", { src: shot ? SHOTS + shot : `${ART}${id}/${u.art[id] || "header.jpg"}`, alt: "", loading: "lazy", decoding: "async", onerror: (e) => e.currentTarget.parentNode.remove() })) : null; };
+  const side = (label, cls, list) => list.length ? h("div", { class: cls }, h("h5", h("b", label)), h("div.mng-diffs", ...list.map(([what, a, b, examples]) => h("div.mng-diff",
+    examples?.length ? h("div.mng-shots", ...examples.map(picture)) : null, h("b", upper(what)),
+    meter(h, a / hits, `${num(a)} of ${num(hits)} hits`, "is-hit"), meter(h, b / others, `${num(b)} of ${num(others)} other games`))))) : null;
+  const more = ([, a, b]) => a / hits > b / others;
+  return h("div.mng-near", h("h4", title), h("p", sub), h("div.mng-sides", side("More common in hits", "is-love", rows.filter(more)), side("More common in the rest", "", rows.filter((x) => !more(x)))));
 }
-const updates = (ctx, [hits, others, a, b]) => ctx.h("div.mng-near", ctx.h("h4", "Updates after launch"), ctx.h("p", "Typical number in the first 90 days. A hit also gives a reason to keep updating."),
-  ctx.h("div.mng-stats", stat(ctx.h, num(a), `the ${num(hits)} hits`), stat(ctx.h, num(b), `the ${num(others)} other games`)));
+const updates = (ctx, [hits, others, a, b]) => { const h = ctx.h, top = Math.max(a, b, 1), n = (x) => `${num(x)} ${x === 1 ? "update" : "updates"}`;
+  return h("div.mng-near", h("h4", "Updates in the first 90 days"), h("p", "A hit also gives a reason to keep updating."),
+    h("div.mng-updates", meter(h, a / top, `A typical hit: ${n(a)}`, "is-hit"), meter(h, b / top, `A typical other game: ${n(b)}`))); };
 
 // What "More about this niche" opens, in order; each gives null when the niche has none.
 const EXTRAS = [
   (ctx, u, r) => u.voices[r.id] && says(ctx, u.voices[r.id]),
-  (ctx, u, r) => u.tests.look?.[r.id] && versus(ctx, "Art style", "From their screenshots", u.tests.look[r.id]),
-  (ctx, u, r) => u.tests.pitch?.[r.id] && versus(ctx, "What the store page promises", "Where hits and the other games differ most", u.tests.pitch[r.id]),
+  (ctx, u, r) => u.tests.look?.[r.id] && versus(ctx, u, r, "Art style", "Judged from their screenshots", u.tests.look[r.id]),
+  (ctx, u, r) => u.tests.pitch?.[r.id] && versus(ctx, u, r, "What the store page promises", "Where hits and the other games differ most", u.tests.pitch[r.id]),
   (ctx, u, r) => u.tests.updates?.[r.id] && updates(ctx, u.tests.updates[r.id]),
   (ctx, u, r) => u.creators[r.id]?.length && tubers(ctx, u.creators[r.id]),
 ];
 
-// YouTubers with videos of its games, those who covered most of them first: [channel, name, subscribers, games, views].
+// YouTubers with videos of its games, those who covered most of them first: [channel, name, subscribers, games, views,
+// their most watched video of them].
 const compact = (n) => n == null ? "–" : new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
-const tubers = (ctx, list) => ctx.h("div.mng-near", ctx.h("h4", "YouTubers who played these"),
-  ctx.h("div.mng-tubers", ...list.slice(0, TUBERS).map(([id, name, subs, games, views]) => ctx.h("a", { href: `https://www.youtube.com/channel/${id}`, target: "_blank", rel: "noopener" },
-    ctx.h("b", name), ctx.h("span", `${compact(subs)} subscribers`), ctx.h("span", `${num(games)} ${games === 1 ? "game" : "games"}, ${compact(views)} views`)))));
+const tubers = (ctx, list) => { const h = ctx.h, out = { target: "_blank", rel: "noopener" };
+  return h("div.mng-near", h("h4", "YouTubers who played these"), h("div.mng-tubers", ...list.slice(0, TUBERS).map(([id, name, subs, games, views, video]) => h("div.mng-tuber",
+    video ? h("a.mng-video", { ...out, href: `https://www.youtube.com/watch?v=${video}`, title: "Their most watched video of these games", "aria-label": `${name}: most watched video of these games` },
+      h("img", { src: `https://i.ytimg.com/vi/${video}/mqdefault.jpg`, alt: "", loading: "lazy", decoding: "async" }), h("i", { "aria-hidden": "true" })) : null,
+    h("a.mng-tuber-name", { ...out, href: `https://www.youtube.com/channel/${id}` }, name),
+    subs == null ? null : h("span", `${compact(subs)} subscribers`), h("span", `${compact(views)} views on ${num(games)} ${games === 1 ? "game" : "games"}`))))); };
 
-const tile = (ctx, u, r) => ctx.h("article.mng-tile", cover(ctx, u, r.games[0]), ctx.h("h3", r.name), ctx.h("span", `${r.games[0].name} · ${usd(r.typical)}`));
+const tile = (ctx, u, r) => ctx.h("article.mng-tile", cover(ctx, u, r.games[0]), ctx.h("h3", r.name), badge(ctx, u, r.games[0]), aiTag(ctx, r.games[0]), ctx.h("span", `${r.games[0].name}, ${usd(r.typical)}`));
 
 // v: market-niches.js's kept state; family: the family filter ({ id, name, clear }) from a Discord link, or null.
 // past(day): [nicheData, growing niches] as of an earlier day, for looking back.
@@ -246,21 +267,21 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
   u.today = today;
   const groups = pickGroups(u.data.groups, { tag: u.tag, family: family?.id ?? null });
   const list = groups[v.list] ? v.list : BEST, tiles = list === "alone", picked = v.picked ||= {};
-  const rows = filterRows(groups[list], picked, v.sort), shown = u.shown[list] || (tiles ? TILES : CARDS), step = tiles ? TILES : MORE;
-  const active = u.tag || v.sort || Object.values(picked).some(Boolean);
+  const rows = filterRows(groups[list], picked, v.gapSort), shown = u.shown[list] || (tiles ? TILES : CARDS), step = tiles ? TILES : MORE;
+  const active = u.tag || v.gapSort || Object.values(picked).some(Boolean);
   const select = (label, value, options, onpick) => { const id = `mng-f-${label.replace(/\W+/g, "")}`; return [h("label.mng-flabel", { for: id }, label),
     h("select.mm-select", { id, onchange: (e) => { u.shown = {}; onpick(e.target.value); paint(); } }, ...options.map(([x, text]) => h("option", { value: String(x), selected: String(x) === String(value ?? "") || null }, text)))]; };
   u.go = (id, r) => {
     v.list = id;
     if (r) {   // the filters it passed here may be on: it's in both, so they stay
-      const at = filterRows(groups[id], picked, v.sort).findIndex((x) => x.key === r.key);
+      const at = filterRows(groups[id], picked, v.gapSort).findIndex((x) => x.key === r.key);
       u.shown[id] = Math.max(u.shown[id] || CARDS, at + 1);
     }
     paint();
     if (r) document.getElementById(`mng-${r.key}`)?.scrollIntoView({ block: "start" });
   };
   return h("div.mng",
-    h("p.mng-legend", h("span.mng-hit", "Hit"), " earned more than 90% of paid games released around the same time. ", h("span.mng-hit.is-plain", "New"), " came out in the last year. A green frame: a new similar game that did as well as the niche's own hits."),
+    h("p.mng-legend", h("span.mng-hit", "Hit"), " earned more than 90% of paid games released around the same time. ", h("span.mng-hit.is-plain", "New"), " came out in the last year. ", h("span.mng-hit.is-ai", "AI"), " says on its store page that it uses AI-generated content. A green frame: a new similar game that did as well as the niche's own hits."),
     h("div.mng-filters",
       h("span.mng-flabel", "Preset"),
       h("div.mng-span",
@@ -271,10 +292,10 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
         : select("Steam tag", u.tag, [["", "Any"], ...u.tagList.map((t) => [t, (tags[t] || `tag ${t}`).trim()])], (x) => { u.tag = Number(x) || null; })),
       ...select("As it looked", ago, [[0, "Now"], [1, "1 year ago"], [2, "2 years ago"]], (x) => { v.ago = Number(x); }),
       ...FILTERS.flatMap(([key, label, options]) => select(label, picked[key], [["", "Any"], ...options], (x) => { picked[key] = Number(x) || null; })),
-      ...select("Sort", v.sort, SORTS, (x) => { v.sort = x; })),
+      ...select("Sort", v.gapSort, SORTS, (x) => { v.gapSort = x; })),
     ago ? h("p.mng-past", h("b", `The niches on ${dayName(today)}.`), ` Only games out by then, from ${month(now - 3 * 365)} on, with what they have made up to now.`) : null,
     h("p.mng-count", h("b", num(rows.length)), tiles ? (rows.length === 1 ? " game" : " games") : rows.length === 1 ? " niche" : " niches",
-      active ? h("button.mm-btn", { type: "button", onclick: () => { v.picked = {}; v.sort = ""; u.tag = null; u.shown = {}; paint(); } }, "Clear filters") : null),
+      active ? h("button.mm-btn", { type: "button", onclick: () => { v.picked = {}; v.gapSort = ""; u.tag = null; u.shown = {}; paint(); } }, "Clear filters") : null),
     h("section.mng-section",
       !rows.length ? h("p.mm-note", "No niche fits these filters.")
         : tiles ? h("div.mng-tiles", ...rows.slice(0, shown).map((r) => tile(ctx, u, r))) : h("div", ...rows.slice(0, shown).map((r, i) => card(ctx, u, r, i + 1, list))),
@@ -295,7 +316,11 @@ export const GAPS_CSS = `
 .mng-cover.is-miss img { filter: grayscale(1); opacity: 0.45; }
 .mng-cover-name { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 6px; font-size: 0.78rem; line-height: 1.2; color: var(--fb-ink-2); overflow: hidden; }
 .mng-cover.has-art .mng-cover-name { visibility: hidden; }
-.mng-cover .mng-hit { position: absolute; left: 7px; top: 7px; }
+.mng-game, .mng-tile { position: relative; }
+.mng-game > .mng-hit, .mng-tile > .mng-hit { position: absolute; left: 7px; top: 7px; pointer-events: none; }
+.mng-game > .mng-hit.is-ai, .mng-tile > .mng-hit.is-ai { left: auto; right: 7px; }
+.mng-hit.is-ai { background: #6d4fd8; color: #fff; }
+.mng .mm-btn, .mng select, .mng-cover-name, .mng h5 > span { user-select: none; -webkit-user-select: none; }
 .mng-hit.is-plain { background: var(--fb-ink-2); color: var(--fb-card); }
 .mng-cover.is-new { outline: 2px solid var(--mng-hit); outline-offset: 2px; }
 .mng .mng-game > .mng-kind { color: var(--mng-hit); line-height: 1.3; }
@@ -304,26 +329,40 @@ export const GAPS_CSS = `
 .mng-dots i.is-on { background: var(--mng-hit); border-color: var(--mng-hit); }
 .mng-bar { display: inline-block; width: 90px; height: 9px; border-radius: 5px; background: var(--fb-line); overflow: hidden; }
 .mng-bar span { display: block; height: 100%; background: var(--mng-hit); }
-.mng-says { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 26px; }
-.mng-says h5 { margin: 0 0 6px; font-size: 0.92rem; }
-.mng-says .is-love h5 { color: var(--fb-good-text); }
-.mng-says .is-bad h5 { color: var(--fb-negative); }
-.mng-says .is-wish h5 { color: var(--fb-link); }
-.mng-says ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
-.mng-says li { display: flex; flex-direction: column; line-height: 1.3; color: var(--fb-title); }
-.mng-says small { color: var(--fb-ink-2); }
-.mng-vs-table { width: 100%; border-collapse: collapse; font-size: 0.92rem; }
-.mng-vs-table th { text-align: left; font-weight: 400; color: var(--fb-title); padding: 4px 12px 4px 0; }
-.mng-vs-table thead th { color: var(--fb-ink-2); font-size: 0.85rem; }
-.mng-vs-table td { width: 29%; padding: 4px 12px 4px 0; }
-.mng-vs { display: flex; align-items: center; gap: 8px; color: var(--fb-ink-2); white-space: nowrap; }
-.mng-vs-bar { flex: 1; min-width: 24px; height: 8px; border-radius: 4px; background: var(--fb-line); overflow: hidden; }
-.mng-vs-bar span { display: block; height: 100%; background: var(--fb-muted); }
-.mng-vs.is-hit .mng-vs-bar span { background: var(--mng-hit); }
-.mng-tubers { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
-.mng-tubers a { display: flex; flex-direction: column; gap: 1px; padding: 9px 11px; border: 1px solid var(--fb-line); border-radius: 9px; text-decoration: none; color: var(--fb-ink-2); font-size: 0.85rem; min-width: 0; }
-.mng-tubers a:hover { background: var(--fb-hover); }
-.mng-tubers b { color: var(--fb-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mng-says, .mng-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+.mng-says > div, .mng-sides > div { --c: var(--fb-muted); border-radius: 11px; padding: 14px; background: var(--fb-hover); border-top: 4px solid var(--c); min-width: 0; }
+.mng .is-love { --c: var(--mng-hit); }
+.mng .is-bad { --c: var(--fb-negative); }
+.mng .is-wish { --c: var(--fb-link); }
+.mng h5 { display: flex; align-items: center; gap: 8px; margin: 0 0 11px; font-size: 1rem; color: var(--fb-title); }
+.mng h5 > span { font-size: 1.35rem; line-height: 1; }
+.mng-says ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 13px; }
+.mng-says li { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; line-height: 1.3; }
+.mng-says li > span:first-child { grid-column: 1 / -1; color: var(--fb-title); font-weight: 600; }
+.mng-says small { color: var(--fb-ink-2); font-size: 0.82rem; }
+.mng-says .mng-dots { order: -1; justify-self: start; }
+.mng-says li > span:first-child { order: -2; }
+.mng-says .mng-dots i.is-on { background: var(--c); border-color: var(--c); }
+.mng-diffs { display: grid; gap: 18px; }
+.mng-diff > b { display: block; color: var(--fb-title); margin: 0 0 6px; }
+.mng-shots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 0 0 8px; }
+.mng-shots a { display: block; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden; background: var(--fb-line); }
+.mng-shots img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mng-meter { display: grid; grid-template-columns: 9.5em minmax(0, 1fr); align-items: center; gap: 10px; color: var(--fb-ink-2); font-size: 0.85rem; margin-top: 4px; }
+.mng-meter > i { height: 10px; border-radius: 5px; background: var(--fb-line); overflow: hidden; }
+.mng-meter > i > i { display: block; height: 100%; border-radius: 5px; background: var(--fb-muted); }
+.mng-meter.is-hit > i > i { background: var(--mng-hit); }
+.mng-updates .mng-meter { grid-template-columns: 17em minmax(0, 1fr); font-size: 0.95rem; color: var(--fb-title); margin-top: 8px; }
+.mng-updates .mng-meter > i { height: 18px; }
+.mng-tubers { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; }
+.mng-tuber { display: flex; flex-direction: column; min-width: 0; font-size: 0.84rem; color: var(--fb-ink-2); }
+.mng-video { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 9px; overflow: hidden; background: var(--fb-line); margin-bottom: 6px; }
+.mng-video img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mng-video > i { position: absolute; left: 50%; top: 50%; width: 42px; height: 30px; margin: -15px 0 0 -21px; border-radius: 8px; background: rgba(0, 0, 0, 0.72); }
+.mng-video > i::after { content: ""; position: absolute; left: 16px; top: 8px; border-left: 12px solid #fff; border-top: 7px solid transparent; border-bottom: 7px solid transparent; }
+.mng-video:hover > i { background: #e11d1d; }
+.mng .mng-tuber-name { font-size: 0.95rem; font-weight: 700; color: var(--fb-title); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mng .mng-tuber-name:hover { text-decoration: underline; }
 .mng-stat { display: flex; flex-direction: column; }
 .mng-stat b { font-size: 1.4rem; line-height: 1.2; color: var(--fb-title); }
 .mng-stat span { color: var(--fb-ink-2); font-size: 0.85rem; }
@@ -350,12 +389,12 @@ export const GAPS_CSS = `
 .mng-card { scroll-margin-top: 16px; }
 .mng-section > p { color: var(--fb-ink-2); margin: 2px 0 12px; }
 .mng-card { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(0, 1.9fr); gap: 16px 26px; align-items: start; background: var(--fb-card); border: 1px solid var(--fb-line); border-radius: 14px; padding: 20px; margin: 0 0 14px; }
-.mng-card h3 { font-size: 1.35rem; line-height: 1.2; color: var(--fb-title); text-wrap: balance; }
+.mng-card h3 { font-size: 1.35rem; line-height: 1.2; color: var(--fb-title); }
 .mng-card h3 span { color: var(--fb-muted); font-weight: 400; }
 .mng-text > p { color: var(--fb-ink-2); margin-top: 5px; }
 .mng-big { display: flex; align-items: baseline; gap: 9px; margin: 12px 0 6px; }
 .mng-big b { font-size: 2.9rem; line-height: 1; color: var(--mng-hit); }
-.mng-stats { display: grid; grid-template-columns: repeat(3, auto); justify-content: start; gap: 6px 18px; margin: 14px 0 0; }
+.mng-stats { display: grid; grid-template-columns: repeat(2, auto); justify-content: start; gap: 12px 26px; margin: 14px 0 0; }
 .mng-card .mng-hint { margin: 10px 0 0; }
 .mng-wall { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
 .mng-game { display: flex; flex-direction: column; min-width: 0; }
@@ -363,8 +402,8 @@ export const GAPS_CSS = `
 .mng-game > span { color: var(--fb-ink-2); font-size: 0.84rem; }
 .mng-more { margin-top: 12px; }
 .mng-near { grid-column: 1 / -1; border-top: 1px solid var(--fb-line); padding-top: 14px; }
-.mng-near h4 { margin: 0 0 8px; font-size: 1rem; color: var(--fb-title); }
-.mng-near h4:has(+ p) { margin: 0; }
+.mng-card h4 { margin: 0 0 8px; font-size: 1rem; color: var(--fb-title); }
+.mng-card h4:has(+ p) { margin: 0; }
 .mng-near p { color: var(--fb-ink-2); font-size: 0.85rem; margin: 1px 0 10px; }
 .mng-about { grid-column: 1 / -1; justify-self: start; }
 .mng-near-row { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -373,6 +412,7 @@ export const GAPS_CSS = `
 .mng-tile > span { color: var(--fb-ink-2); font-size: 0.86rem; }
 @media (max-width: 760px) {
   .mng-card { grid-template-columns: 1fr; padding: 14px; }
-  .mng-wall, .mng-near-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mng-wall, .mng-near-row, .mng-tubers { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mng-updates .mng-meter { grid-template-columns: 1fr; gap: 4px; }
 }
 `;

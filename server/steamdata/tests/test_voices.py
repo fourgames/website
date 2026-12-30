@@ -73,10 +73,11 @@ def test_pause_and_a_slow_steam_stop_it(setup):
 def test_creators_covering_most_games_come_first(tmp_path):
     path = str(tmp_path / "c.db")
     db = sqlite3.connect(path)
-    db.execute("CREATE TABLE youtube_videos (appid, channel_id, views)")
+    db.execute("CREATE TABLE youtube_videos (video_id, appid, channel_id, views)")
     db.execute("CREATE TABLE youtube_channels (channel_id, title, subscribers, gone)")
-    db.executemany("INSERT INTO youtube_videos VALUES (?,?,?)", [(1, "big", 9000), (1, "fan", 10), (2, "fan", 20), (1, "left", 5), (7, "fan", 1)])
+    db.executemany("INSERT INTO youtube_videos VALUES (?,?,?,?)",
+                   [("b", 1, "big", 9000), ("f0", 1, "fan", None), ("f1", 1, "fan", 10), ("f2", 2, "fan", 20), ("l", 1, "left", 5), ("f7", 7, "fan", 1)])
     db.executemany("INSERT INTO youtube_channels VALUES (?,?,?,?)", [("big", "Big", 100, 0), ("fan", "Fan", 5, None), ("left", "Left", 5, 1)])
     db.commit()
-    assert voices.creators_for_market(path, {1: [10], 2: [10]}) == {"10": [["fan", "Fan", 5, 2, 30], ["big", "Big", 100, 1, 9000]]}
+    assert voices.creators_for_market(path, {1: [10], 2: [10]}) == {"10": [["fan", "Fan", 5, 2, 30, "f2"], ["big", "Big", 100, 1, 9000, "b"]]}
     assert voices.creators_for_market("", {}) == {} and voices.for_market("/nope") == {}

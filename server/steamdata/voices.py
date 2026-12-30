@@ -197,19 +197,23 @@ def for_market(path: str) -> dict[str, list]:
 
 
 def creators_for_market(creators_db: str, per: dict[int, list[int]], top: int = 5) -> dict[str, list]:
-    """{niche: [[channel id, name, subscribers, games of the niche it covered, views on them], ...]}: the YouTubers
-    with videos of the niche's games, those covering most games first. From the creator list's own finds, so
-    only games it has searched for."""
+    """{niche: [[channel id, name, subscribers, games of the niche it covered, views on them, its most watched video of
+    them], ...]}: the YouTubers with videos of the niche's games, those covering most games first. From the creator
+    list's own finds, so only games it has searched for."""
     if not creators_db or not os.path.exists(creators_db):
         return {}
     db = sqlite3.connect(f"file:{creators_db}?mode=ro", uri=True)
     try:
         tally: dict[int, dict[str, list]] = {}
-        for appid, channel, views in db.execute("SELECT appid, channel_id, SUM(COALESCE(views, 0)) FROM youtube_videos GROUP BY appid, channel_id"):
+        # SQLite takes video_id from the row MAX() found
+        for appid, channel, views, most, video in db.execute("""SELECT appid, channel_id, SUM(COALESCE(views, 0)), MAX(COALESCE(views, 0)), video_id
+                                                                FROM youtube_videos GROUP BY appid, channel_id"""):
             for niche in per.get(appid, ()):
-                row = tally.setdefault(niche, {}).setdefault(channel, [0, 0])
+                row = tally.setdefault(niche, {}).setdefault(channel, [0, 0, None, -1])
                 row[0] += 1
                 row[1] += views
+                if most > row[3]:
+                    row[2:] = video, most
         best = {n: sorted(chs.items(), key=lambda kv: (-kv[1][0], -kv[1][1]))[:top * 3] for n, chs in tally.items()}
         wanted = {c for rows in best.values() for c, _ in rows}
         info = {c: (t, s) for c, t, s, gone in db.execute("SELECT channel_id, title, subscribers, gone FROM youtube_channels")
@@ -218,7 +222,7 @@ def creators_for_market(creators_db: str, per: dict[int, list[int]], top: int = 
         return {}
     finally:
         db.close()
-    out = {str(n): [[c, *info[c], *t] for c, t in rows if c in info][:top] for n, rows in best.items()}
+    out = {str(n): [[c, *info[c], *t[:3]] for c, t in rows if c in info][:top] for n, rows in best.items()}
     return {n: rows for n, rows in out.items() if rows}
 
 

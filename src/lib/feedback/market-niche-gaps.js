@@ -56,6 +56,15 @@ const BEST = "chance";
 // "Easy": this few months, no part of the work (code, art, content) above EASY_PART of 5, no online play and no filming.
 export const FILMED = /\bfmv\b|live[- ]action/i;   // games filmed with real actors
 const EASY_MONTHS = 4, EASY_PART = 3;
+// "Small team only": a year or less for one developer, no part of the work at 5 of 5, no online play, no filming. It goes by
+// Claude's rating of the niche; a one-of-a-kind game has none, so that goes by its Steam tags.
+const SMALL_MONTHS = 12, SMALL_PART = 4;
+const BIG_TAGS = new Set(["Massively Multiplayer", "MMORPG", "Open World", "Open World Survival Craft", "Multiplayer", "Online Co-Op", "PvP", "Online PvP", "Realistic", "Photorealistic", "FMV"]);
+export function smallTeam(r, tagNames = {}) {
+  if (FILMED.test(r.name)) return false;
+  if (r.work) return !r.work.online && r.work.months <= SMALL_MONTHS && Math.max(r.work.code, r.work.art, r.work.content) <= SMALL_PART;
+  return !r.alone || !(r.games[0].allTags || r.games[0].tags || []).some((t) => BIG_TAGS.has((tagNames[t] || "").trim()));
+}
 const RIVAL_MADE = 1e6, RIVAL_TIMES = 8;   // "No real rival"
 const EASY = 40, HIT_PULL = 8;   // how many "Easy and pays well" lists; see gapData
 // The filters on top of a list: [key, label, [[least or most, text], ...], test(row, value)]. A one-of-a-kind game has no
@@ -404,7 +413,10 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
   u.save = (r) => { if (!v.saved.delete(r.key)) v.saved.add(r.key); try { ctx.store.set("mkv-niches-saved", JSON.stringify([...v.saved])); } catch {} if (v.list === "saved") u.dot = r.key; paint(); };
   const groups = pickGroups({ ...u.data.groups, saved: u.data.rows.filter((r) => v.saved.has(r.key)) }, { tag: u.tag, family: family?.id ?? null });
   const list = groups[v.list] ? v.list : BEST, tiles = list === "alone" || list === "rival", picked = v.picked ||= {};
-  const rows = filterRows(groups[list], picked, v.gapSort), shown = u.shown[list] || (tiles ? TILES : CARDS), step = tiles ? TILES : MORE;
+  if (v.small == null) { try { v.small = ctx.store.get("mkv-niches-small") === "1"; } catch { v.small = false; } }
+  // Saved keeps everything: those were picked by hand.
+  const fits = (id) => { const all = filterRows(groups[id], picked, v.gapSort); return v.small && id !== "saved" ? all.filter((r) => smallTeam(r, tags)) : all; };
+  const rows = fits(list), hidden = v.small ? filterRows(groups[list], picked, v.gapSort).length - rows.length : 0, shown = u.shown[list] || (tiles ? TILES : CARDS), step = tiles ? TILES : MORE;
   const dotNow = () => u.dot && !tiles ? u.data.rows.find((r) => r.key === u.dot) : null;   // picked in the chart, outside the list
   if (want) { const at = rows.findIndex((r) => r.key === want.key); if (at >= 0) (u.at ||= {})[list] = at; else u.dot = want.key; }
   const on = [u.tag, ago, v.gapSort, ...Object.values(picked)].filter(Boolean).length;
@@ -415,7 +427,8 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
   u.go = (id, r) => {
     v.list = id;
     if (r) {   // the filters it passed here may be on: it's in both, so they stay
-      const at = filterRows(groups[id], picked, v.gapSort).findIndex((x) => x.key === r.key);
+      const at = fits(id).findIndex((x) => x.key === r.key);
+      if (at < 0) u.dot = r.key;   // "Small team only" hides it there: shown by itself
       (u.at ||= {})[id] = Math.max(0, at);
     }
     paint();
@@ -438,6 +451,9 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
       h("div.mng-lists", { role: "group", "aria-label": "Preset" }, ...GROUPS.filter(([id]) => id !== "easy" || u.data.groups.easy.length).filter(([id]) => id !== "saved" || v.saved.size || list === "saved").map(([id, title]) =>
         h("button", { type: "button", "aria-pressed": String(id === list), onclick: () => { u.dot = null; u.go(id); } }, title, id === BEST ? h("em", "Recommended") : null))),
       h("p", GROUPS.find(([id]) => id === list)[2]),
+      h("button.mng-small", { type: "button", role: "switch", "aria-checked": String(v.small), title: "Hides what's too big for a small team: filmed with actors, online play, more than a year to make, or very heavy code, art or content. Claude's rating of each niche.",
+        onclick: () => { v.small = !v.small; u.at = {}; u.shown = {}; u.dot = null; try { ctx.store.set("mkv-niches-small", v.small ? "1" : ""); } catch {} paint(); } },
+        h("i", { "aria-hidden": "true" }), "Small team only", hidden ? h("small", `${num(hidden)} hidden`) : null),
       h("details.mng-fold", { open: v.filtersOpen || null, ontoggle: (e) => { v.filtersOpen = e.target.open; } }, h("summary", on ? `Filters (${on} on)` : "Filters"),
         h("div.mng-filters",
           ...(family ? [h("span.mng-flabel", "Only"), h("div", h("b", family.name), " ", h("button.mm-btn", { type: "button", onclick: family.clear }, "Show every niche"))]
@@ -450,7 +466,7 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
         h("p.mng-legend", h("b", "Chance of a hit"), " was tested on the past two years: where it said about 13%, 13% became hits. ", h("b", "Trust"), " is how many games the numbers come from: under 10 is low, 30 or more is high."))),
     ago ? h("p.mng-past", h("b", `The niches on ${dayName(today)}.`), ` Only games out by then, from ${month(now - 3 * 365)} on, with what they have made up to now.`) : null,
     h("section.mng-section",
-      !rows.length && !dot ? h("p.mm-note", list === "saved" && !v.saved.size ? "Nothing saved yet: press Save on a niche to keep it here." : ["No niche fits these filters. ", clear()])
+      !rows.length && !dot ? h("p.mm-note", list === "saved" && !v.saved.size ? "Nothing saved yet: press Save on a niche to keep it here." : hidden ? "Everything here is too big for a small team. Turn off “Small team only” to see it." : ["No niche fits these filters. ", clear()])
         : tiles ? [h("p.mng-count", h("b", num(rows.length)), rows.length === 1 ? " game" : " games", active ? clear() : null), h("div.mng-tiles", ...rows.slice(0, shown).map((r) => tile(ctx, u, r)))]
           : dot ? h("div", { id: "mng-pager" }, h("div.mng-steps", h("button.mm-btn", { type: "button", onclick: () => { u.dot = null; paint(); } }, "← Back to the list")), card(ctx, u, dot, null, list))
             : pager(ctx, u, rows, list, active ? clear() : null),
@@ -600,6 +616,11 @@ export const GAPS_CSS = MAP_CSS + `
 .mng-top > p { color: var(--fb-ink-2); font-size: 0.88rem; margin: 9px 0 6px; }
 .mng-fold { display: inline-block; margin-right: 18px; vertical-align: top; } .mng-fold[open] { display: block; margin: 0; }
 .mng-fold > summary { cursor: pointer; color: var(--fb-link); font-size: 0.9rem; padding: 5px 0; }
+.mng .mng-small { appearance: none; display: flex; align-items: center; gap: 9px; min-height: 36px; margin: 4px 0; padding: 4px 0; border: 0; background: none; color: var(--fb-title); font: inherit; font-size: 0.95rem; font-weight: 650; cursor: pointer; }
+.mng-small > i { position: relative; width: 38px; height: 22px; border-radius: 11px; background: var(--fb-muted); }
+.mng-small > i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
+.mng-small[aria-checked="true"] > i { background: var(--mng-hit); } .mng-small[aria-checked="true"] > i::after { left: 19px; }
+.mng-small small { color: var(--fb-ink-2); font-size: 0.85rem; font-weight: 400; }
 .mng-section + .mng-section { margin-top: 34px; }
 .mng-section > h2 { font-size: 1.25rem; color: var(--fb-title); }
 .mng-flabel { min-width: 5.5rem; font-size: 0.85rem; font-weight: 650; color: var(--fb-ink-2); }

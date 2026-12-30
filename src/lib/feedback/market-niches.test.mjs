@@ -290,3 +290,14 @@ test("an idea goes to the niches its description fits; a filmed niche only takes
   assert.ok(closestNiches(rows, "A live-action murder mystery", [12]).rows.some((r) => r.id === 2));
   assert.equal(closestNiches(rows, "qwerty", []), null);
 });
+
+test("small team only goes by the niche's rating, and by tags when it has none", async () => {
+  const { smallTeam } = await import("./market-niche-gaps.js");
+  const work = { months: 8, code: 3, art: 4, content: 4, online: false }, row = (x, name = "Forging") => ({ name, work: { ...work, ...x }, games: [{ tags: [1] }] });
+  assert.ok(smallTeam(row({})));
+  for (const x of [{ months: 13 }, { art: 5 }, { online: true }]) assert.ok(!smallTeam(row(x)));
+  assert.ok(!smallTeam(row({}, "FMV mystery")));
+  const alone = (tags) => ({ name: "One", alone: true, work: null, games: [{ tags }] });
+  assert.ok(!smallTeam(alone([1, 2]), { 1: "Indie", 2: "Online PvP" }));
+  assert.ok(smallTeam(alone([1]), { 1: "Indie" }));
+});

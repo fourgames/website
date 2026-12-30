@@ -1020,6 +1020,12 @@ def main(argv: list[str] | None = None) -> int:
                              billing=billing, credit=credit)
             write_status(os.environ.get("MARKET_DIR", "").strip() or DEFAULT_MARKET_DIR, store, out, control, cap,
                          store.credit_room(billing, credit))
+            if out.get("state") in ("idle", "running", "waiting"):   # not paused, capped or out of credit
+                from . import voices    # what players say in each niche: a few niches a run
+                try:
+                    out["voices"] = voices.run(store, steam_db)
+                except Exception:       # an extra on the cards mustn't fail the sorting
+                    log.exception("what players say failed")
         else:
             out = store.fold()
         out = {"result": out, "usd_total": store.status()["usd_total"]} if args.cmd != "status" else out

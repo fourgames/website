@@ -296,6 +296,12 @@ within 18 months or with a demo) gets one niche from the list, sometimes two, or
 `fold` turns proposals that 4+ games share into new niches. Each game is sorted once, kept by app id in
 `/srv/fourgames/steamdata/niches.db`, and sorted again only when its name or store text changes.
 
+`voices.py` adds what players often say across each niche (loves, complaints, wishes): the recent English reviews
+of its best-known games, summed up once per niche by Haiku (~$0.0015 each, again after 90 days). A point counts
+only when it came up in two games or more. It runs 15 niches at a time after `niches auto`, under the same pause,
+cap and credit guard; by hand `python -m steamdata.voices --limit 50`. The cards' YouTubers come from the
+creator list (`creators.db`), without Claude.
+
 Claude reads the name, the first six tags, the short description and the first 2,000 characters of the
 long one. The collector keeps the long description (`app_text`, HTML stripped, 4,000 characters) with
 each metadata fetch; `niches texts` makes the games' metadata due so the collector reads them first, at

@@ -17,6 +17,8 @@ const CARDS = 5, MORE = 10;  // niches in a section at first, and per "Show more
 const TILES = 12;           // one-of-a-kind games at first, and per "Show more"
 const GAMES = 6;            // games on a card before "Show all"
 const NEAR = 8;             // similar games on a card
+const POINTS = 3;           // things players say, per list
+const TUBERS = 5;           // YouTubers on a card
 const TAG_SHARE = 0.4;      // a niche belongs under a tag when this share of its games carry it
 const HINT = 5;             // fewer judged games than this: a hint, not proof
 const ART = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/";
@@ -124,9 +126,27 @@ function card(ctx, u, r, place) {
       r.n < HINT ? h("p.mng-hint", `Only ${r.n} games: a hint, not proof.`) : null),
     h("div", h("div.mng-wall", ...shown.map((g) => h("div.mng-game", cover(ctx, u, g), h("b", { title: g.name }, g.name), h("span", `${usd(g.rev)} · ${month(g.day)}`)))),
       r.games.length > shown.length ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.all.add(r.key); u.paint(); } }, `Show all ${num(r.games.length)} games`) : null),
+    u.voices[r.id] ? says(ctx, u.voices[r.id]) : null,
+    u.creators[r.id]?.length ? tubers(ctx, u.creators[r.id]) : null,
     r.near.length ? h("div.mng-near", h("h4", "Similar games"), h("p", "Close to this, but not counted in the numbers"),
       h("div.mng-near-row", ...r.near.map((g) => h("div.mng-game", cover(ctx, u, g), h("b", { title: g.name }, g.name), h("span", usd(g.rev)))))) : null);
 }
+
+// What players say in at least two of its games (server/steamdata/voices.py): [games read, reviews, loves, complaints, wishes],
+// each point [text, games it came up in, a player's words].
+const SAYS = [["Players love", "is-love"], ["They complain about", "is-bad"], ["They ask for", "is-wish"]];
+function says(ctx, v) {
+  const h = ctx.h, [games, reviews, ...lists] = v;
+  return h("div.mng-near", h("h4", "What players often say"), h("p", `From ${num(reviews)} reviews of its ${num(games)} best-known games`),
+    h("div.mng-says", ...SAYS.map(([title, cls], i) => lists[i]?.length ? h("div", { class: cls }, h("h5", title),
+      h("ul", ...lists[i].slice(0, POINTS).map(([text, n, quote]) => h("li", { title: quote ? `“${quote}”` : null }, h("span", text.charAt(0).toUpperCase() + text.slice(1)), h("small", `${num(n)} of ${num(games)} games`))))) : null)));
+}
+
+// YouTubers with videos of its games, those who covered most of them first: [channel, name, subscribers, games, views].
+const compact = (n) => n == null ? "–" : new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
+const tubers = (ctx, list) => ctx.h("div.mng-near", ctx.h("h4", "YouTubers who played these"),
+  ctx.h("div.mng-tubers", ...list.slice(0, TUBERS).map(([id, name, subs, games, views]) => ctx.h("a", { href: `https://www.youtube.com/channel/${id}`, target: "_blank", rel: "noopener" },
+    ctx.h("b", name), ctx.h("span", `${compact(subs)} subscribers`), ctx.h("span", `${num(games)} ${games === 1 ? "game" : "games"}, ${compact(views)} views`)))));
 
 const tile = (ctx, u, r) => ctx.h("article.mng-tile", cover(ctx, u, r.games[0]), ctx.h("h3", r.name), ctx.h("span", `${r.games[0].name} · ${usd(r.typical)}`));
 
@@ -137,7 +157,7 @@ export function gapsView(ctx, v, d, files, today, rising, family, paint) {
     const adult = new Set(Object.entries(tags).filter(([, n]) => ADULT_TAGS.includes(n.trim())).map(([t]) => Number(t)));
     const per = new Map();
     for (const g of d.sorted) if (g.reviews >= 1 && today - g.day <= 365) for (const t of g.tags) if (!BROAD.has(t) && !adult.has(t)) per.set(t, (per.get(t) || 0) + 1);
-    v.gaps = { data: gapData(d, today, files.games?.niches?.alone || {}, rising, adult, files.games?.niches?.near || {}), art: files.games?.art || {}, tag: null, all: new Set(), shown: {},
+    v.gaps = { data: gapData(d, today, files.games?.niches?.alone || {}, rising, adult, files.games?.niches?.near || {}), art: files.games?.art || {}, voices: files.games?.niches?.voices || {}, creators: files.games?.niches?.creators || {}, tag: null, all: new Set(), shown: {},
       tagList: [...per].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([t]) => t) };
   }
   const u = v.gaps;
@@ -180,6 +200,18 @@ export const GAPS_CSS = `
 .mng-dots i.is-on { background: var(--mng-hit); border-color: var(--mng-hit); }
 .mng-bar { display: inline-block; width: 90px; height: 9px; border-radius: 5px; background: var(--fb-line); overflow: hidden; }
 .mng-bar span { display: block; height: 100%; background: var(--mng-hit); }
+.mng-says { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 26px; }
+.mng-says h5 { margin: 0 0 6px; font-size: 0.92rem; }
+.mng-says .is-love h5 { color: var(--fb-good-text); }
+.mng-says .is-bad h5 { color: var(--fb-negative); }
+.mng-says .is-wish h5 { color: var(--fb-link); }
+.mng-says ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+.mng-says li { display: flex; flex-direction: column; line-height: 1.3; color: var(--fb-title); }
+.mng-says small { color: var(--fb-ink-2); }
+.mng-tubers { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-top: 8px; }
+.mng-tubers a { display: flex; flex-direction: column; gap: 1px; padding: 9px 11px; border: 1px solid var(--fb-line); border-radius: 9px; text-decoration: none; color: var(--fb-ink-2); font-size: 0.85rem; min-width: 0; }
+.mng-tubers a:hover { background: var(--fb-hover); }
+.mng-tubers b { color: var(--fb-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mng-stat { display: flex; flex-direction: column; }
 .mng-stat b { font-size: 1.4rem; line-height: 1.2; color: var(--fb-title); }
 .mng-stat span { color: var(--fb-ink-2); font-size: 0.85rem; }

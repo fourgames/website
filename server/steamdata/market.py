@@ -53,7 +53,7 @@ from collections import defaultdict
 from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 
-from . import cadence, insights, niches as niche_store, similar
+from . import cadence, insights, niches as niche_store, similar, voices
 from .config import DEFAULT_DB_PATH, USER_AGENT
 
 log = logging.getLogger("steamdata.market")
@@ -1292,7 +1292,7 @@ FILES = ("overview", "growth", "games", "godot", "trends", "upcoming")
 
 
 def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "", post: bool = True,
-          fetch: bool = True, niches_path: str = "") -> dict[str, Any]:
+          fetch: bool = True, niches_path: str = "", creators_path: str = "") -> dict[str, Any]:
     started = time.time()
     now = int(now if now is not None else started)
     today = cadence.day_number(now)
@@ -1340,6 +1340,8 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
         near = niche_data[1]["near"] = similar.rank(close, {
             g.appid: g.earn for g in games if g.earn is not None and is_small(g) and not g.coming_soon
             and g.release_day is not None and today - RECENT_DAYS <= g.release_day <= today})
+        niche_data[1]["voices"] = voices.for_market(niches_path)
+        niche_data[1]["creators"] = voices.creators_for_market(creators_path, niche_data[0])
     art = {}
     if fetch and niche_data:
         art = fetch_art(os.path.join(out_dir, "art.json"), art_wanted(games, niche_data[0], niche_data[1].get("alone") or {}, today, near), today)
@@ -1380,7 +1382,8 @@ def main(argv: list[str] | None = None) -> int:
     out_dir = os.environ.get("MARKET_DIR", "").strip() or DEFAULT_MARKET_DIR
     webhook = os.environ.get("MARKET_DISCORD_WEBHOOK", "").strip()
     niches_path = os.environ.get("NICHES_DB", "").strip() or niche_store.DEFAULT_NICHES_DB
-    build(db_path, out_dir, webhook=webhook, post=not args.no_post, niches_path=niches_path)
+    build(db_path, out_dir, webhook=webhook, post=not args.no_post, niches_path=niches_path,
+          creators_path=os.environ.get("CREATORS_DB", "").strip() or "/srv/fourgames/creators/creators.db")
     return 0
 
 

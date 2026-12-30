@@ -4582,7 +4582,16 @@ async function refresh() {
   lastRefresh = Date.now();
   // Other views (Market, Status, Game data…) show the service cards too: keep the server's state
   // current there, or its last run looks older every minute and the card says it stopped.
-  if (!state.game && !state.home) { await serverBase(); return renderStatus(); }
+  if (!state.game && !state.home) {
+    // The credit left and each service's state come with the data; the games stay on the commit they were read from.
+    const was = DATA;
+    await dataBase();
+    if (DATA !== was || DATA === "main") {
+      try { const { claudeBilling, status } = await fetchJson("index.json"); state.index = { ...state.index, claudeBilling, status }; } catch {}   // next round
+      DATA = was;
+    }
+    return renderStatus();
+  }
   if (Date.now() - loadedAt > FULL_RELOAD_MS && !window.getSelection().toString()) return location.reload();
   const loaded = DATA;
   await dataBase();

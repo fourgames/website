@@ -24,6 +24,7 @@ import { tagsView, openWith as openTagsWith } from "./market-tags.js";
 import { priceView, priceTrends } from "./market-price.js";
 import { insightsSection, saleEarly } from "./market-insights.js";
 import { nicheView, nicheMarket, openNiche, NICHE_CSS } from "./market-niches.js";
+import { FILMED } from "./market-niche-gaps.js";
 import { VIEW_CSS } from "./market-niche-views.js";
 import { myGameView } from "./market-mygame.js";
 
@@ -1057,9 +1058,9 @@ function nowTiles(items, seen) {
   const hits = items.find((it) => it.list);
   return h("div",
     h("div.mm-nows",
-      niche("Best chance", "is-good", "chance", next("chance", (r) => r.n >= 10), chance, () => `the average is ${pct(m.base)}`),
-      niche("Easy and pays well", "is-good", "easy", next("easy"), (r) => `${+r.work.months.toFixed(1)} ${r.work.months === 1 ? "month" : "months"}`, (r) => `a typical hit made ${usd(r.hitMade)}`),
-      niche("Growing", "is-good", "rising", next("rising"), chance, (r) => `${num(r.made)} new games last year`),
+      niche("Best chance", "is-good", "chance", next("chance", (r) => r.n >= 10 && !FILMED.test(r.name)), chance, (r) => `like ${r.games[0].name}; the average is ${pct(m.base)}`),
+      niche("Easy and pays well", "is-good", "easy", next("easy"), (r) => `${+r.work.months.toFixed(1)} ${r.work.months === 1 ? "month" : "months"}`, (r) => `like ${r.games[0].name}; a typical hit made ${usd(r.hitMade)}`),
+      niche("Growing", "is-good", "rising", next("rising", (r) => !FILMED.test(r.name)), chance, (r) => `${num(r.made)} new games last year`),
       newest ? tile("Biggest new hit", "", "all", newest[1], newest[0].appid, newest[0].name, usd(newest[0].rev), newest[1].name) : null,
       niche("Stay away", "is-bad", "crowded", next("crowded"), chance, (r) => `${num(r.made)} new games last year`)),
     h("div.mm-nows.is-small", ...(hits ? hits.list.map((b) => h("a.mm-now.is-small", { href: storeUrl(b.appid), target: "_blank", rel: "noopener", title: b.text, onclick: (e) => seen(hits, e.currentTarget) }, artOf(b.appid), h("em", "Breaking out"), h("b", b.name))) : []),

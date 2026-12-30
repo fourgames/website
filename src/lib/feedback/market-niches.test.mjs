@@ -259,6 +259,34 @@ test("easy and pays well: quick niches with hits that paid come first, online ga
   const { groups, rows } = gapData({ base: { hit: 0.1 }, sorted: all, soon: [], all, listed }, today, {}, [], new Set(), {}, null, { 1: work(3), 2: work(12), 3: work(3), 4: work(1, 1), 5: work(1) });
   const ids = groups.easy.map((r) => r.id);
   assert.equal(ids[0], 1);
-  assert.deepEqual([...ids].sort(), [1, 2, 3], "4 is online, 5 has too few hits, 6 isn't rated");
+  assert.deepEqual([...ids].sort(), [1, 3], "2 takes a year, 4 is online, 5 has too few hits, 6 isn't rated");
   assert.equal(rows.find((r) => r.id === 1).hitMade, 100000);
+});
+
+test("no real rival: a game that towers over all its niches, not one with a close second", async () => {
+  const { gapData, searchNiches } = await import("./market-niche-gaps.js");
+  const g = (appid, name, niche, rev, day = 19900) => ({ appid, name, day, niche, earn: rev > 1e5 ? 98 : 40, rev, reviews: 90, price: 999, tags: [], allTags: [] });
+  const all = [g(1, "Palworld", [1, 2], 9e7), g(2, "Tame It", [1], 1e6), g(3, "Forge Life", [3], 3e6), g(4, "ForgeTax", [3], 2e6), g(5, "Iron Days", [3], 1e6), g(6, "Loot", [2], 5e7)];
+  const listed = { 1: ["creature collector", 0, ""], 2: ["survival crafting", 0, ""], 3: ["blacksmith crafting sim", 0, "Work metal"] };
+  const make = (list) => gapData({ base: { hit: 0.1 }, sorted: list, soon: [], all: list, listed }, 20000, {}, [], new Set());
+  assert.deepEqual(make(all).groups.rival, [], "Loot is close in its other niche");
+  const { groups, rows } = make(all.slice(0, 5));
+  assert.deepEqual(groups.rival.map((r) => [r.games[0].name, r.second]), [["Palworld", 1e6]]);
+  assert.ok(groups.rival[0].of.lists.includes("rival"));
+  assert.deepEqual(groups.fresh.map((r) => r.id), [3], "three hits within the year");
+  assert.equal(searchNiches(rows, "blacksm")[0][0].id, 3);
+  assert.equal(searchNiches(rows, "forgetax")[0][1].name, "ForgeTax");
+  assert.deepEqual(searchNiches(rows, "zzz"), []);
+});
+
+test("an idea goes to the niches its description fits; a filmed niche only takes a filmed idea", async () => {
+  const { closestNiches } = await import("./market-idea-match.js");
+  const row = (id, name, about, tags, chance) => ({ id, name, about, n: 9, chance, games: [{ name: "x", allTags: tags }] });
+  const rows = [row(1, "Blacksmith crafting sim", "forge and sell swords", [10, 11], 0.2), row(2, "FMV detective mystery", "solve a murder", [12], 0.4), row(3, "Murder mystery investigation", "question suspects about a murder", [12], 0.1), row(4, "Cooking sim", "cook meals", [13], 0.1)];
+  const forge = closestNiches(rows, "In one sentence: Forge swords as a village blacksmith.\nArt style: murder mystery look", [10]);
+  assert.equal(forge.rows[0].id, 1);
+  assert.ok(!forge.rows.some((r) => r.id === 3), "the art style line isn't what the game is");
+  assert.ok(!closestNiches(rows, "Solve a murder mystery in a small town", [12]).rows.some((r) => r.id === 2));
+  assert.ok(closestNiches(rows, "A live-action murder mystery", [12]).rows.some((r) => r.id === 2));
+  assert.equal(closestNiches(rows, "qwerty", []), null);
 });

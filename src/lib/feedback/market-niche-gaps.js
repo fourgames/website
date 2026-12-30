@@ -41,15 +41,22 @@ const BROAD = new Set([INDIE, 4182]);   // Indie, Singleplayer: on nearly every 
 // Growing's figures are from that test.
 export const GROUPS = [
   ["chance", "Best chance", "Highest chance that a new game becomes a hit. Looking back, 15% of new games here did, against 9% of all."],
-  ["easy", "Easy and pays well", "Quick to make for one developer with AI, and worth the most. The time is Claude's guess; it didn't see what the games earned."],
+  ["easy", "Easy and pays well", "Four months or less for one developer with AI, nothing hard in it, and a better chance than most. The time is Claude's guess; it didn't see what the games earned."],
+  ["fresh", "New hits", "Three or more games from the last year became hits, however many others didn't. The best sellers come first."],
   ["rising", "Growing", "More of them each year, and they still hit. New games here became hits about 1.5 times as often as average."],
   ["few", "Few games, most were hits", "Hardly explored, and it worked. Good for ideas, but few games to go by."],
   ["quiet", "Sold well, hardly made now", `${QUIET} or fewer came out in the last year.`],
+  ["rival", "No real rival", "Games that made a million or more, at least 8 times what anyone else in their niche did. The buyers are there; nobody else has won them."],
   ["alone", "One of a kind", "Hits Claude couldn't match with other games."],
   ["crowded", "Crowded", "Many games, few hits: hard to stand out."],
+  ["saved", "Saved", "The niches you starred. They stay here whatever the numbers do."],
   ["all", "No filter", "Every niche with a judged game, best hit rate first."],
 ];
 const BEST = "chance";
+// "Easy": this few months, no part of the work (code, art, content) above EASY_PART of 5, no online play and no filming.
+export const FILMED = /\bfmv\b|live[- ]action/i;   // games filmed with real actors
+const EASY_MONTHS = 4, EASY_PART = 3;
+const RIVAL_MADE = 1e6, RIVAL_TIMES = 8;   // "No real rival"
 const EASY = 40, HIT_PULL = 8;   // how many "Easy and pays well" lists; see gapData
 // The filters on top of a list: [key, label, [[least or most, text], ...], test(row, value)]. A one-of-a-kind game has no
 // "new last year" (null), so that filter leaves it in.
@@ -60,6 +67,7 @@ export const FILTERS = [
   ["made", "New last year", [[5, "5 or fewer"], [20, "20 or fewer"], [60, "60 or fewer"]], (r, x) => r.made == null || r.made <= x],
   ["work", "Time to make", [[3, "3 months or less"], [6, "6 months or less"], [12, "A year or less"]], (r, x) => r.alone || r.work?.months <= x],
   ["ai", "Hits that use AI", [[0.001, "At least one"], [0.5, "Half or more"]], (r, x) => r.hits > 0 && r.aiHits / r.hits >= x],
+  ["film", "Filmed with actors", [[1, "Leave them out"]], (r) => !FILMED.test(r.name)],
 ];
 export const SORTS = [
   ["", "Best first"], ["typical", "Most money", (a, b) => (b.typical || 0) - (a.typical || 0)], ["chance", "Highest chance", (a, b) => (b.chance || 0) - (a.chance || 0)], ["trust", "Most trusted", (a, b) => b.n - a.n],
@@ -151,16 +159,34 @@ export function gapData(d, today, alone = {}, rising = [], adultTags = new Set()
   const growing = new Set(rising.map((r) => r.id));
   const groups = {
     chance: rows.filter((r) => r.n >= 5 && r.hits >= 2 && r.chance >= 1.4 * base).sort(best),
-    easy: rows.filter((r) => r.work && !r.work.online && r.n >= 8 && r.hits >= 5).sort((a, b) => b.worth / b.work.months - a.worth / a.work.months).slice(0, EASY),
+    easy: rows.filter((r) => r.work && !r.work.online && !FILMED.test(r.name) && r.work.months <= EASY_MONTHS && Math.max(r.work.code, r.work.art, r.work.content) <= EASY_PART && r.n >= 8 && r.hits >= 5 && r.chance >= base).sort((a, b) => b.worth / b.work.months - a.worth / a.work.months).slice(0, EASY),
     few, quiet,
+    // By what the third best sold, so one breakout doesn't carry a niche.
+    fresh: rows.map((r) => [r, r.games.filter((g) => g.earn >= HIT && today - g.day <= NEW).map((g) => g.rev || 0).sort((a, b) => b - a)]).filter(([, made]) => made.length >= 3)
+      .sort((a, b) => b[1][2] - a[1][2]).map(([r]) => r),
     alone: d.all.filter((g) => alone[g.appid]?.[1] === 1 && g.earn >= HIT && judged(g) && ok(g) && !ADULT_NAME.test(alone[g.appid][0])).sort(madeFirst)
       .map((g) => ({ key: `a${g.appid}`, id: null, name: cap(alone[g.appid][0]), about: "", games: [g], n: 1, hits: 1, rate: 1, chance: null, aiHits: g.ai ? 1 : 0, made: null, soon: null, typical: g.rev, alone: true })),
     rising: rows.filter((r) => growing.has(r.id) && r.hits >= 2 && r.rate >= 1.2 * base).sort(best),
     crowded: rows.filter((r) => r.made >= CROWD && r.rate <= 0.8 * base).sort((a, b) => a.chance - b.chance || b.made - a.made),
   };
-  for (const [id, list] of Object.entries(groups)) for (const r of list) r.lists = [...(r.lists || []), id];
+  groups.rival = noRival(rows);
+  for (const x of groups.rival) x.of.lists = ["rival"];
+  for (const [id, list] of Object.entries(groups)) if (id !== "rival") for (const r of list) r.lists = [...(r.lists || []), id];
   groups.all = rows.sort(best);
   return { rows, groups, base };
+}
+
+// The games that tower over every niche they're in, the biggest first: a row each, made like a one-of-a-kind game's.
+function noRival(rows) {
+  const best = new Map();   // appid -> its niches with the runner-up's money
+  for (const r of rows) for (const g of r.games) if (g.rev >= RIVAL_MADE) {
+    const next = Math.max(0, ...r.games.filter((x) => x !== g).map((x) => x.rev || 0));
+    best.set(g.appid, [...(best.get(g.appid) || []), [g, r, next]]);
+  }
+  return [...best.values()].filter((list) => list[0][0].earn >= HIT && list.every(([g, , next]) => g.rev >= RIVAL_TIMES * next))
+    .map((list) => list.sort((a, b) => b[2] - a[2])[0])
+    .map(([g, r, next]) => ({ ...r, key: `s${g.appid}`, games: [g], n: 1, hits: 1, rate: 1, aiHits: g.ai ? 1 : 0, typical: g.rev, lists: null, alone: true, of: r, second: next }))
+    .sort((a, b) => b.typical - a.typical);
 }
 
 // The niches of one tag (or family): which ones, never other numbers.
@@ -226,6 +252,19 @@ const stat = (h, label, value) => h("div.mng-stat", h("span", label), h("b", val
 // A niche in two lists says so, and the tag goes to it in the other one.
 const also = (ctx, u, r, list) => (u.go ? r.lists || [] : []).filter((id) => id !== list).map((id) => ctx.h("button.mng-also", { type: "button", onclick: () => u.go(id, r) }, `${list === "all" ? "In" : "Also in"}: ${GROUPS.find(([g]) => g === id)[1]}`));
 
+// A niche's best known games, so its name needs no explaining.
+export const likeGames = (r) => r.games.slice(0, 2).map((g) => g.name).join(" and ");
+
+// Niches by what's typed: every word has to start a word in its name, what you do in it, or one of its games' names.
+// [[row, the game that matched or null], ...]
+export function searchNiches(rows, q, limit = 8) {
+  const parts = (t) => String(t || "").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean), want = parts(q);
+  if (!want.length) return [];
+  const has = (t) => { const ws = parts(t); return want.every((w) => ws.some((x) => x.startsWith(w))); };
+  return rows.map((r) => { const game = r.games.find((g) => has(g.name)) || null; return [r, has(r.name) ? null : game, has(r.name) ? 3 : game ? 2 : has(r.about) ? 1 : 0]; })
+    .filter(([, , s]) => s).sort((a, b) => b[2] - a[2] || b[0].hits - a[0].hits).slice(0, limit).map(([r, g]) => [r, g]);
+}
+
 // The two scores: the chance for a new game against the average, and how far to trust the niche's numbers.
 function scores(ctx, u, r) {
   const h = ctx.h, [, level, word, off] = trustOf(r.n), top = 0.3, at = (x) => `${Math.min(100, x / top * 100)}%`;
@@ -239,7 +278,7 @@ const trustDots = (h, level) => h("i.mng-trust", { "aria-hidden": "true", class:
 function card(ctx, u, r, place, list) {
   const h = ctx.h, all = u.all.has(r.key), shown = all ? r.games : r.games.slice(0, GAMES);
   return h("article.mng-card", { id: place ? `mng-${r.key}` : null },
-    h("div.mng-text", h("h3", place ? h("span", `${place}. `) : null, r.name), ...also(ctx, u, r, list), r.about ? h("p", upper(r.about)) : null,
+    h("div.mng-text", h("h3", place ? h("span", `${place}. `) : null, r.name), FILMED.test(r.name) ? h("span.mng-hit.is-plain.mng-film", { title: "FMV: you watch real video and choose what happens" }, "Filmed with actors") : null, u.save && r.id != null ? h("button.mng-also.mng-save", { type: "button", "aria-pressed": String(u.saved.has(r.key)), onclick: () => u.save(r) }, u.saved.has(r.key) ? "★ Saved" : "☆ Save") : null, ...also(ctx, u, r, list), r.about ? h("p", upper(r.about)) : null, r.n > 1 ? h("p", `Like ${likeGames(r)}.`) : null,
       h("div.mng-big", h("b", num(r.hits)), h("span", `of ${num(r.n)} games were hits`)), tally(ctx, r), scores(ctx, u, r),
       h("div.mng-stats", stat(h, "A typical one made", usd(r.typical)), stat(h, "A typical hit made", r.hitMade == null ? "Too few hits" : usd(r.hitMade)), stat(h, r.next ? "New that year" : "New last year", num(r.made)),
         r.next ? stat(h, "Hits the year after", r.next[0] ? `${num(r.next[1])} of ${num(r.next[0])}` : "None came out") : stat(h, "Coming soon", num(r.soon)),
@@ -326,7 +365,8 @@ const tubers = (ctx, list) => { const h = ctx.h, out = { target: "_blank", rel: 
     h("a.mng-tuber-name", { ...out, href: `https://www.youtube.com/channel/${id}` }, name),
     subs == null ? null : h("span", `${compact(subs)} subscribers`), h("span", `${compact(views)} views on ${num(games)} ${games === 1 ? "game" : "games"}`))))); };
 
-const tile = (ctx, u, r) => ctx.h("article.mng-tile", cover(ctx, u, r.games[0]), ctx.h("h3", r.name), badge(ctx, u, r.games[0]), aiTag(ctx, r.games[0]), ctx.h("span", `${r.games[0].name}, ${usd(r.typical)}`));
+const tile = (ctx, u, r) => r.of ? ctx.h("article.mng-tile", cover(ctx, u, r.games[0]), ctx.h("h3", r.games[0].name), badge(ctx, u, r.games[0]), aiTag(ctx, r.games[0]),
+  ctx.h("span", ctx.h("b", usd(r.typical)), ` made. Next best ${r.second ? usd(r.second) : "nobody"}`), ctx.h("button.mng-also", { type: "button", onclick: () => u.openRow(r.of) }, r.of.name)) : ctx.h("article.mng-tile", cover(ctx, u, r.games[0]), ctx.h("h3", r.name), badge(ctx, u, r.games[0]), aiTag(ctx, r.games[0]), ctx.h("span", `${r.games[0].name}, ${usd(r.typical)}`));
 
 // What card() draws from: the niches and their numbers, the store art, and which parts are open.
 function cardState(files, d, today, rising, adult, later = null) {
@@ -359,8 +399,11 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
   u.today = today;
   const want = v.want;   // a niche another view asked for (market-niches.js openNiche): its list, at its place
   if (want) { v.want = null; v.picked = {}; v.gapSort = ""; u.tag = null; u.dot = null; v.list = want.list; }
-  const groups = pickGroups(u.data.groups, { tag: u.tag, family: family?.id ?? null });
-  const list = groups[v.list] ? v.list : BEST, tiles = list === "alone", picked = v.picked ||= {};
+  if (!v.saved) { try { v.saved = new Set(JSON.parse(ctx.store.get("mkv-niches-saved") || "[]")); } catch { v.saved = new Set(); } }
+  u.saved = v.saved;
+  u.save = (r) => { if (!v.saved.delete(r.key)) v.saved.add(r.key); try { ctx.store.set("mkv-niches-saved", JSON.stringify([...v.saved])); } catch {} if (v.list === "saved") u.dot = r.key; paint(); };
+  const groups = pickGroups({ ...u.data.groups, saved: u.data.rows.filter((r) => v.saved.has(r.key)) }, { tag: u.tag, family: family?.id ?? null });
+  const list = groups[v.list] ? v.list : BEST, tiles = list === "alone" || list === "rival", picked = v.picked ||= {};
   const rows = filterRows(groups[list], picked, v.gapSort), shown = u.shown[list] || (tiles ? TILES : CARDS), step = tiles ? TILES : MORE;
   const dotNow = () => u.dot && !tiles ? u.data.rows.find((r) => r.key === u.dot) : null;   // picked in the chart, outside the list
   if (want) { const at = rows.findIndex((r) => r.key === want.key); if (at >= 0) (u.at ||= {})[list] = at; else u.dot = want.key; }
@@ -378,10 +421,21 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
     paint();
     if (r) document.getElementById("mng-pager")?.scrollIntoView({ block: "start" });
   };
+  // Any niche by itself, from the search or a tile, whatever the list and filters hold.
+  u.openRow = (r) => { v.nicheQ = ""; u.dot = r.key; if (tiles) v.list = "all"; paint(); document.getElementById("mng-pager")?.scrollIntoView({ block: "start" }); };
   const dot = dotNow();
+  const found = h("div.mng-found", { role: "status" });
+  const look = () => {   // written straight into the page: a repaint would take the cursor out of the box
+    const hits = (v.nicheQ || "").trim().length >= 2 ? searchNiches([...u.data.rows, ...u.data.groups.alone], v.nicheQ) : [];
+    found.replaceChildren(...(hits.length ? hits.map(([r, g]) => h("button", { type: "button", onclick: () => { if (!r.alone) return u.openRow(r); v.nicheQ = ""; u.dot = null; v.picked = {}; u.tag = null; u.shown.alone = u.data.groups.alone.length; u.go("alone"); } },
+      h("span.mng-cover", { "aria-hidden": "true" }, h("img", { src: `${ART}${(g || r.games[0]).appid}/${u.art[(g || r.games[0]).appid] || "header.jpg"}`, alt: "", loading: "lazy", onerror: (e) => e.currentTarget.remove() })),
+      h("b", r.name), h("small", r.alone ? `One of a kind: ${r.games[0].name}` : `${percent(r.chance)} chance${g ? `. Has ${g.name}` : ""}`))) : (v.nicheQ || "").trim().length >= 2 ? [h("p", "No niche or game like that.")] : []));
+  };
+  look();
   return h("div.mng",
     h("div.mng-top",
-      h("div.mng-lists", { role: "group", "aria-label": "Preset" }, ...GROUPS.filter(([id]) => id !== "easy" || u.data.groups.easy.length).map(([id, title]) =>
+      h("input.mm-input.mng-search", { type: "search", value: v.nicheQ || "", placeholder: "Find a niche or a game, like blacksmith", "aria-label": "Find a niche or a game", oninput: (e) => { v.nicheQ = e.target.value; look(); } }), found,
+      h("div.mng-lists", { role: "group", "aria-label": "Preset" }, ...GROUPS.filter(([id]) => id !== "easy" || u.data.groups.easy.length).filter(([id]) => id !== "saved" || v.saved.size || list === "saved").map(([id, title]) =>
         h("button", { type: "button", "aria-pressed": String(id === list), onclick: () => { u.dot = null; u.go(id); } }, title, id === BEST ? h("em", "Recommended") : null))),
       h("p", GROUPS.find(([id]) => id === list)[2]),
       h("details.mng-fold", { open: v.filtersOpen || null, ontoggle: (e) => { v.filtersOpen = e.target.open; } }, h("summary", on ? `Filters (${on} on)` : "Filters"),
@@ -396,13 +450,13 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
         h("p.mng-legend", h("b", "Chance of a hit"), " was tested on the past two years: where it said about 13%, 13% became hits. ", h("b", "Trust"), " is how many games the numbers come from: under 10 is low, 30 or more is high."))),
     ago ? h("p.mng-past", h("b", `The niches on ${dayName(today)}.`), ` Only games out by then, from ${month(now - 3 * 365)} on, with what they have made up to now.`) : null,
     h("section.mng-section",
-      !rows.length && !dot ? h("p.mm-note", "No niche fits these filters. ", clear())
+      !rows.length && !dot ? h("p.mm-note", list === "saved" && !v.saved.size ? "Nothing saved yet: press Save on a niche to keep it here." : ["No niche fits these filters. ", clear()])
         : tiles ? [h("p.mng-count", h("b", num(rows.length)), rows.length === 1 ? " game" : " games", active ? clear() : null), h("div.mng-tiles", ...rows.slice(0, shown).map((r) => tile(ctx, u, r)))]
           : dot ? h("div", { id: "mng-pager" }, h("div.mng-steps", h("button.mm-btn", { type: "button", onclick: () => { u.dot = null; paint(); } }, "← Back to the list")), card(ctx, u, dot, null, list))
             : pager(ctx, u, rows, list, active ? clear() : null),
       tiles && rows.length > shown ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.shown[list] = shown + step; paint(); } }, `Show ${num(Math.min(step, rows.length - shown))} more (${num(rows.length - shown)} left)`) : null),
     tiles ? null : h("section.mng-section", h("h2", list === "easy" ? "Quick to make against what it pays" : "Every niche on one chart"),
-      nicheMap(ctx, { work: list === "easy", rows: u.data.rows.filter((r) => list === "easy" ? r.work && r.n >= 8 && r.hits >= 5 : r.n >= 5), listed: new Set(rows.map((r) => r.key)), base: u.data.base, picked: dot?.key || rows[u.at?.[list] || 0]?.key, trustOf, usd,
+      nicheMap(ctx, { work: list === "easy", rows: u.data.rows.filter((r) => list === "easy" ? r.work && r.n >= 8 && r.hits >= 5 && !FILMED.test(r.name) : r.n >= 5), listed: new Set(rows.map((r) => r.key)), base: u.data.base, picked: dot?.key || rows[u.at?.[list] || 0]?.key, trustOf, usd,
         onpick: (r) => { if (!r) return; const at = rows.findIndex((x) => x.key === r.key); if (at >= 0) { u.dot = null; (u.at ||= {})[list] = at; } else u.dot = r.key; paint(); document.getElementById("mng-pager")?.scrollIntoView({ behavior: "smooth", block: "start" }); } })));
 }
 
@@ -413,19 +467,38 @@ function pager(ctx, u, rows, list, clear) {
   const strip = h("div.mng-strip", ...rows.slice(from, from + STRIP).map((r, k) => h("button", { type: "button", "aria-current": from + k === at ? "true" : null, onclick: () => go(from + k) },
     h("span.mng-cover", { "aria-hidden": "true" }, h("img", { src: `${ART}${r.games[0].appid}/${u.art[r.games[0].appid] || "header.jpg"}`, alt: "", loading: "lazy", decoding: "async", onerror: (e) => e.currentTarget.remove() })), h("span", r.name))));
   if (typeof requestAnimationFrame !== "undefined") requestAnimationFrame(() => { const on = strip.querySelector("[aria-current]"); if (on) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - strip.clientWidth / 2 + on.offsetWidth / 2; });
+  // Previous and Next say where they go, above the card and again under it.
+  const turn = (id, by, word, arrow, up) => { const r = rows[(at + by + rows.length) % rows.length], text = h("span", h("small", word), h("b", r.name)), a = h("i", { "aria-hidden": "true" }, arrow);
+    const pic = h("span.mng-cover", { "aria-hidden": "true" }, h("img", { src: `${ART}${r.games[0].appid}/${u.art[r.games[0].appid] || "header.jpg"}`, alt: "", loading: "lazy", onerror: (e) => e.currentTarget.remove() }));
+    return h("button", { id, type: "button", class: by > 0 ? "is-next" : null, onclick: () => { go(at + by, id); if (up) document.getElementById("mng-pager")?.scrollIntoView({ block: "start" }); } }, ...(by > 0 ? [text, pic, a] : [a, pic, text])); };
+  const steps = (prev, next, up) => rows.length < 2 ? null : h("div.mng-turn", turn(prev, -1, "Previous", "←", up), h("span", h("b", num(at + 1)), ` of ${num(rows.length)}`), turn(next, 1, "Next", "→", up));
   return h("div", { id: "mng-pager", onkeydown: (e) => { const k = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (k && !e.target.closest("dialog")) { e.preventDefault(); go(at + k, k > 0 ? "mng-next" : "mng-prev"); } } }, strip,
-    h("div.mng-steps", h("button.mm-btn", { id: "mng-prev", type: "button", onclick: () => go(at - 1, "mng-prev") }, "← Previous"), h("button.mm-btn", { id: "mng-next", type: "button", onclick: () => go(at + 1, "mng-next") }, "Next →"), h("span", `${num(at + 1)} of ${num(rows.length)}`), clear),
-    card(ctx, u, rows[at], at + 1, list));
+    steps("mng-prev", "mng-next"), clear, card(ctx, u, rows[at], at + 1, list), steps("mng-prev2", "mng-next2", true));
 }
 const STRIP = 40;   // pictures in the row at once
 
 export const GAPS_CSS = MAP_CSS + `
-.mng-strip { display: flex; align-items: flex-start; gap: 9px; overflow-x: auto; padding: 4px 4px 10px; }
+.mng-strip { display: flex; align-items: flex-start; gap: 9px; overflow-x: auto; padding: 4px 4px 10px; scrollbar-width: none; }
+.mng-strip::-webkit-scrollbar { display: none; }
 .mng .mng-strip button { appearance: none; flex: 0 0 118px; padding: 0; border: 0; background: none; color: var(--fb-ink-2); font: inherit; font-size: 0.78rem; line-height: 1.25; text-align: left; }
 .mng-strip .mng-cover { margin-bottom: 5px; }
 .mng .mng-strip button:hover, .mng .mng-strip [aria-current] { color: var(--fb-title); }
 .mng-strip [aria-current] .mng-cover { box-shadow: 0 0 0 3px var(--fb-accent); }
 #mng-pager { scroll-margin-top: 16px; }
+.mng .mng-search { width: 100%; max-width: 420px; box-sizing: border-box; margin-bottom: 10px; }
+.mng-found { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.mng-found:not(:empty) { margin: 0 0 14px; }
+.mng .mng-found button { appearance: none; display: flex; flex-direction: column; gap: 3px; padding: 0; border: 0; background: none; color: var(--fb-title); font: inherit; text-align: left; line-height: 1.25; }
+.mng-found button:hover b { text-decoration: underline; } .mng-found small { color: var(--fb-ink-2); }
+.mng-turn { display: grid; grid-template-columns: 1fr auto 1fr; align-items: stretch; gap: 12px; margin: 8px 0 14px; color: var(--fb-ink-2); }
+.mng-turn > span { align-self: center; text-align: center; white-space: nowrap; } .mng-turn > span b { color: var(--fb-title); font-size: 1.15rem; }
+.mng .mng-turn button { appearance: none; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 9px 14px; border: 1px solid var(--fb-line); border-radius: 11px; background: var(--fb-hover); color: var(--fb-title); font: inherit; text-align: left; }
+.mng .mng-turn button:hover { border-color: var(--fb-accent); }
+.mng .mng-turn .is-next { justify-content: flex-end; text-align: right; }
+.mng-turn button i { font-style: normal; font-size: 1.7rem; line-height: 1; } .mng-turn .mng-cover { flex: 0 0 84px; width: 84px; }
+.mng-turn button > span:not(.mng-cover) { min-width: 0; } .mng-turn small { display: block; color: var(--fb-ink-2); font-size: 0.8rem; } .mng-turn button b { display: block; font-size: 0.92rem; line-height: 1.25; overflow-wrap: anywhere; }
+@media (max-width: 720px) { .mng-turn { grid-template-columns: 1fr 1fr; } .mng-turn > span { grid-column: 1 / -1; grid-row: 1; } .mng-turn .mng-cover { display: none; } .mng .mng-turn button { padding: 9px 10px; gap: 8px; } }
+.mng-film { margin: 7px 6px 0 0; background: var(--fb-ink-2); color: var(--fb-card); }
 .mng-steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0 12px; color: var(--fb-ink-2); }
 .mng-steps a.mm-btn { text-decoration: none; }
 .mng-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-top: 18px; }

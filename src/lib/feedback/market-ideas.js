@@ -12,7 +12,7 @@
 // in memory and answers with a canned analysis built from the real files (tags found by keyword).
 
 import { nicheMarket } from "./market-niches.js";
-import { fakeIdea } from "./market-niche-mine.js";
+import { closestNiches } from "./market-idea-match.js";
 
 const PREFIX = "mkv-ideas-";
 const NICHE_TEXT = 1500; // characters of an idea the niche check reads (server/steamdata/niches.py MAX_IDEA)
@@ -81,14 +81,14 @@ const BIG = ["Massively Multiplayer", "MMORPG", "Open World", "Open World Surviv
 const ADULT = ["Nudity", "Sexual Content", "NSFW", "Hentai", "Mature", "Gore", "Violent"];
 // Stars move an idea in "Your order": 3 stars leave Claude's score as it is, each star more or less ±8.
 const STAR_STEP = 8;
-// An idea's score: half Claude's (from its Steam tags), half its AI niche's (50 = Steam's average chance of a hit, 100 =
-// twice that). No niche fits it, or not checked yet: Claude's alone. idea.nicheScore is set by withNiches().
+// An idea's score: half what its description says it is (the AI niches closest to it: 50 = Steam's average chance of a hit,
+// 100 = twice that), half Claude's from its Steam tags. Nothing like it: Claude's alone. idea.nicheScore is set by withNiches().
 export const nicheScore = (chance, base) => Math.round(clamp(chance / base * 50));
 export const bothScore = (idea) => { const c = idea.analysis?.score, n = idea.nicheScore; return c == null ? n ?? null : n == null ? c : Math.round((c + n) / 2); };
 export const myRank = (idea) => (bothScore(idea) ?? 40) + (idea.stars ? (idea.stars - 3) * STAR_STEP : 0);
 const SORTS = {
   mine: ["Your order", "Pinned first, then its score moved by your stars (5★ +16, 4★ +8, 3★ ±0, 2★ −8, 1★ −16)"],
-  niche: ["Its niche", "The chance of a hit in its AI niche"],
+  niche: ["Its description", "The chance of a hit for games like it, from its description"],
   claude: ["Its tags", "Claude's score from its Steam tags"],
   market: ["Tags today", "Today's market score for its tags"],
   newest: ["Newest", "The most recently added first"],
@@ -393,6 +393,7 @@ export function ideasView(ctx, files, redraw) {
   v.root = h("section.mkv-ideas", { "aria-label": "My game ideas" });
   v.repaint = () => paintList(v);
   try { v.places = JSON.parse(load(v, "places") || "{}") || {}; } catch { v.places = {}; }
+  try { v.picks = JSON.parse(load(v, "picks") || "{}") || {}; } catch { v.picks = {}; }
   v.box = h("textarea.mki-text", { rows: 4, maxlength: MAX_BOX, placeholder: "A cozy organizing game in a dwarf mine: sort ore carts against a timer, 2 hours long, made in 3 months.",
     "aria-label": "Your game idea", oninput: () => { store(v, "draft", v.box.value); paintComposer(v); } });
   v.box.value = load(v, "draft") || "";
@@ -405,7 +406,7 @@ export function ideasView(ctx, files, redraw) {
   v.root.append(
     h("div.mki-head",
       h("h2.mki-title", "Score my idea"),
-      h("p.mki-sub", "Type an idea. It's scored on two things: the AI niche it's in, and its Steam tags."),
+      h("p.mki-sub", "Type an idea. Half its score is how games like it did, going by your description. Half is its Steam tags."),
       v.mode === "test" ? h("p.mki-test", h("b", "Test mode: not saved, not Claude."), " Ideas live in this tab only, the analysis is canned from the real market files (tags found by keyword), the earlier days of the sparkline are made up. Put \"fail\" in an idea to try the error (in a list of ideas, it stops there and keeps the unsent ones in the box).") : null),
     v.composer, v.madeBox, v.list);
   paintComposer(v);
@@ -413,34 +414,45 @@ export function ideasView(ctx, files, redraw) {
   return v.root;
 }
 
-// Which AI niche each idea is in: asked once per idea and text (server/gamedata/nichecheck.py, a fraction of a cent from
-// the niche sorting's cap), then kept in this browser. v.places: { idea id: { text, niche, proposed } }.
+// Which AI niches each idea is closest to, first match wins: the one the owner picked (v.picks), the one Claude put it in
+// (v.places: asked once per idea and text, server/gamedata/nichecheck.py), or the average of the closest ones by its
+// description (market-idea-match.js), which needs no Claude: the niche sorting's cap being reached must not leave an idea
+// scored on its tags alone. Both kept in this browser as { idea id: { text, niche } }.
 const market = (v) => { try { return nicheMarket(v.ctx, v.files, v.repaint); } catch (e) { console.error(e); return null; } };
 function withNiches(v) {
   const m = market(v);
   for (const idea of v.ideas || []) {
-    const p = v.places[idea.id], r = p?.text === idea.text && p.niche && m ? m.row(p.niche.id) : null;
-    idea.place = p?.text === idea.text ? p : null;
-    idea.row = r;
-    idea.nicheScore = r ? nicheScore(r.chance, m.base) : null;
+    const at = (kept) => { const p = kept[idea.id]; return m && p?.text === idea.text && p.niche ? m.row(p.niche.id) : null; };
+    const near = m ? closestNiches(m.rows, idea.text, idea.tags) : null, picked = at(v.picks), claude = at(v.places), one = picked || claude;
+    idea.row = one || near?.rows[0] || null;
+    idea.near = near?.rows || [];
+    idea.by = picked ? "you" : claude ? "claude" : near ? "words" : null;
+    idea.nicheChance = one ? one.chance : near?.chance ?? null;
+    idea.nicheScore = idea.nicheChance == null ? null : nicheScore(idea.nicheChance, m.base);
   }
 }
+function pickNiche(v, idea, r) {
+  if (r) v.picks[idea.id] = { text: idea.text, niche: { id: r.id, name: r.name } }; else delete v.picks[idea.id];
+  store(v, "picks", JSON.stringify(v.picks));
+  paintList(v);
+}
 async function placeIdeas(v) {
-  if (v.placing || !market(v)) return;
+  if (v.placing || v.mode === "test" || !market(v)) return;
   v.placing = true;
-  v.placeError = null;
+  v.placeError = false;
   try {
     for (;;) {
       const idea = (v.ideas || []).find((i) => !i.archived && i.text.trim().length >= 10 && v.places[i.id]?.text !== i.text);
       if (!idea) break;
       const text = idea.text.trim().slice(0, NICHE_TEXT);
-      const out = v.mode === "test" ? fakeIdea(market(v).d, text) : await (await v.ctx.adminSend("niches/idea", "POST", { text })).json();
+      const out = await (await v.ctx.adminSend("niches/idea", "POST", { text })).json();
       v.places[idea.id] = { text: idea.text, niche: out.niche && { id: out.niche.id, name: out.niche.name }, proposed: out.proposed || null };
       store(v, "places", JSON.stringify(v.places));
       paintList(v);
     }
   } catch (e) {
-    if (!e.signedOut) v.placeError = e.reason || e.message || "The niche check failed";
+    v.placeError = true;   // capped, paused or busy: the match by description stands; asked again when the page is next opened
+    if (!e.signedOut) console.info("niche check:", e.reason || e.message);
   } finally {
     v.placing = false;
     paintList(v);
@@ -769,7 +781,7 @@ function paintList(v) {
   withNiches(v);
   if (!v.placing && !v.placeError && live.some((i) => v.places[i.id]?.text !== i.text)) queueMicrotask(() => placeIdeas(v));   // a new or changed idea
   const ranked = sortIdeas(shown, v.sort);
-  v.list.replaceChildren(head, ...(v.placeError ? [h("p.mki-error", `Niches: ${v.placeError} `, h("button.btn", { type: "button", onclick: () => placeIdeas(v) }, "Try again"))] : []), ...ranked.map((idea) => card(v, idea)));
+  v.list.replaceChildren(head, ...ranked.map((idea) => card(v, idea)));
   if (v.flash) {
     const el = v.list.querySelector(`[data-idea="${v.flash}"]`);
     v.flash = null;
@@ -792,11 +804,18 @@ function card(v, idea) {
   const tile = (title, value, share, note, extra) => h("div.mki-tile", h("span.mki-tile-t", title), h("b", value), share == null ? null : h("i.mki-meter", { "aria-hidden": "true" }, h("i", { style: `width:${clamp(share)}%` })), h("small", note), extra || null);
 
   const body = [];
-  if (a || row || idea.place) body.push(h("div.mki-tiles",
-    row ? tile("Its niche", percent(row.chance), idea.nicheScore, `chance of a hit, average ${percent(m.base)}`)
-      : tile("Its niche", idea.place ? "New" : v.placing ? "…" : "–", null, idea.place ? `Nothing like it on the list${idea.place.proposed ? `: ${idea.place.proposed}` : ""}` : v.placing ? "Finding its niche" : "Not checked yet"),
+  const chance = idea.nicheChance, from = { you: "the niche you picked", claude: "the niche Claude put it in", words: "the games closest to it" }[idea.by];
+  if (a || row) body.push(h("div.mki-tiles",
+    row ? tile("Its description", idea.nicheScore, idea.nicheScore, `of 100: ${percent(chance)} chance of a hit in ${from}, the average is ${percent(m.base)}`)
+      : tile("Its description", market(v) ? "New" : "…", null, market(v) ? "Nothing like it on the list" : "Loading the niches"),
     tile("Its Steam tags", a?.score ?? "–", a?.score ?? null, "of 100, Claude's score"),
     last ? tile("Its tags today", last.score, points.length > 1 ? null : last.score, "of 100, an average tag is 50", points.length > 1 ? sparkline(v.ctx, points) : null) : null));
+  // The closest niches: a click says which one it is, a second click goes back to the average.
+  const options = [...new Set([...(row ? [row] : []), ...idea.near])];
+  if (options.length) body.push(h("h4.mki-h", "Games closest to it"), h("p.mki-muted", idea.by === "words" ? "Its score is their average. Is it one of these? Pick it." : "Its score comes from the marked one."),
+    h("div.mki-near", options.map((r) => { const on = idea.by !== "words" && r === row; return h("button", { type: "button", "aria-pressed": String(on), onclick: () => pickNiche(v, idea, on ? null : r) },
+      h("img", { src: `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${r.games[0].appid}/${v.files.games?.art?.[r.games[0].appid] || "header.jpg"}`, alt: "", loading: "lazy", onerror: (e) => { e.currentTarget.style.visibility = "hidden"; } }),
+      h("b", r.name), h("span", `${percent(r.chance)} chance`)); })));
   const more = (title, ...kids) => h("details.mki-more", h("summary", title), ...kids);
   if (a) {
     const t = a.timing || {}, stats = new Map((v.files.trends?.tags || []).map((r) => [r.tag, r]));
@@ -807,7 +826,7 @@ function card(v, idea) {
       return h("div.mki-sub", { title: s.reason }, h("span.mki-sub-l", meta[1]), h("b.mki-sub-n", s.score ?? "–"),
         h("span.mki-sub-bar", { "aria-hidden": "true" }, h("span", { class: `mki-${band(s.score)[0]}`, style: `width:${s.score ?? 0}%` })));
     })));
-    if (row) body.push(h("h4.mki-h", "The niche it's in"), m.card(row));
+    if (row) body.push(more(`More about ${row.name}`, m.card(row)));
     if (a.pivots?.length) body.push(more("How to make it stronger", h("ul", a.pivots.map((p) => h("li", h("b", p.change), " ", h("span", p.why), tryIt(`${idea.text}\n\nPivot: ${p.change}`))))));
     if (a.alternatives?.length) body.push(more("Other ideas the data likes", h("ul", a.alternatives.map((x) => h("li", h("b", x.idea), " ", h("span", x.why), tryIt(x.idea))))));
     if (a.risks?.length) body.push(more("Risks", h("ul", a.risks.map((r) => h("li", r)))));
@@ -815,7 +834,7 @@ function card(v, idea) {
       t.detail ? h("p", h("b", "Timing: "), t.detail) : null, t.watch ? h("p", h("b", "Watch: "), t.watch) : null, a.hook ? h("p", h("b", "The hook: "), a.hook) : null, a.has?.length ? h("p", h("b", "Already has: "), a.has.join(", ")) : null,
       h("div.mki-tags", a.tags.map((x) => { const r = stats.get(x.id); return h("span.mki-chip", { title: x.why || null }, x.name, r ? h("small", ` ${pct(r.hitRate)} hit`) : null); })),
       (idea.analyses || []).length > 1 ? h("p", "Claude's scores so far: ", idea.analyses.map((x) => `${x.score ?? "–"} (${shortDay(x.day)})`).join(" → ")) : null));
-  } else if (row) body.push(h("h4.mki-h", "The niche it's in"), m.card(row));
+  } else if (row) body.push(more(`More about ${row.name}`, m.card(row)));
 
   const editing = v.editing.has(idea.id);
   const notes = editing ? notesForm(v, idea) : idea.notes ? h("p.mki-notes", h("b", "Notes: "), ...linkify(h, idea.notes)) : null;
@@ -833,10 +852,10 @@ function card(v, idea) {
   const open = v.open.has(idea.id);
   const toggle = () => { if (v.open.has(idea.id)) v.open.delete(idea.id); else v.open.add(idea.id); store(v, "open", JSON.stringify([...v.open])); paintList(v); };
   const summary = h("button.mki-summary", { type: "button", "aria-expanded": String(open), onclick: toggle },
-    h("span.mki-s-score", { class: `mki-${cls}`, title: `${word}: half its niche, half its Steam tags` }, both ?? "–"),
+    h("span.mki-s-score", { class: `mki-${cls}`, title: `${word}: half its description, half its Steam tags` }, both ?? "–"),
     h("span.mki-s-main",
       h("b.mki-s-title", ideaTitle(idea.text)),
-      h("span.mki-s-sub", [a?.timing?.advice ? { now: "Make now", soon: "Soon", wait: "Wait" }[a.timing.advice] || a.timing.advice : null, row ? `${row.name}, ${percent(row.chance)} chance` : idea.place ? "New kind of game" : v.placing ? "Finding its niche…" : null, a?.score != null ? `tags ${a.score}` : null].filter(Boolean).join(" · "))),
+      h("span.mki-s-sub", [a?.timing?.advice ? { now: "Make now", soon: "Soon", wait: "Wait" }[a.timing.advice] || a.timing.advice : null, row ? `${idea.by === "words" ? "like " : ""}${row.name}` : null, idea.nicheScore != null ? `description ${idea.nicheScore}` : null, a?.score != null ? `tags ${a.score}` : null].filter(Boolean).join(" · "))),
     row ? h("span.mki-s-art", { "aria-hidden": "true" }, ...row.games.slice(0, 3).map((g) => h("img", { src: `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${g.appid}/${v.files.games?.art?.[g.appid] || "header.jpg"}`, alt: "", loading: "lazy", onerror: (e) => e.currentTarget.remove() }))) : null,
     busy?.started ? h("span.mki-s-busy", busy.improving ? "improving…" : "scoring…") : null,
     h("span.mki-s-chev", { "aria-hidden": "true" }, open ? "▾" : "▸"));
@@ -1180,6 +1199,13 @@ const CSS = `
 .mkv-ideas .mki-tile-t { color: var(--fb-ink-2); font-size: 0.85rem; }
 .mkv-ideas .mki-tile b { font-size: 1.9rem; line-height: 1.25; color: var(--fb-title); }
 .mkv-ideas .mki-tile small { color: var(--fb-ink-2); font-size: 0.8rem; margin-top: 5px; }
+.mkv-ideas .mki-near { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 8px 0 16px; }
+.mkv-ideas .mki-near button { appearance: none; display: flex; flex-direction: column; gap: 3px; padding: 6px 6px 9px; border: 2px solid transparent; border-radius: 10px; background: var(--fb-hover); color: var(--fb-ink-2); font: inherit; font-size: 0.85rem; line-height: 1.25; text-align: left; cursor: pointer; }
+.mkv-ideas .mki-near button:hover { border-color: var(--fb-line); }
+.mkv-ideas .mki-near [aria-pressed="true"] { border-color: var(--fb-accent); }
+.mkv-ideas .mki-near button:focus-visible { outline: 2px solid var(--fb-accent); outline-offset: 2px; }
+.mkv-ideas .mki-near img { width: 100%; aspect-ratio: 460 / 215; object-fit: cover; border-radius: 6px; margin-bottom: 4px; }
+.mkv-ideas .mki-near b { color: var(--fb-title); }
 .mkv-ideas .mki-meter { display: block; height: 9px; border-radius: 5px; background: var(--fb-line); overflow: hidden; }
 .mkv-ideas .mki-meter i { display: block; height: 100%; background: var(--fb-positive); }
 .mkv-ideas .mki-h { margin: 16px 0 8px; font-size: 1rem; color: var(--fb-title); }

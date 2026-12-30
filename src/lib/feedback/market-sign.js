@@ -36,6 +36,7 @@ const plural = (n, w, ws = w + "s") => `${num(n)} ${n === 1 ? w : ws}`;
 const dayDate = (d) => { const t = new Date(d * DAY * 1000); return `${MONTHS[t.getUTCMonth()]} ${t.getUTCDate()}, ${t.getUTCFullYear()}`; };
 const dayShort = (d) => { const t = new Date(d * DAY * 1000); return `${MONTHS[t.getUTCMonth()]} ${t.getUTCDate()}`; };
 const storeUrl = (appid) => `https://store.steampowered.com/app/${appid}/`;
+let art = {};   // store pictures at their newer addresses, from games.json
 const capsule = (appid) => `https://shared.cloudflare.steamstatic.com/store_item_assets/steam/apps/${appid}/capsule_231x87.jpg`;
 const ageWords = (age) => age < 60 ? plural(age, "day") : age < 730 ? `${Math.round(age / 30.4)} months` : `${(age / 365).toFixed(1)} years`;
 
@@ -401,6 +402,7 @@ export function signView(ctx, files, redraw) {
   const h = C.h;
   if (!files?.overview || !files?.upcoming || !files?.godot || !files?.trends) return h("div.mkv-sign", h("p.mks-empty", "Loading the leads…"));
   lastTrends = files.trends;
+  art = files.art || {};
   const d = data(files);
   const tagName = tagNameOf(files);
   const root = h("div.mkv-sign", toolbar(d, files, tagName), S.view === "table" ? tableView(d, tagName) : boardView(d, tagName));
@@ -460,7 +462,7 @@ function boardView(d, tagName) {
 function thumb(e) {
   if (badImg.has(e.appid)) return null;
   const h = C.h;
-  const img = h("img", { src: capsule(e.appid), alt: "", loading: "lazy", decoding: "async", width: 120, height: 45 });
+  const img = h("img", { src: art[e.appid] ? `https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/${e.appid}/${art[e.appid]}` : capsule(e.appid), alt: "", loading: "lazy", decoding: "async", width: 120, height: 45 });
   const box = h("a.mks-thumb", { href: storeUrl(e.appid), target: "_blank", rel: "noopener", tabindex: "-1", "aria-hidden": "true" }, img);
   img.addEventListener("error", () => { badImg.add(e.appid); box.remove(); });
   return box;

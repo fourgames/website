@@ -1,7 +1,7 @@
-// Tests for market-look-numbers.js. Run: node --test src/lib/feedback/market-looks.test.mjs
+// Tests for market-mygame-numbers.js. Run: node --test src/lib/feedback/market-mygame.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { company, findNiches, nichePrices, nicheTags } from "./market-look-numbers.js";
+import { company, findNiches, nichePrices, nicheTags } from "./market-mygame-numbers.js";
 
 const g = (appid, price, earn, allTags = [1], rev = 1000) => ({ appid, name: `G${appid}`, price, earn, allTags, rev });
 

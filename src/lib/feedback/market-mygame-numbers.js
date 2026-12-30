@@ -1,4 +1,4 @@
-// The numbers behind market-looks.js, without the page: which games to compare a niche's game with, what they charge, which
+// The numbers behind market-mygame.js, without the page: which games to compare a niche's game with, what they charge, which
 // tags their hits carry, and finding a niche by words.
 
 export const HIT = 90, ENOUGH = 8, FULL = 24;   // under ENOUGH games of its own, a niche borrows the most similar ones, up to FULL

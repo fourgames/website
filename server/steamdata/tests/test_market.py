@@ -373,7 +373,8 @@ def test_art_asks_once_a_month_and_keeps_only_hashed_addresses(tmp_path, monkeyp
 
 def test_art_wanted_and_alone_hits():
     g = lambda appid, earn, **kw: SimpleNamespace(**{"appid": appid, "earn": earn, "release_day": TODAY - 50, "coming_soon": False,
-                                                     "reviews": 10, "tags": (INDIE,), "price": 999, **kw})
-    games = [g(i, i) for i in range(1, 31)] + [g(50, 95), g(51, 40), g(52, 99, reviews=9000)]
+                                                     "reviews": 10, "tags": (INDIE,), "price": 999, "godot": False, "developers": ("Dev",), "publishers": (), **kw})
+    games = [g(i, i) for i in range(1, 31)] + [g(50, 95), g(51, 40), g(52, 99, reviews=9000), g(60, 5, godot=True, reviews=40), g(61, 5, godot=True), g(62, None, godot=True, coming_soon=True),
+                                              g(63, 5, godot=True, reviews=40, publishers=("Big",)), g(64, None, developers=("Four Games",))]
     want = market.art_wanted(games, {i: [7] for i in range(1, 31)}, {50: ["odd one", 1], 51: ["other", 1]}, TODAY)
-    assert set(want) == set(range(19, 31)) | {50, 52}  # the niche's 12 best, the one-of-a-kind hit, the breakout
+    assert set(want) == set(range(19, 31)) | {50, 52, 60, 62, 64}  # the niche's 12 best, the one-of-a-kind hit, the breakout

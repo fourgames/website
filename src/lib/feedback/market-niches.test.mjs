@@ -249,3 +249,16 @@ test("a card draws with every kind of detail, screenshots included", async () =>
   look(kit.card(kit.row(1)));
   assert.ok(shots.includes("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/ss_1.jpg"));
 });
+
+test("easy and pays well: quick niches with hits that paid come first, online games and thin evidence stay out", async () => {
+  const { gapData } = await import("./market-niche-gaps.js");
+  const today = 20000, listed = {}, all = [];
+  const niche = (id, hits, rev, n = 20) => { listed[id] = [`n${id}`, 0, ""]; for (let i = 0; i < n; i++) all.push({ appid: id * 100 + i, name: "g", day: today - 400, niche: [id], earn: i < hits ? 95 : 10, rev: i < hits ? rev : 100, reviews: 50, price: 999, tags: [], allTags: [] }); };
+  niche(1, 6, 100000); niche(2, 6, 100000); niche(3, 6, 1000); niche(4, 6, 100000); niche(5, 4, 9e6); niche(6, 6, 100000);
+  const work = (months, online = 0) => [months, 2, 2, 2, online, "Balancing"];
+  const { groups, rows } = gapData({ base: { hit: 0.1 }, sorted: all, soon: [], all, listed }, today, {}, [], new Set(), {}, null, { 1: work(3), 2: work(12), 3: work(3), 4: work(1, 1), 5: work(1) });
+  const ids = groups.easy.map((r) => r.id);
+  assert.equal(ids[0], 1);
+  assert.deepEqual([...ids].sort(), [1, 2, 3], "4 is online, 5 has too few hits, 6 isn't rated");
+  assert.equal(rows.find((r) => r.id === 1).hitMade, 100000);
+});

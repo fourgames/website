@@ -219,6 +219,8 @@ ART_MAX_AGE = 30         # days until a game's address is asked for again
 ART_MAX_REQUESTS = 200   # per build
 ART_PER_NICHE = 12       # each niche's best earners, among small games and among all
 ART_PLAIN = "header.jpg"
+OWN_STUDIO = "Four Games"
+SIGN_REVIEWS = 30        # released Godot games below this are rarely worth signing
 
 
 def is_small(g: Game) -> bool:
@@ -229,7 +231,8 @@ def is_small(g: Game) -> bool:
 def art_wanted(games: list[Game], per: dict[int, list[int]], alone: dict[int, list], today: int,
                near: dict[str, list[int]] | None = None) -> list[int]:
     """The games section 7 draws: each niche's best earners (small games and all), its similar games, the
-    hits that fit no niche, and the big hits of its "after a hit" view."""
+    hits that fit no niche, and the big hits of its "after a hit" view. Then our own games, and the
+    self-published Godot games "Who should I sign?" can list."""
     by: dict[int, list[Game]] = {}
     want: dict[int, None] = {a: None for listed in (near or {}).values() for a in listed}
     recent = [g for g in games if g.release_day is not None and not g.coming_soon and today - RECENT_DAYS <= g.release_day <= today]
@@ -241,6 +244,10 @@ def art_wanted(games: list[Game], per: dict[int, list[int]], alone: dict[int, li
     for listed in by.values():
         small = [g for g in listed if is_small(g)]
         for g in listed[:ART_PER_NICHE] + small[:ART_PER_NICHE]:
+            want[g.appid] = None
+    for g in games:
+        if OWN_STUDIO in g.developers or OWN_STUDIO in g.publishers or g.godot and self_published(g) and (
+                g.coming_soon or g.release_day is not None and today - g.release_day <= RECENT_DAYS and g.reviews >= SIGN_REVIEWS):
             want[g.appid] = None
     return list(want)
 

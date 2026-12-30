@@ -211,6 +211,10 @@ export function nicheMarket(ctx, files, paint) {
   return kit.by.get(paint);
 }
 
+// Another view (the summary on top) opens a niche: its row and the preset list to show it in.
+let want = null;
+export const openNiche = (key, list = "chance") => { want = { key, list }; };
+
 export function nicheView(ctx, files, redraw) {
   const today = files.overview?.today ?? Math.floor(Date.now() / 86400000);
   if (!kept || kept.games !== files.games || kept.upcoming !== files.upcoming) {
@@ -225,6 +229,7 @@ export function nicheView(ctx, files, redraw) {
     try { ctx.store.set(`${PREFIX}view`, ""); } catch {}
   }
   const v = kept, h = ctx.h, d = v.data;
+  if (want) { v.want = want; v.ago = 0; v.group = { kind: "all", id: null }; want = null; }
   const paint = () => redraw();
   const settings = () => controls(ctx, v, files, paint);
   if (!d.all.length) return h("div", h("p.mm-note", "The market's game list hasn't loaded."), settings());
@@ -286,10 +291,12 @@ export function nicheView(ctx, files, redraw) {
   const main = !d.hasColumn || !d.sorted.length
     ? h("p.mm-note.mm-stale", !d.hasColumn ? "The server's market files don't have niches yet (they're added on the next nightly build)." : "No game has been sorted into a niche yet.")
     : gapsView(ctx, v, d, files, today, newNiches(d.rows), fam, paint, (then) => { const past = nicheData(filesOn(files, then), then); return [past, newNiches(past.rows)]; });
-  return h("div.mmn", settings(), main,
+  const spent = files.status?.spent, cap = Number((ctx.niches ? ctx.niches() : {}).capUsd) || DEFAULT_CAP;
+  return h("div.mmn", main,
     fold("after", "After a big hit: did the next ones sell?", after),
     fold("mine", "My games and idea checker", () => mineAndIdea(ctx, v, d, today, paint)),
     fold("table", "Every niche in a table", everyNiche),
+    fold("job", `Claude's sorting${spent == null ? "" : `: $${spent.toFixed(2)} of $${cap} used`}`, settings),
     fold("how", "How this works", how));
 }
 

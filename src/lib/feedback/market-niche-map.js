@@ -2,37 +2,43 @@
 // A dot's size is what a typical game in it made, and how solid it is how far to trust it. Niches outside the picked
 // preset and filters are faint. Clicking a dot opens that niche's card under the chart.
 //
-// nicheMap(ctx, { rows, listed, base, picked, onpick, trustOf, usd }) returns one element; rows as gapData() makes them.
+// With work: true ("Easy and pays well") the chart is the months to make against what a try is worth, and the green corner is
+// quick and well paid.
+//
+// nicheMap(ctx, { rows, listed, base, picked, onpick, trustOf, usd, work }) returns one element; rows as gapData() makes them.
 
 const W = 760, H = 520, M = { top: 14, right: 18, bottom: 50, left: 52 };
 const SOLID = { 1: 0.12, 2: 0.45, 3: 0.95 };    // by trust level
 export const ZONE_CHANCE = 1.4;                 // the green corner: this many times the average chance, and fewer new games than half of them
 
-export function nicheMap(ctx, { rows, listed, base, picked, onpick, trustOf, usd }) {
+export function nicheMap(ctx, { rows, listed, base, picked, onpick, trustOf, usd, work = false }) {
   const h = ctx.h, s = ctx.svgEl;
   if (rows.length < 3) return null;
   const median = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
-  const lx = (v) => Math.log10(v + 1), x1 = lx(Math.max(...rows.map((r) => r.made))) * 1.03;
-  const lo = Math.max(0, Math.min(...rows.map((r) => r.chance)) - 0.01), hi = Math.max(...rows.map((r) => r.chance)) + 0.015;
-  const x = (v) => M.left + lx(v) / x1 * (W - M.left - M.right), y = (v) => H - M.bottom - (v - lo) / (hi - lo) * (H - M.top - M.bottom);
+  const xOf = (r) => work ? r.work.months : r.made, yOf = (r) => work ? r.worth : r.chance, ys = rows.map(yOf);
+  const lx = (v) => Math.log10(work ? v : v + 1), x0 = work ? lx(Math.min(...rows.map(xOf))) - 0.05 : 0, x1 = lx(Math.max(...rows.map(xOf))) * 1.03;
+  const ly = (v) => work ? Math.log10(v) : v, lo = work ? ly(Math.min(...ys)) - 0.05 : Math.max(0, Math.min(...ys) - 0.01), hi = work ? ly(Math.max(...ys)) + 0.1 : Math.max(...ys) + 0.015;
+  const x = (v) => M.left + (lx(v) - x0) / (x1 - x0) * (W - M.left - M.right), y = (v) => H - M.bottom - (ly(v) - lo) / (hi - lo) * (H - M.top - M.bottom);
   const top = Math.max(...rows.map((r) => r.typical || 0), 1), size = (v) => 3 + 10 * Math.sqrt((v || 0) / top);
-  const splitX = median(rows.map((r) => r.made)), splitY = base * ZONE_CHANCE;
+  const splitX = median(rows.map(xOf)), splitY = work ? median(ys) : base * ZONE_CHANCE;
   const percent = (v) => `${Math.round(v * 100)}%`;
-  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, class: "mnm-svg", role: "img", "aria-label": "Every niche: new games last year against the chance of a hit" });
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, class: "mnm-svg", role: "img", "aria-label": work ? "Niches: months to make against what a try is worth" : "Every niche: new games last year against the chance of a hit" });
   const text = (attrs, words) => { const el = s("text", attrs); el.textContent = words; svg.append(el); return el; };
   svg.append(s("rect", { x: M.left, y: M.top, width: x(splitX) - M.left, height: y(splitY) - M.top, rx: 8, class: "mnm-zone" }));
-  for (let v = Math.ceil(lo * 20) / 20; v <= hi; v += 0.05) {
+  const steps = work ? [1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000].filter((v) => ly(v) >= lo && ly(v) <= hi) : [];
+  if (!work) for (let v = Math.ceil(lo * 20) / 20; v <= hi; v += 0.05) steps.push(v);
+  for (const v of steps) {
     svg.append(s("line", { x1: M.left, x2: W - M.right, y1: y(v), y2: y(v), class: "mnm-grid" }));
-    text({ x: M.left - 7, y: y(v) + 4, "text-anchor": "end", class: "mnm-axis" }, percent(v));
+    text({ x: M.left - 7, y: y(v) + 4, "text-anchor": "end", class: "mnm-axis" }, work ? usd(v) : percent(v));
   }
-  for (const v of [0, 1, 3, 10, 30, 100, 300, 1000]) if (lx(v) <= x1) text({ x: x(v), y: H - M.bottom + 17, "text-anchor": "middle", class: "mnm-axis" }, v.toLocaleString("en-US"));
-  text({ x: (M.left + W - M.right) / 2, y: H - 8, "text-anchor": "middle", class: "mnm-axis" }, "New games last year");
-  text({ x: 14, y: (M.top + H - M.bottom) / 2, "text-anchor": "middle", transform: `rotate(-90 14 ${(M.top + H - M.bottom) / 2})`, class: "mnm-axis" }, "Chance of a hit");
-  svg.append(s("line", { x1: M.left, x2: W - M.right, y1: y(base), y2: y(base), class: "mnm-average" }));
-  text({ x: W - M.right, y: y(base) - 5, "text-anchor": "end", class: "mnm-axis" }, `Average ${percent(base)}`);
+  for (const v of work ? [1, 2, 3, 6, 12, 24, 36] : [0, 1, 3, 10, 30, 100, 300, 1000]) if (lx(v) >= x0 && lx(v) <= x1) text({ x: x(v), y: H - M.bottom + 17, "text-anchor": "middle", class: "mnm-axis" }, v.toLocaleString("en-US"));
+  text({ x: (M.left + W - M.right) / 2, y: H - 8, "text-anchor": "middle", class: "mnm-axis" }, work ? "Months to make (Claude's guess)" : "New games last year");
+  text({ x: 14, y: (M.top + H - M.bottom) / 2, "text-anchor": "middle", transform: `rotate(-90 14 ${(M.top + H - M.bottom) / 2})`, class: "mnm-axis" }, work ? "What a try is worth" : "Chance of a hit");
+  if (!work) svg.append(s("line", { x1: M.left, x2: W - M.right, y1: y(base), y2: y(base), class: "mnm-average" }));
+  if (!work) text({ x: W - M.right, y: y(base) - 5, "text-anchor": "end", class: "mnm-axis" }, `Average ${percent(base)}`);
 
-  const inZone = (r) => r.made <= splitX && r.chance >= splitY, on = (r) => listed.has(r.key);
-  const spots = new Map(rows.map((r) => [r, { cx: x(r.made), cy: y(r.chance), r: size(r.typical) }]));
+  const inZone = (r) => xOf(r) <= splitX && yOf(r) >= splitY, on = (r) => listed.has(r.key);
+  const spots = new Map(rows.map((r) => [r, { cx: x(xOf(r)), cy: y(yOf(r)), r: size(r.typical) }]));
   const order = [...rows].sort((a, b) => on(a) - on(b) || (a.key === picked) - (b.key === picked) || spots.get(b).r - spots.get(a).r);
   for (const r of order) {
     const { cx, cy, r: R } = spots.get(r), [, level, word] = trustOf(r.n);
@@ -44,7 +50,7 @@ export function nicheMap(ctx, { rows, listed, base, picked, onpick, trustOf, usd
   // Names where they fit: the picked one, then the green corner, then the best of the rest.
   const placed = [], dots = rows.filter(on).map((r) => { const { cx, cy, r: R } = spots.get(r); return [cx - R, cy - R, cx + R, cy + R, r]; });
   const clear = (b, own) => ![...placed, ...dots].some((p) => p[4] !== own && b[0] < p[2] && b[2] > p[0] && b[1] < p[3] && b[3] > p[1]);
-  for (const r of rows.filter(on).sort((a, b) => (b.key === picked) - (a.key === picked) || inZone(b) - inZone(a) || b.chance - a.chance)) {
+  for (const r of rows.filter(on).sort((a, b) => (b.key === picked) - (a.key === picked) || inZone(b) - inZone(a) || (work ? b.worth / b.work.months - a.worth / a.work.months : b.chance - a.chance))) {
     if (placed.length >= 30) break;
     const { cx, cy, r: R } = spots.get(r), name = r.name.length > 34 ? `${r.name.slice(0, 32).trimEnd()}…` : r.name, w = name.length * 5.7 + 4;
     const at = [[cx + R + 4, cy - 6], [cx - R - 4 - w, cy - 6], [cx - w / 2, cy - R - 14], [cx - w / 2, cy + R + 3]].map(([l, t]) => [l, t, l + w, t + 12])
@@ -56,14 +62,14 @@ export function nicheMap(ctx, { rows, listed, base, picked, onpick, trustOf, usd
 
   const tip = h("div.mnm-tip", { hidden: true });
   const box = h("div.mnm",
-    h("p.mnm-key", h("i.mnm-corner"), h("b", "Green corner:"), " few new games, high chance. ", h("b", "Bigger dot:"), " a typical game made more. ", h("b", "More solid dot:"), " more to trust. Click a dot to see the niche."),
+    h("p.mnm-key", h("i.mnm-corner"), h("b", "Green corner:"), work ? " quick to make, and worth more than most. " : " few new games, high chance. ", h("b", "Bigger dot:"), " a typical game made more. ", h("b", "More solid dot:"), " more to trust. Click a dot to see the niche."), work ? h("p.mnm-key", h("b", "What a try is worth:"), " its chance of a hit times what a typical hit made.") : null,
     h("div.mnm-scroll", svg), tip);
   const find = (e) => e.target.__row || e.target.closest?.(".mnm-dot")?.__row;
   svg.addEventListener("pointermove", (e) => {
     const r = find(e);
     tip.hidden = !r;
     if (!r) return;
-    tip.replaceChildren(h("b", r.name), h("span", `${percent(r.chance)} chance of a hit`), h("span", `${trustOf(r.n)[2]} trust, ${r.n} games`), h("span", `${r.made} new last year`), h("span", `A typical one made ${usd(r.typical)}`));
+    tip.replaceChildren(h("b", r.name), h("span", `${percent(r.chance)} chance of a hit`), h("span", `${trustOf(r.n)[2]} trust, ${r.n} games`), work ? h("span", `About ${r.work.months} months to make`) : h("span", `${r.made} new last year`), h("span", `A typical one made ${usd(r.typical)}`));
     const b = box.getBoundingClientRect(), left = e.clientX - b.left + 14;
     tip.style.left = `${left + 210 > b.width ? Math.max(4, left - 238) : left}px`;
     tip.style.top = `${e.clientY - b.top + 14}px`;

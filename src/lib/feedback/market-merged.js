@@ -1,14 +1,16 @@
-// The dashboard's Market section, final merged design: the Briefing layout (a "Today" summary in
-// sentences, then three big question tabs) with the best parts of the other designs:
+// The dashboard's Market section, a summary in pictures ("Right now": the niches worth
+// knowing, the games breaking out, the ones to sign; the same in words folded under it), then four question tabs:
 //   1. What should I make next?  two views. AI niches (market-niches.js, market-niche-gaps.js, market-niche-map.js):
-//      Claude's niches from each game's store text, by the chance of a hit. Steam tags: one small-team filter; "Rising now" (tags players
+//      Claude's niches from each game's store text, by the chance of a hit or by how easy they are to make against what they
+//      earn, one at a time with Previous and Next, then all on one chart. Steam tags: one small-team filter; "Rising now" (tags players
 //      want more of: reviews per new game and share of new reviews and players climbing, with
 //      sparklines, a stage and an action); the top 25 by score
 //      as bars; every tag as a dot (rivals vs hit chance, sized by reviews, brightness by review pace); a niche table whose
 //      rows open a line in plain words; and the gap finder from market-gaps.js.
-//   2. How is Steam doing?       games released vs Steam's peak players (this year as a dashed pace),
+//   2. How is Steam doing?       its answers as tiles, when to release (day, hour, calendar), games released vs Steam's peak players (this year as a dashed pace),
 //      how many new games disclose AI on their store page (by month), what new games cost (by month and price band), what's doing well right now (releases by hit index), and all of today's alerts, folded.
-//   3. My game                   three views: market-ideas.js scores an idea against the market; market-tags.js holds a
+//   3. My game                   market-mygame.js: one of our games or an idea, with its chance, price, tags, release months and
+//      rivals. From there: market-ideas.js scores an idea against the market; market-tags.js holds a
 //      game's tags against the games most like it (ctx.openTags({ tags, about }) opens it on an idea's tags);
 //      market-price.js shows which prices went with doing well among games like it.
 //   4. Who should I sign?        market-sign.js (its own state and CSS).
@@ -21,9 +23,9 @@ import { ideasView } from "./market-ideas.js";
 import { tagsView, openWith as openTagsWith } from "./market-tags.js";
 import { priceView, priceTrends } from "./market-price.js";
 import { insightsSection, saleEarly } from "./market-insights.js";
-import { nicheView, NICHE_CSS } from "./market-niches.js";
+import { nicheView, nicheMarket, openNiche, NICHE_CSS } from "./market-niches.js";
 import { VIEW_CSS } from "./market-niche-views.js";
-import { looksView, LOOKS } from "./market-looks.js";
+import { myGameView } from "./market-mygame.js";
 
 const DAY = 86400;
 const PREFIX = "mkv-merged-";
@@ -38,11 +40,12 @@ const META = ["Indie", "Free to Play", "Early Access", "Replay Value", "Great So
 // Joke and crude games (e.g. "Penis Bird") stay out of the Today box and sink to the end of the alerts.
 const CRUDE = /\b(penis|dick|cock|boobs?|tits|butt|fart|poop|hentai|waifu|sex|sexy|nsfw|porn|nude|horny|manhole|wiener|weiner)\b/i;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-// The pages: [name, what it's for, its views: [id, name]]. st.tab is a view's id.
+// The pages: [name, what it's for, its views: [id, name]]. st.tab is a view's id. "more": opened from the first view, so its
+// button only shows while it's open.
 const PAGES = [
   ["What should I make next?", "Niches with the best chance of a hit", [["niches", "AI niches"], ["make", "Steam tags"]]],
   ["How is Steam doing?", "When to release, what's working now", [["steam", ""]]],
-  ["My game", "Score an idea, find its tags and price", [["ideas", "Score my idea"], ["tags", "Find my tags"], ["price", "Set my price"]]],
+  ["My game", "Its price, tags, rivals and release", [["plan", "My game"], ["ideas", "Score my idea"], ["tags", "Find my tags", "more"], ["price", "Set my price", "more"]]],
   ["Who should I sign?", "Self-published games worth a message", [["sign", ""]]],
 ];
 const SEEN_DAYS = 30;      // the Today box forgets a seen item after this long
@@ -738,7 +741,7 @@ const st = {
   tab: "niches", small: true, sort: "best", shown: 15, q: "", sel: null, qMin: 10,
   rel: { days: 30, indie: true, self: false, godot: false, adult: false }, relShown: 25,
 };
-const NEEDS = { make: ["trends", "games", "growth"], sign: ["trends", "upcoming", "godot"], steam: ["growth", "trends", "games", "godot"], ideas: ["trends", "games", "growth", "upcoming"], tags: ["trends", "games", "upcoming", "godot"], price: ["trends", "games", "upcoming", "godot"], niches: ["games", "upcoming", "niches-status"] };
+const NEEDS = { plan: ["trends", "games", "upcoming", "growth", "godot"], make: ["trends", "games", "growth"], sign: ["trends", "upcoming", "godot"], steam: ["growth", "trends", "games", "godot"], ideas: ["trends", "games", "growth", "upcoming"], tags: ["trends", "games", "upcoming", "godot"], price: ["trends", "games", "upcoming", "godot"], niches: ["games", "upcoming", "niches-status"] };
 const today = () => st.files.overview?.today ?? Math.floor(Date.now() / 1000 / DAY);
 const tagNames = () => st.files.overview?.tags || {};
 const storeUrl = (appid) => `https://store.steampowered.com/app/${appid}/`;
@@ -816,7 +819,7 @@ export function marketView(ctx) {
   restore();
   st.root = C.h("div.mk.mkv-merged");
   draw();
-  load(LOOK in LOOKS ? LOOK_FILES : ["overview", "trends", "upcoming", "godot", "growth", ...NEEDS[st.tab]]);
+  load(["overview", "trends", "upcoming", "godot", "growth", "games", ...NEEDS[st.tab]]);
   return st.root;
 }
 
@@ -846,41 +849,38 @@ async function load(names) {
   }));
 }
 
-// ?look=a..d: versions of one single Market page to choose from (market-looks.js).
-const LOOK = new URLSearchParams(typeof location === "undefined" ? "" : location.search).get("look");
-const LOOK_FILES = ["overview", "trends", "games", "upcoming", "growth", "godot"];
-function lookTab() {
-  try {
-    const l = memo("launchWeeks", () => launchWeeks(st.files.growth));
-    const hour = hoursNow(l), days = (l?.days || []).map((d, i) => [d.share, i]).filter(([v]) => v != null).sort((a, b) => b[0] - a[0]);
-    const kinds = l ? monthKinds(l)?.kinds : null, names = (keys) => (kinds || []).map((k, i) => keys.includes(k?.key) ? MONTHS[i] : null).filter(Boolean);
-    const when = l && { day: days.length ? ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][days[0][1]] : null, time: hour ? `${hour.two((hour.best.from + 1) % 24)}:00` : null,
-      good: names(["stable", "good"]), avoid: names(["avoid", "weak"]) };
-    return looksView(C, { ...Object.fromEntries(LOOK_FILES.map((n) => [n, st.files[n]])), when,
-      // The parts of "How is Steam doing?", whole: the day-by-day calendar with weekdays and hours, then the rest.
-      calendar: () => l && [launchDays(l), launchHours(l), l.cells ? launchHeat(l) : launchCalendar(l), l.cells ? fold("launch-weeks", "Week by week, with Steam's events", launchCalendar(l)) : null, fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l)))],
-      steam: () => { const g = st.files.growth, u = { section, pct, num };
-        return [insightsSection(C, g?.insights, u), crowdSection(), priceSection(), releasesSection(),
-          section("Too early to trust", "Weeks of daily data, not years. Check again in spring 2027.", launchDiscounts(g?.launchDiscounts), saleEarly(C, g?.insights, u)), alertsFold()]; } }, LOOK, draw, ideasTab);
-  } catch (e) { console.error(e); return C.h("p.mm-note", `This version couldn't draw: ${e.message}`); }
+// The best weekday and hour to release, and the months the calendar marks: { day, time, good, avoid }, or null.
+function releaseWhen() {
+  const l = memo("launchWeeks", () => launchWeeks(st.files.growth));
+  if (!l) return null;
+  const hour = hoursNow(l), days = (l.days || []).map((d, i) => [d.share, i]).filter(([v]) => v != null).sort((a, b) => b[0] - a[0]);
+  const kinds = monthKinds(l)?.kinds, names = (keys) => (kinds || []).map((k, i) => keys.includes(k?.key) ? MONTHS[i] : null).filter(Boolean);
+  return { day: days.length ? ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][days[0][1]] : null, time: hour ? `${hour.two((hour.best.from + 1) % 24)}:00` : null,
+    good: names(["stable", "good"]), avoid: names(["avoid", "weak"]) };
+}
+
+// My game's plan lives in market-mygame.js; same guard as the other views.
+function planTab() {
+  try { return myGameView(C, { overview: st.files.overview, trends: st.files.trends, games: st.files.games, upcoming: st.files.upcoming, growth: st.files.growth, godot: st.files.godot, when: releaseWhen(), calendar: () => { goTab("steam"); jumpTo("launch"); }, open: goTab }, draw); }
+  catch (e) { console.error(e); return C.h("p.mm-note", `The my game view couldn't draw: ${e.message}. The rest of the page still works.`); }
 }
 
 function draw() {
   if (!st.root) return;
   const y = window.scrollY, h = C.h;
-  if (LOOK in LOOKS) { st.root.replaceChildren(waitFor(LOOK_FILES, "Loading the market…", lookTab)); window.scrollTo(0, y); return; }
   const has = (views) => views.some(([id]) => id === st.tab);
   const tabs = h("div.mm-tabs", { role: "tablist" }, ...PAGES.map(([q, sub, views], i) => h("button.mm-tab", {
     type: "button", role: "tab", "aria-selected": String(has(views)), onclick: () => { if (!has(views)) goTab(st.last?.[i] || views[0][0]); },
   }, h("span.mm-tab-n", String(i + 1)), h("span.mm-tab-q", q), h("span.mm-tab-sub", sub))));
   const page = PAGES.findIndex(([, , views]) => has(views)), views = PAGES[page][2];
   (st.last ||= {})[page] = st.tab;   // coming back to a page opens the view it was left on
-  const pick = views.length > 1 ? h("div.mm-views", { role: "group", "aria-label": "View" }, ...views.map(([id, name]) => h("button", { type: "button", "aria-pressed": String(id === st.tab), onclick: () => goTab(id) }, name))) : null;
-  const sign = ["overview", "trends", "upcoming", "godot"];
+  const pick = views.length > 1 ? h("div.mm-views", { role: "group", "aria-label": "View" }, ...views.filter(([id, , more]) => !more || id === st.tab).map(([id, name]) => h("button", { type: "button", "aria-pressed": String(id === st.tab), onclick: () => goTab(id) }, name))) : null;
+  const sign = ["overview", "trends", "upcoming", "godot", "games"];
   const body = {
     make: () => waitFor(["overview", "trends"], "Loading the niches…", makeView),
     sign: () => waitFor(sign, "Loading the games still to come out…", signTab),
     steam: () => waitFor(["overview", "growth"], "Loading Steam's history…", steamView),
+    plan: () => waitFor(["overview", ...NEEDS.plan], "Loading the games like yours…", planTab),
     ideas: () => waitFor(["overview", ...NEEDS.ideas], "Loading the market data to score your ideas…", ideasTab),
     tags: () => waitFor(["overview", ...NEEDS.tags], "Loading every game's tags…", tagsTab),
     price: () => waitFor(["overview", ...NEEDS.price], "Loading every game's price…", priceTab),
@@ -894,7 +894,7 @@ function draw() {
 
 // Who should I sign? lives in market-sign.js; a bug there shouldn't blank the whole page.
 function signTab() {
-  try { return signView(C, { overview: st.files.overview, trends: st.files.trends, upcoming: st.files.upcoming, godot: st.files.godot }, draw); }
+  try { return signView(C, { overview: st.files.overview, trends: st.files.trends, upcoming: st.files.upcoming, godot: st.files.godot, art: st.files.games?.art }, draw); }
   catch (e) { console.error(e); return C.h("p.mm-note", `This view couldn't draw: ${e.message}`); }
 }
 
@@ -1013,9 +1013,10 @@ function todayView() {
   const seen = (it, li) => { if (!isNew(it)) return; markSeen(it); li.querySelector(".mm-new")?.remove(); };
   const fresh = items.filter(isNew).length;
   return h("section.mm-today",
-    h("div.mm-today-head", h("h2", "Today"), h("span.mm-sub", st.files.overview ? dayDate(today()) : ""),
+    h("div.mm-today-head", h("h2", "Right now"), h("span.mm-sub", st.files.overview ? dayDate(today()) : ""),
       fresh ? h("span.mm-sub", { title: `Marked New until you click or open it. Seen items are forgotten after ${SEEN_DAYS} days.` }, `${fresh} new since you last looked`) : null),
-    h("ul.mm-today-list", ...items.map((it) => {
+    nowTiles(items, seen),
+    fold("today", "The same in words, with why", h("ul.mm-today-list", ...items.map((it) => {
       const badge = isNew(it) ? h("span.mm-new", { title: "You haven't opened this one yet." }, "New") : null;
       const li = h("li", {
         onpointerdown: () => seen(it, li),
@@ -1032,7 +1033,37 @@ function todayView() {
           it.tag != null ? btn("Show", () => pickTag(it.tag, { toggle: false }), { class: "mm-inline" })
             : it.tab && it.tab !== st.tab ? btn("More", () => goTab(it.tab), { class: "mm-inline" }) : null));
       return li;
-    })));
+    }))));
+}
+
+const ART = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/";
+const artOf = (appid) => C.h("span.mm-now-art", { "aria-hidden": "true" }, C.h("img", { src: `${ART}${appid}/${st.files.games?.art?.[appid] || "header.jpg"}`, alt: "", loading: "lazy", decoding: "async", onerror: (e) => e.currentTarget.remove() }));
+const jumpTo = (id) => requestAnimationFrame(() => document.getElementById(`mm-s-${id}`)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+
+// The summary in pictures: the niches worth knowing, one number each, then the games breaking out and the ones to sign.
+function nowTiles(items, seen) {
+  const h = C.h;
+  if (!st.files.games || !st.files.upcoming) return h("p.mm-small", "Loading the niches…");
+  let m;
+  try { m = nicheMarket(C, { overview: st.files.overview, games: st.files.games, upcoming: st.files.upcoming }, draw); } catch (e) { console.error(e); return null; }
+  if (!m?.rows.length) return null;
+  const used = new Set(), next = (list, ok = () => true) => { const r = (m.groups[list] || []).find((x) => !used.has(x.key) && ok(x)); if (r) used.add(r.key); return r; };
+  const open = (r, list) => { openNiche(r.key, list); goTab("niches"); requestAnimationFrame(() => document.getElementById("mng-pager")?.scrollIntoView({ behavior: "smooth", block: "start" })); };
+  const tile = (label, cls, list, r, appid, name, big, note) => r ? h("button.mm-now", { type: "button", class: cls, onclick: () => open(r, list) }, artOf(appid), h("em", label), h("b", name), h("strong", big), h("small", note)) : null;
+  const niche = (label, cls, list, r, big, note) => r ? tile(label, cls, list, r, r.games[0].appid, r.name, big(r), note(r)) : null;
+  const chance = (r) => `${pct(r.chance)} chance`;
+  const newest = m.rows.flatMap((r) => r.games.filter((g) => g.earn >= 90 && today() - g.day <= 60).map((g) => [g, r])).sort((a, b) => (b[0].rev || 0) - (a[0].rev || 0))[0];
+  const lead = (it) => { const g = it.appid; return h("a.mm-now.is-small", { href: storeUrl(g), target: "_blank", rel: "noopener", title: it.text, onclick: (e) => seen(it, e.currentTarget) }, artOf(g), h("em", /^Best upcoming/.test(it.text) ? "Sign: coming soon" : "Sign: already out"), h("b", it.text.replace(/^[^:]*: /, "").split(" by ")[0])); };
+  const hits = items.find((it) => it.list);
+  return h("div",
+    h("div.mm-nows",
+      niche("Best chance", "is-good", "chance", next("chance", (r) => r.n >= 10), chance, () => `the average is ${pct(m.base)}`),
+      niche("Easy and pays well", "is-good", "easy", next("easy"), (r) => `${+r.work.months.toFixed(1)} ${r.work.months === 1 ? "month" : "months"}`, (r) => `a typical hit made ${usd(r.hitMade)}`),
+      niche("Growing", "is-good", "rising", next("rising"), chance, (r) => `${num(r.made)} new games last year`),
+      newest ? tile("Biggest new hit", "", "all", newest[1], newest[0].appid, newest[0].name, usd(newest[0].rev), newest[1].name) : null,
+      niche("Stay away", "is-bad", "crowded", next("crowded"), chance, (r) => `${num(r.made)} new games last year`)),
+    h("div.mm-nows.is-small", ...(hits ? hits.list.map((b) => h("a.mm-now.is-small", { href: storeUrl(b.appid), target: "_blank", rel: "noopener", title: b.text, onclick: (e) => seen(hits, e.currentTarget) }, artOf(b.appid), h("em", "Breaking out"), h("b", b.name))) : []),
+      ...items.filter((it) => it.kind === "Lead").map(lead)));
 }
 
 function detectionNote() {
@@ -1514,7 +1545,22 @@ function steamView() {
   // Numbers with only weeks of data (launch discounts, the sale lift) go last, under one warning.
   const early = section("Too early to trust", "Weeks of daily data, not years: a first look that fills in by itself. Check again in spring 2027.",
     launchDiscounts(g?.launchDiscounts), saleEarly(C, g?.insights, { section, pct, num }));
-  return h("div", crowdSection(), launchSection(), insightsSection(C, g?.insights, { section, pct, num }), priceSection(), releasesSection(), early, alertsFold());
+  const part = (id, el) => { if (el) el.id = `mm-s-${id}`; return el; };
+  return h("div", steamSummary(), part("launch", launchSection()), part("before", insightsSection(C, g?.insights, { section, pct, num })), part("crowd", crowdSection()), part("price", priceSection()), part("now", releasesSection()), early, alertsFold());
+}
+
+// The page's answers, one number each. A click goes to where it comes from.
+function steamSummary() {
+  const h = C.h, g = st.files.growth, w = releaseWhen(), s = growthNow(), a = memo("aiShare", () => aiShare(g)), ai = a ? aiRecent(a, 0).all : null;
+  const lead = (g?.insights?.leadTime?.bands || []).find((b) => b.same >= 1.1 && b.n >= 100);
+  const box = (id, label, big, note, cls = null) => h("button.mm-tile.mm-sum", { type: "button", class: cls, onclick: () => jumpTo(id) }, h("span.mm-tile-l", label), h("span.mm-tile-v", big), note ? h("span.mm-tile-s", note) : null);
+  return h("div.mm-sums",
+    w?.day ? box("launch", "Best time to release", `${w.day}${w.time ? ` ${w.time}` : ""}`, "your time", "is-good") : null,
+    w?.good.length ? box("launch", "Good months", w.good.join(", "), null, "is-good") : null,
+    w?.avoid.length ? box("launch", "Weak months", w.avoid.join(", "), null, "is-bad") : null,
+    lead ? box("before", "Store page up", lead.key, "before release does best against alike games") : null,
+    s ? box("crowd", "New games a year", num(s.rel.at(-1)), `${times(s.gr)} since ${s.years[0]}, players only ${times(s.ur)}`) : null,
+    ai != null ? box("crowd", "New games that say they use AI", pct(ai), null) : null);
 }
 
 // A big number with a label over it and a line under it.
@@ -1621,8 +1667,9 @@ function launchSection() {
       + "Steam's sales (Summer, Autumn, Winter) and Next Fest move by a week or so each year, which blurs them a little. It shows when games did well, not why: bigger studios avoid the bad weeks too."));
   if (!l) return section(title, null, h("p.mm-note", "No launch-week numbers yet: they come with the next daily market build."), about);
   return section(title, null,
-    h("p.mm-big", (() => { const q = l.worstList[0].share / l.base; const part = q < 0.4 ? "about a third of" : q < 0.6 ? "about half" : `${pct(q)} of`;
-      return `Games launched in the worst week had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best weeks are barely above normal (${pct(l.bestList[0].around)}), close to chance: any normal week does about as well. But when the same developer launched in a bad week and a normal one, both earned about the same: the bad weeks are mostly where rushed and first-time games land, not a penalty in themselves. Skip them anyway, since it costs nothing.`; })()),
+    h("p.mm-big", "Skip the worst weeks. Any normal week does about as well as the best."),
+    fold("launch-why", "Why", h("p.mm-line", (() => { const q = l.worstList[0].share / l.base; const part = q < 0.4 ? "about a third of" : q < 0.6 ? "about half" : `${pct(q)} of`;
+      return `Games launched in the worst week had ${part} the normal chance of becoming a top earner (${pct(l.worstList[0].share)} against ${pct(l.base)}). The best weeks are barely above normal (${pct(l.bestList[0].around)}), close to chance: any normal week does about as well. But when the same developer launched in a bad week and a normal one, both earned about the same: the bad weeks are mostly where rushed and first-time games land, not a penalty in themselves. Skip them anyway, since it costs nothing.`; })())),
     launchDays(l), launchHours(l), l.cells ? launchHeat(l) : launchCalendar(l),
     sameNote("months", MONTHS.map((m, i) => [m, l.same?.months?.[i]])),
     l.cells ? fold("launch-weeks", "Week by week, with Steam's events", launchCalendar(l)) : null, fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l))), about);
@@ -1636,11 +1683,11 @@ function sameNote(what, items) {
   if (!ok.length) return null;
   const real = ok.filter(([, v]) => Math.abs(v.x - 1) > v.pm);
   const pm = Math.round(Math.max(...ok.map(([, v]) => v.pm)) * 100);
-  return h("p.mm-small.mm-same", h("b", "Same-developer check: "),
+  return fold(`same-${what}`, "Does it matter, for the same developer? Hardly", h("p.mm-small.mm-same", h("b", "Same-developer check: "),
     `when one developer launched on different ${what}, their games earned ${ok.map(([k, v]) => `${k} ${sameX(v)}`).join(" · ")} of their own usual. `
     + (real.length ? `Only ${real.map(([k]) => k).join(" and ")} edge${real.length === 1 ? "s" : ""} just past the noise; the rest are within it (up to ±${pm}%). `
       : `None stands out beyond the noise (up to ±${pm}%). `)
-    + "So most of the gap above is who launches when, not the slot itself: a free tiebreaker, not a big lever.");
+    + "So most of the gap above is who launches when, not the slot itself: a free tiebreaker, not a big lever."));
 }
 
 // The year as twelve month boxes, like a wall calendar: a row per week (in the month of its Thursday)
@@ -1756,9 +1803,9 @@ function launchHours(l) {
   return h("div.mm-hrs-wrap",
     h("h3.mm-lw-h", "What time of day?"),
     h("p.mm-line", h("b", `★ Safest pick: ${two((best.from + 1) % 24)}:00 your time`), ", the middle of the best three hours, so launching an hour early or late still lands well. "),
-    h("p.mm-line", `Games that went live ${two(best.from)}:00–${two(best.to)}:59 your time (${two(best.pf)}:00 Pacific onwards) became top earners most often (${pct(best.v)}). `
+    fold("hours-why", "The numbers behind it", h("p.mm-line", `Games that went live ${two(best.from)}:00–${two(best.to)}:59 your time (${two(best.pf)}:00 Pacific onwards) became top earners most often (${pct(best.v)}). `
       + `Steam's usual time, 10:00 Pacific, is ${two(local(10))}:00 your time (${pct(def.share)}). The worst hour was ${two(worst.lh)}:00 (${pct(worst.share)}). `
-      + "Big studios and publishers launch at Steam's standard morning time, so part of this is who launches when."),
+      + "Big studios and publishers launch at Steam's standard morning time, so part of this is who launches when.")),
     hoursChart(l, byLocal, best, local(10)),
     sameNote("hours", (l.same?.hours || []).map((b) => [`${two(local(b.from))}–${two((local(b.to) + 1) % 24)}`, b])),
     h("p.mm-small", `Hours in your own time zone (${Intl.DateTimeFormat().resolvedOptions().timeZone}); Steam's clock is Pacific time, so when the US and your country change to summer time on different dates, these move by an hour for a few weeks.`));
@@ -1852,8 +1899,8 @@ function launchDays(l) {
   const best = ok[0], worst = ok.at(-1);
   return h("div.mm-days-wrap",
     h("h3.mm-lw-h", "Which day of the week?"),
-    h("p.mm-line", `Paid games launched on a ${names[best[1]]} became top earners most often (${pct(best[0])}), on a ${names[worst[1]]} least often (${pct(worst[0])}). `
-      + "Part of it is who launches when: bigger studios pick the same days, so it shows when games did well, not only why."),
+    fold("days-why", "What the numbers are", h("p.mm-line", `Each day's big number is how many of its paid games became top earners. Paid games launched on a ${names[best[1]]} became top earners most often (${pct(best[0])}), on a ${names[worst[1]]} least often (${pct(worst[0])}). `
+      + "Part of it is who launches when: bigger studios pick the same days, so it shows when games did well, not only why.")),
     h("div.mm-days", ...l.days.map((d, i) => {
       const k = kind(d.share), top = i === best[1] ? "best" : i === worst[1] ? "worst" : "";
       return h("div.mm-day", { class: k ? `is-${k}` : null, title: `${names[i]}: ${num(d.top)} of ${num(d.paid)} paid games became top earners. ${pct(d.ofAll)} of all releases.` },
@@ -2511,6 +2558,7 @@ const CSS = `
 .mkv-merged .mm-hm-card-facts .is-down { color: var(--fb-negative); }
 .mkv-merged .mm-disc-price { margin-top: 12px; }
 .mkv-merged .mm-disc-h { margin: 0 0 6px; font-size: 0.95rem; }
+@media (max-width: 600px) { .mkv-merged .mm-disc-t { display: block; overflow-x: auto; } }
 .mkv-merged .mm-disc-t { width: 100%; border-collapse: separate; border-spacing: 3px; font-size: 0.85rem; }
 .mkv-merged .mm-disc-t th { text-align: left; font-weight: 600; color: var(--fb-muted); padding: 4px 6px; }
 .mkv-merged .mm-disc-t td { text-align: center; padding: 6px; border-radius: 6px; background: var(--fb-card); border: 1px solid var(--fb-line); font-weight: 600; }
@@ -2532,6 +2580,23 @@ const CSS = `
 .mkv-merged .mm-dim { color: var(--fb-muted); font-weight: 400; }
 
 .mkv-merged .mm-today { background: var(--fb-card); border: 1px solid var(--fb-line); border-radius: 14px; padding: 12px 16px 6px; margin: 0 0 12px; }
+.mkv-merged .mm-nows { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 10px 0; }
+.mkv-merged .mm-nows.is-small { grid-template-columns: repeat(auto-fit, minmax(112px, 1fr)); }
+.mkv-merged .mm-now { appearance: none; display: flex; flex-direction: column; min-width: 0; padding: 8px; border: 1px solid var(--fb-line); border-radius: 11px; background: var(--fb-hover); color: var(--fb-ink-2); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.mkv-merged .mm-now:hover, .mkv-merged .mm-sum:hover { border-color: var(--fb-ink-2); }
+.mkv-merged .mm-now:focus-visible, .mkv-merged .mm-sum:focus-visible { outline: 2px solid var(--fb-accent); outline-offset: 2px; }
+.mkv-merged .mm-now-art { display: block; aspect-ratio: 460 / 215; border-radius: 7px; overflow: hidden; background: var(--fb-line); }
+.mkv-merged .mm-now-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.mkv-merged .mm-now em { font-style: normal; font-size: 0.8rem; font-weight: 700; margin-top: 8px; }
+.mkv-merged .mm-now b { color: var(--fb-title); line-height: 1.25; margin: 2px 0 6px; flex: 1; overflow-wrap: anywhere; }
+.mkv-merged .mm-now strong { font-size: 1.3rem; line-height: 1.2; color: var(--fb-title); }
+.mkv-merged .mm-now small { font-size: 0.8rem; }
+.mkv-merged .mm-now.is-small { padding: 6px; } .mkv-merged .mm-now.is-small em { font-size: 0.74rem; margin-top: 6px; } .mkv-merged .mm-now.is-small b { font-size: 0.86rem; margin-bottom: 2px; }
+.mkv-merged .mm-now.is-good em, .mkv-merged .mm-now.is-good strong, .mkv-merged .mm-sum.is-good .mm-tile-v { color: var(--fb-good-text); }
+.mkv-merged .mm-now.is-bad em, .mkv-merged .mm-now.is-bad strong, .mkv-merged .mm-sum.is-bad .mm-tile-v { color: var(--fb-negative); }
+.mkv-merged .mm-sums { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; margin: 0 0 26px; }
+.mkv-merged .mm-sum { appearance: none; display: flex; flex-direction: column; font: inherit; text-align: left; cursor: pointer; }
+.mkv-merged [id^="mm-s-"] { scroll-margin-top: 16px; }
 .mkv-merged .mm-today-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .mkv-merged .mm-today-head .mm-sub { margin: 0; }
 .mkv-merged .mm-today-list { list-style: none; margin: 0; padding: 0; }

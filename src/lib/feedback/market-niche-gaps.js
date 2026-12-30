@@ -17,6 +17,7 @@ const CARDS = 5, MORE = 10;  // niches in a section at first, and per "Show more
 const TILES = 12;           // one-of-a-kind games at first, and per "Show more"
 const GAMES = 6;            // games on a card before "Show all"
 const NEAR = 8;             // similar games on a card
+const NEW = 365;            // days a game counts as new
 const NEW_HITS = 4;         // of them, at most this many new hits, which come first
 const POINTS = 3;           // things players say, per list
 const TUBERS = 5;           // YouTubers on a card
@@ -71,7 +72,7 @@ export function gapData(d, today, alone = {}, rising = [], adultTags = new Set()
   // much as the niche's middle hit. Biggest first, with Claude's words for what it is; the others follow, closest first.
   const beside = (id, hits) => {
     const list = similar(id), bar = median(hits.map((g) => g.rev).filter((x) => x != null));
-    const fresh = bar == null ? [] : list.filter((g) => g.earn >= HIT && today - g.day <= 365 && g.rev >= bar).sort(madeFirst).slice(0, NEW_HITS);
+    const fresh = bar == null ? [] : list.filter((g) => g.earn >= HIT && today - g.day <= NEW && g.rev >= bar).sort(madeFirst).slice(0, NEW_HITS);
     const kind = (g) => cap(alone[g.appid]?.[0] || d.listed[g.niche?.[0]]?.[0] || "");
     return { near: [...fresh, ...list.filter((g) => !fresh.includes(g))].slice(0, NEAR), fresh: Object.fromEntries(fresh.map((g) => [g.appid, kind(g)])) };
   };
@@ -108,12 +109,13 @@ export function pickGroups(groups, { tag = null, family = null } = {}) {
 
 // --- The cards -------------------------------------------------------------------------------------
 
+// fresh: a new hit next to the niche (r.fresh), which gets a frame.
 function cover(ctx, u, g, fresh = false) {
-  const h = ctx.h, hit = g.earn >= HIT;
+  const h = ctx.h, hit = g.earn >= HIT, isNew = u.today - g.day <= NEW;
   const img = h("img", { src: `${ART}${g.appid}/${u.art[g.appid] || "header.jpg"}`, alt: "", loading: "lazy", decoding: "async" });
   const box = h("a.mng-cover", { class: fresh ? "is-hit is-new" : hit ? "is-hit" : "is-miss", title: `${g.name}: ${usd(g.rev)}${hit ? ", a hit" : ""}`,
     href: storeUrl(g.appid), target: "_blank", rel: "noopener", "aria-label": `${g.name} on Steam` },
-  h("span.mng-cover-name", g.name), img, hit ? h("span.mng-hit", fresh ? "New hit" : "Hit") : null);
+  h("span.mng-cover-name", g.name), img, hit ? h("span.mng-hit", isNew ? "New hit" : "Hit") : isNew ? h("span.mng-hit.is-plain", "New") : null);
   img.addEventListener("load", () => box.classList.add("has-art"));   // the name only shows when there's no art
   img.addEventListener("error", () => img.remove());
   return box;
@@ -205,6 +207,7 @@ export function gapsView(ctx, v, d, files, today, rising, family, paint) {
   }
   const u = v.gaps;
   u.paint = paint;
+  u.today = today;
   const groups = pickGroups(u.data.groups, { tag: u.tag, family: family?.id ?? null });
   const sections = GROUPS.filter(([id]) => groups[id].length).map(([id, title, sub]) => {
     const list = groups[id], tiles = id === "alone", shown = u.shown[id] || (tiles ? TILES : CARDS), step = tiles ? TILES : MORE;
@@ -213,7 +216,7 @@ export function gapsView(ctx, v, d, files, today, rising, family, paint) {
       list.length > shown ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.shown[id] = shown + step; paint(); } }, `Show ${num(Math.min(step, list.length - shown))} more (${num(list.length - shown)} left)`) : null);
   });
   return h("div.mng",
-    h("p.mng-legend", h("span.mng-hit", "Hit"), " earned more than 90% of paid games released around the same time. ", h("span.mng-hit", "New hit"), " a similar game from the last year that did as well as the niche's own hits"),
+    h("p.mng-legend", h("span.mng-hit", "Hit"), " earned more than 90% of paid games released around the same time. ", h("span.mng-hit.is-plain", "New"), " came out in the last year. A green frame: a new similar game that did as well as the niche's own hits."),
     h("div.mng-top",
       h("nav.mng-jump", { "aria-label": "Jump to" }, ...GROUPS.filter(([id]) => groups[id].length).map(([id, title]) =>
         h("button", { type: "button", onclick: () => document.getElementById(`mng-${id}`)?.scrollIntoView({ block: "start" }) }, title))),
@@ -238,6 +241,7 @@ export const GAPS_CSS = `
 .mng-cover-name { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 6px; font-size: 0.78rem; line-height: 1.2; color: var(--fb-ink-2); overflow: hidden; }
 .mng-cover.has-art .mng-cover-name { visibility: hidden; }
 .mng-cover .mng-hit { position: absolute; left: 7px; top: 7px; }
+.mng-hit.is-plain { background: var(--fb-ink-2); color: var(--fb-card); }
 .mng-cover.is-new { outline: 2px solid var(--mng-hit); outline-offset: 2px; }
 .mng .mng-game > .mng-kind { color: var(--mng-hit); line-height: 1.3; }
 .mng-dots { display: inline-flex; flex-wrap: wrap; gap: 4px; }

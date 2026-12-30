@@ -32,6 +32,7 @@ const POINTS = 3;           // things players say, per list
 const TUBERS = 4;           // YouTubers on a card
 const TAG_SHARE = 0.4;      // a niche belongs under a tag when this share of its games carry it
 const ART = "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/";
+const SHOTS = "https://shared.akamai.steamstatic.com/store_item_assets/";   // then the path experiments.py keeps
 const ADULT_TAGS = ["Sexual Content", "Nudity", "NSFW", "Hentai"];
 const ADULT_NAME = /\b(adult|hentai|nsfw|erotic|eroge)\b/i;
 const BROAD = new Set([INDIE, 4182]);   // Indie, Singleplayer: on nearly every game, so no kind of game
@@ -288,7 +289,7 @@ const adultTags = (files) => new Set(Object.entries(files.overview?.tags || {}).
 // The niches for another page (My game, the summary): row(id) gives a niche's numbers, card(row) its card as here.
 export function nicheKit(ctx, files, d, today, rising, paint) {
   const u = { ...cardState(files, d, today, rising, adultTags(files)), ago: 0, paint }, byId = new Map(u.data.rows.map((r) => [r.id, r]));
-  return { ...u.data, d, row: (id) => byId.get(Number(id)) || null, card: (r) => ctx.h("div.mng", card(ctx, u, r, null, null)), scores: (r) => ctx.h("div.mng", scores(ctx, u, r)), game: (g, kind) => game(ctx, u, g, kind) };
+  return { ...u.data, d, row: (id) => byId.get(Number(id)) || null, card: (r) => ctx.h("div.mng", card(ctx, u, r, null, null)), scores: (r) => ctx.h("div.mng", scores(ctx, u, r)), game: (g, kind) => game(ctx, u, g, kind), cover: (g) => cover(ctx, u, g), trust: (n) => trustDots(ctx.h, trustOf(n)[1]) };
 }
 
 // v: market-niches.js's kept state; family: the family filter ({ id, name, clear }) from a Discord link, or null.

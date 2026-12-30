@@ -231,3 +231,21 @@ test("the chance of a hit is pulled hard toward the family and the average; few 
   assert.ok(by[2].chance > by[1].chance && by[3].chance < 0.1);
   assert.deepEqual([2, 5, 10, 30].map((n) => trustOf(n)[2]), ["Low", "Low", "Medium", "High"]);
 });
+
+test("a card draws with every kind of detail, screenshots included", async () => {
+  const { nicheKit } = await import("./market-niche-gaps.js");
+  const el = (tag, props, kids) => ({ tag, props, kids: kids.flat(Infinity).filter((x) => x != null), addEventListener() {}, remove() {}, classList: { add() {} } });
+  const h = (tag, props, ...kids) => props && typeof props === "object" && !Array.isArray(props) && !props.tag ? el(tag, props, kids) : el(tag, {}, [props, ...kids]);
+  const today = 20000, columns = ["appid", "name", "day", "earn", "rev", "reviews", "price", "tags", "flags", "niche"];
+  const files = { overview: { tags: {} }, games: { columns, rows: Array.from({ length: 6 }, (_, i) => [i + 1, `Game ${i + 1}`, today - 400, i < 3 ? 95 : 20, 1000 * (9 - i), 50, 499, [492], 0, [1]]),
+    niches: { niches: { 1: ["blacksmith sim", 0, "Forge things"] }, families: { 0: ["Craft"] }, voices: { 1: [3, 90, [["fun", 2, "so fun"]], [], []] }, creators: { 1: [["UC1", "Someone", 1000, 2, 5000, "abc"]] },
+      experiments: { look: { 1: [3, 3, [["cheerful", 3, 1, [[1, "steam/apps/1/ss_1.jpg"]]]]] }, pitch: { 1: [3, 3, [["humour", 1, 2, [4]]]] }, updates: { 1: [3, 3, 5, 1] } } } } };
+  const d = nicheData(files, today), kit = nicheKit({ h }, files, d, today, [], () => {});
+  const found = [], walk = (x) => { if (!x || typeof x !== "object") return; if (x.tag?.includes("mng-about")) found.push(x); (x.kids || []).forEach(walk); };
+  walk(kit.card(kit.row(1)));
+  assert.equal(found.length, 1);
+  found[0].props.onclick();
+  const shots = [], look = (x) => { if (!x || typeof x !== "object") return; if (x.props?.src) shots.push(x.props.src); (x.kids || []).forEach(look); };
+  look(kit.card(kit.row(1)));
+  assert.ok(shots.includes("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/1/ss_1.jpg"));
+});

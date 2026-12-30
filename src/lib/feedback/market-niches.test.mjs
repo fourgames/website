@@ -308,3 +308,9 @@ test("the Godot switch wants a hit made with Godot", async () => {
   assert.ok(godot({ games: [{ godot: true, earn: 95 }, { earn: 20 }] }));
   assert.ok(!godot({ games: [{ godot: true, earn: 40 }, { earn: 95 }] }));
 });
+
+test("the trust switch wants 30 games, and leaves one-of-a-kind games in", async () => {
+  const { SWITCHES } = await import("./market-niche-gaps.js");
+  const trust = SWITCHES.find(([key]) => key === "trust")[3];
+  assert.deepEqual([{ n: 30 }, { n: 29 }, { n: 1, alone: true }, { n: 1, alone: true, of: { n: 12 } }, { n: 1, alone: true, of: { n: 80 } }].map((r) => trust(r)), [true, false, true, false, true]);
+});

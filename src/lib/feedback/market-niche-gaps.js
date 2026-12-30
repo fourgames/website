@@ -71,6 +71,8 @@ const EASY = 40, HIT_PULL = 8;   // how many "Easy and pays well" lists; see gap
 export const SWITCHES = [
   ["small", "Small team only", "Hides what's too big for a small team: filmed with actors, online play, more than a year to make, or very heavy code, art or content. Claude's rating of each niche.", smallTeam],
   ["godot", "Godot hits only", "Only niches where a game made with Godot became a hit", (r) => r.games.some((g) => g.godot && g.earn >= HIT)],
+  // A one-of-a-kind game has no trust of its own, so it stays in; a "No real rival" game goes by its niche.
+  ["trust", "High trust only", "Only niches with 30 or more games behind the numbers", (r) => r.alone && !r.of || trustOf((r.of || r).n)[1] >= 3],
 ];
 // The filters on top of a list: [key, label, [[least or most, text], ...], test(row, value)]. A one-of-a-kind game has no
 // "new last year" (null), so that filter leaves it in.

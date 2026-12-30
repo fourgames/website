@@ -23,6 +23,7 @@ import { priceView, priceTrends } from "./market-price.js";
 import { insightsSection, saleEarly } from "./market-insights.js";
 import { nicheView, NICHE_CSS } from "./market-niches.js";
 import { VIEW_CSS } from "./market-niche-views.js";
+import { looksView, LOOKS } from "./market-looks.js";
 
 const DAY = 86400;
 const PREFIX = "mkv-merged-";
@@ -815,7 +816,7 @@ export function marketView(ctx) {
   restore();
   st.root = C.h("div.mk.mkv-merged");
   draw();
-  load(["overview", "trends", "upcoming", "godot", "growth", ...NEEDS[st.tab]]);
+  load(LOOK in LOOKS ? LOOK_FILES : ["overview", "trends", "upcoming", "godot", "growth", ...NEEDS[st.tab]]);
   return st.root;
 }
 
@@ -845,9 +846,21 @@ async function load(names) {
   }));
 }
 
+// ?look=a..d: versions of one single Market page to choose from (market-looks.js).
+const LOOK = new URLSearchParams(typeof location === "undefined" ? "" : location.search).get("look");
+const LOOK_FILES = ["overview", "trends", "games", "upcoming", "growth"];
+function lookTab() {
+  try {
+    const l = memo("launchWeeks", () => launchWeeks(st.files.growth));
+    const months = l?.months?.map((m, i) => ({ name: MONTHS[i], share: m.share, base: l.base })) || null;
+    return looksView(C, { ...Object.fromEntries(LOOK_FILES.map((n) => [n, st.files[n]])), months }, LOOK, draw, ideasTab);
+  } catch (e) { console.error(e); return C.h("p.mm-note", `This version couldn't draw: ${e.message}`); }
+}
+
 function draw() {
   if (!st.root) return;
   const y = window.scrollY, h = C.h;
+  if (LOOK in LOOKS) { st.root.replaceChildren(waitFor(LOOK_FILES, "Loading the market…", lookTab)); window.scrollTo(0, y); return; }
   const has = (views) => views.some(([id]) => id === st.tab);
   const tabs = h("div.mm-tabs", { role: "tablist" }, ...PAGES.map(([q, sub, views], i) => h("button.mm-tab", {
     type: "button", role: "tab", "aria-selected": String(has(views)), onclick: () => { if (!has(views)) goTab(st.last?.[i] || views[0][0]); },

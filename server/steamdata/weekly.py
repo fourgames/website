@@ -49,7 +49,7 @@ STATE_FILE = "weekly-state.json"
 
 
 def link(view: str, group: str = "all") -> str:
-    """A link that opens Market section 7 in one view (gaps, map, after, table) and group (all,
+    """A link that opens Market section 7 in one view (gaps, after, table) and group (all,
     family:<id>, tag:<id>); dashboard.js / market-merged.js read it from the address."""
     return DASHBOARD + "#" + urllib.parse.urlencode({"app": "market", "m": "niches", "v": view, "g": group}, safe=":")
 

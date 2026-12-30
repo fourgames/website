@@ -135,7 +135,7 @@ test("crowding counts games with a review; 'found no players' is the share of ga
 });
 
 test("gap groups: few games that hit, sold but hardly made now, one of a kind, crowded; big and adult games left out", async () => {
-  const { gapData, placeOnMap } = await import("./market-niche-gaps.js");
+  const { gapData, pickGroups } = await import("./market-niche-gaps.js");
   let id = 0;
   // n games in a niche `age` days old, `hits` of them hits; tag 492 (Indie) makes them small.
   const mk = (n, niche, age, hits, { tags = [492, 1], price = 999 } = {}) => Array.from({ length: n }, (_, i) =>
@@ -153,7 +153,7 @@ test("gap groups: few games that hit, sold but hardly made now, one of a kind, c
   file.niches = { families: { 7: ["f", null] }, niches: Object.fromEntries(["one", "two", "three", "four", "five", "six"].map((n, i) => [i + 1, [n, 7, "", 0]])) };
   const d = nicheData({ games: file, upcoming }, TODAY);
   const alone = { [aloneId]: ["submarine salvage", 1], [sharedId]: ["dog hotel", 3] };
-  const { groups, rows } = gapData(d, TODAY, alone, [], { adultTags: new Set([77]) });
+  const { groups, rows } = gapData(d, TODAY, alone, [], new Set([77]));
   assert.deepEqual(groups.few.map((r) => r.name), ["One"]);
   assert.deepEqual(groups.quiet.map((r) => r.name), ["Two"]);
   assert.deepEqual(groups.alone.map((r) => r.name), ["Submarine salvage"], "a name other games share isn't one of a kind");
@@ -161,8 +161,8 @@ test("gap groups: few games that hit, sold but hardly made now, one of a kind, c
   const one = rows.find((r) => r.name === "One");
   assert.deepEqual([one.hits, one.n, one.made], [3, 4, 0]);
   assert.ok(one.games.slice(0, 3).every((g) => g.earn >= 90) && one.games[0].rev >= one.games[1].rev, "hits first, most made first");
-  const all = gapData(d, TODAY, alone, [], { small: false, adult: true, adultTags: new Set([77]) });
-  assert.deepEqual(all.groups.few.map((r) => r.name).sort(), ["Five", "Four", "One"]);
-  const map = placeOnMap(rows, d.base.hit);
-  assert.ok(map.pics.length && map.pics.every((p) => p.x >= 0 && p.x <= 1000 && p.y >= 0 && p.y <= 700));
+  const picked = pickGroups(groups, { tag: 1 });
+  assert.deepEqual(picked.few[0], one, "a tag picks niches, it never changes their numbers");
+  assert.equal(pickGroups(groups, { tag: 5 }).few.length, 0);
+  assert.equal(pickGroups(groups, { family: "7" }).quiet.length, 1);
 });

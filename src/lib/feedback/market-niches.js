@@ -4,7 +4,7 @@
 // niches like "power-washing sim" or "crime-scene cleanup". This shows, with the same success numbers as
 // the rest of Market.
 // The page opens on the gap finder (market-niche-gaps.js): the niches where few games come out and the ones
-// that did sold, shown by the games' store art, in four looks to pick from. Folded under it: "After a hit"
+// that did sold, a fixed card each with its games' store art. Folded under it: "After a hit"
 // (market-niche-views.js: a breakout game, then the same-kind games that came after it), our own games and
 // the idea checker (market-niche-mine.js), every niche in a table, and the sorting settings.
 //
@@ -192,10 +192,9 @@ export function nicheView(ctx, files, redraw) {
       const s = JSON.parse(ctx.store.get(`${PREFIX}group`) || "null");
       kept.group = s && typeof s === "object" ? s : { kind: "all", id: null };
     } catch { kept.group = { kind: "all", id: null }; }
-    // A link from the weekly Discord post can name what to open: gaps, map, after or table (used once).
+    // A link from the weekly Discord post can name what to open: gaps, after or table (used once).
     const view = ctx.store.get(`${PREFIX}view`);
     kept.sections = new Set(view === "after" || view === "table" ? [view] : []);
-    if (view === "map") { try { ctx.store.set(`${PREFIX}look`, "map"); } catch {} }
     try { ctx.store.set(`${PREFIX}view`, ""); } catch {}
   }
   const v = kept, h = ctx.h, d = v.data;
@@ -254,7 +253,7 @@ export function nicheView(ctx, files, redraw) {
   };
   const how = () => h("div",
     h("p.mm-small", `Claude read each game's store page and filed it under a niche: what you actually do in it. ${num(d.sorted.length)} of ${num(d.total)} games from the last three years have one so far, in ${num(Object.keys(d.listed).length)} niches. Single games can be filed wrong. Money is estimated from reviews and price.`),
-    h("p.mm-small", `A hit is a paid game whose estimated revenue beat 90% of the paid games out the same fortnight, so games of every age compare fairly (${pct(d.base.hit)} of paid games on Steam). "New last year" counts games with at least one review. The best niches come first by hit rate, pulled toward Steam's average when a niche has few games, so two lucky games don't top the list.`));
+    h("p.mm-small", `A hit is a paid game whose estimated revenue beat 90% of the paid games out the same fortnight, so games of every age compare fairly (${pct(d.base.hit)} of paid games on Steam). Only small games are judged here (indie, or $24.99 or less), and adult games are left out; "new last year" counts every game with at least one review. The best niches come first by hit rate, pulled toward Steam's average when a niche has few games, so two lucky games don't top the list.`));
 
   const fam = v.group.kind === "family" && d.families[v.group.id] ? { id: v.group.id, name: d.families[v.group.id][0], clear: () => setGroup("all", null) } : null;
   const main = !d.hasColumn || !d.sorted.length

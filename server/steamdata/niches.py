@@ -1058,6 +1058,11 @@ def main(argv: list[str] | None = None) -> int:
                     out["voices"] = voices.run(store, steam_db)
                 except Exception:       # an extra on the cards mustn't fail the sorting
                     log.exception("what players say failed")
+                from . import effort    # how much work new niches are
+                try:
+                    out["effort"] = effort.run(store, steam_db)
+                except Exception:
+                    log.exception("rating the work failed")
         else:
             out = store.fold()
         out = {"result": out, "usd_total": store.status()["usd_total"]} if args.cmd != "status" else out

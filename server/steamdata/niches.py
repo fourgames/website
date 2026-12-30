@@ -79,7 +79,7 @@ BATCH_REQUESTS = 1500               # requests per Message Batch: ~80 KB each, w
 AUTO_MIN_GAMES = 100                # auto sends a batch once this many wait, or once a day for fewer
 AUTO_WAIT_SHARE = 0.01              # auto waits while more than this share of the games still queue for text
 DEFAULT_CAP = 20.0                  # dollars spent on niches in all, unless the dashboard sets capUsd
-CAP_NOTE = ("Niche sorting stopped: it has used its ${cap:.2f} limit. Raise the limit under \"Sorting settings\" to go on: "
+CAP_NOTE = ("Niche sorting stopped: it has used its ${cap:.2f} limit. Raise the cap at the top of the page to go on: "
             "<https://fourgames.se/fb-dash#app=market&m=niches>")
 CREDIT_MARGIN = 1.00                # like feedback/billing.py: stop with this much credit still unspent
 # The dashboard's files on the server (the feedback loop keeps this checkout of the data repo current):

@@ -6,7 +6,8 @@
 // The page opens on the gap finder (market-niche-gaps.js): the niches where few games come out and the ones
 // that did sold, a fixed card each with its games' store art. Folded under it: "After a hit"
 // (market-niche-views.js: a breakout game, then the same-kind games that came after it), our own games and
-// the idea checker (market-niche-mine.js), every niche in a table, and the sorting settings.
+// the idea checker (market-niche-mine.js) and every niche in a table. The bar on top is the sorting: what it's
+// doing, what it has cost, its cap and the pause button.
 //
 // Success = the earn index (a paid game's estimated revenue as a percentile among the paid games out the
 // same fortnight, market.py), so games of every age compare fairly; a hit is earn index 90+. Rates are
@@ -14,7 +15,7 @@
 // the list. Data: games.json and upcoming.json's "niche" column (niche ids) and games.json's "niches"
 // ({families: {id: [name, tag]}, niches: {id: [name, family, about, added]}}).
 //
-// Sorting settings: pause or resume niche sorting and its spend cap (ctx.niches() / ctx.setNiches(),
+// The sorting bar: pause or resume niche sorting and its spend cap (ctx.niches() / ctx.setNiches(),
 // niches.json in the data repo, like research games), and what the server's job is doing and why
 // (files.status: market/niches-status, written every 10 minutes by niches.py auto). The job also stops
 // when the dashboard's credit guard pauses Claude (free credit only, unless that's turned off).
@@ -252,23 +253,22 @@ export function nicheView(ctx, files, redraw) {
       rows.length > v.shown ? h("button.mm-btn.mm-more", { type: "button", onclick: () => { v.shown += PAGE; paint(); } }, `Show more (${num(rows.length - v.shown)} more)`) : null);
   };
   const how = () => h("div",
-    h("p.mm-small", `Claude read each game's store page and filed it under a niche: what you actually do in it. ${num(d.sorted.length)} of ${num(d.total)} games from the last three years have one so far, in ${num(Object.keys(d.listed).length)} niches. Single games can be filed wrong. Money is estimated from reviews and price.`),
+    h("p.mm-small", `Claude read each game's store page and filed it under a niche: what you actually do in it. ${num(d.sorted.length)} of ${num(d.total)} games from the last three years have one so far, in ${num(Object.keys(d.listed).length)} niches. Single games can be filed wrong. Money is estimated from reviews and price. Sorting stops by itself at the cap, and when your Claude credit runs low.`),
     h("p.mm-small", `A hit is a paid game whose estimated revenue beat 90% of the paid games out the same fortnight, so games of every age compare fairly (${pct(d.base.hit)} of paid games on Steam). Only small games are judged here (indie, or $24.99 or less), and adult games are left out; "new last year" counts every game with at least one review. The best niches come first by hit rate, pulled toward Steam's average when a niche has few games, so two lucky games don't top the list.`));
 
   const fam = v.group.kind === "family" && d.families[v.group.id] ? { id: v.group.id, name: d.families[v.group.id][0], clear: () => setGroup("all", null) } : null;
   const main = !d.hasColumn || !d.sorted.length
     ? h("p.mm-note.mm-stale", !d.hasColumn ? "The server's market files don't have niches yet (they're added on the next nightly build)." : "No game has been sorted into a niche yet.")
     : gapsView(ctx, v, d, files, today, newNiches(d.rows), fam, paint);
-  const stopped = STATE_WORDS[files.status?.state]?.[1] === "is-warn" || (ctx.niches && ctx.niches().paused);
-  return h("div.mmn", stopped ? settings() : null, main,
+  return h("div.mmn", settings(), main,
     fold("after", "After a big hit: did the next ones sell?", after),
     fold("mine", "My games and idea checker", () => mineAndIdea(ctx, v, d, today, paint)),
     fold("table", "Every niche in a table", everyNiche),
-    stopped ? null : fold("settings", "Sorting settings", settings),
     fold("how", "How this works", how));
 }
 
-// Pause / resume, the cap, and what the server's job is doing.
+// One bar on top: what the server's job is doing, what it has cost so far against the cap, and the pause
+// button, like a research game's.
 function controls(ctx, v, files, paint) {
   const h = ctx.h, set = ctx.niches ? ctx.niches() : {}, st = files.status;
   const paused = !!set.paused, cap = Number(set.capUsd) > 0 ? Number(set.capUsd) : DEFAULT_CAP;
@@ -276,30 +276,25 @@ function controls(ctx, v, files, paint) {
   const save = (fields, done) => { if (ctx.setNiches) { ctx.setNiches(fields, done); paint(); } };
   const pending = st && (st.paused !== paused || (st.cap != null && Math.abs(st.cap - cap) > 0.001));
   const [label, cls] = paused ? STATE_WORDS.paused : STATE_WORDS[st?.state] || ["Not started", null];
-  v.capInput ||= h("input.mm-select.mmn-cap", { type: "number", min: "1", step: "1", inputmode: "decimal", "aria-label": "Spend cap in dollars" });
+  v.capInput ||= h("input.mm-select.mmn-cap", { type: "number", min: "1", step: "1", inputmode: "decimal", "aria-label": "Spending cap in dollars",
+    onkeydown: (e) => { if (e.key === "Enter") v.saveCap(); } });
   if (document.activeElement !== v.capInput) v.capInput.value = String(cap);
-  const saveCap = () => {
+  v.saveCap = () => {
     const n = Math.round(parseFloat(v.capInput.value) * 100) / 100;
     if (!(n > 0)) { v.capInput.value = String(cap); return; }
     if (n !== cap) save({ capUsd: n }, `Niche sorting stops at $${n.toFixed(2)} spent`);
   };
-  const left = ctx.creditLeft ? ctx.creditLeft() : null;
+  const left = ctx.creditLeft ? ctx.creditLeft() : null, spent = st?.spent;
   return h("div.mmn-ctl", { role: "group", "aria-label": "Niche sorting with Claude" },
     h("div.mmn-ctl-row",
-      h("span.mmn-state", { class: cls }, label),
-      h("span.mmn-reason", paused ? "No Claude credit is used until you resume. Open batches are cancelled (what Claude hasn't started isn't billed)."
-        : st?.reason || (files.statusError ? "The server's job hasn't reported yet." : "Loading what the server's job is doing…")),
-      h("span.mmn-switch", h("button.mm-btn", { type: "button", onclick: () => save({ paused: !paused }, paused ? "Niche sorting resumed: the server picks it up within 15 minutes" : "Niche sorting paused: no more Claude credit used (within 15 minutes)") },
-        paused ? "Resume niche sorting" : "Pause niche sorting"),
-      h("span.mm-dim", paused ? " (uses Claude credit again)" : " (uses no more Claude credit)"))),
-    h("div.mmn-ctl-row.mm-small",
-      h("span", "Spent on niches: ", h("b", money(st?.spent)), " of the cap:"),
-      h("label.mmn-pick", "stop at $", v.capInput),
-      h("button.mm-btn", { type: "button", onclick: saveCap }, "Save cap"),
-      left != null ? h("span.mm-dim", ` · Claude credit left (shared with research): ${money(left)}`) : null,
-      st?.at ? h("span.mm-dim", ` · checked ${ctx.fmtDateTime ? ctx.fmtDateTime(st.at) : new Date(st.at * 1000).toLocaleString()}`) : null),
-    pending ? h("p.mm-small.mmn-pending", "Saved. The server picks this up on its next check (every 10 minutes).") : null,
-    h("p.mm-small.mm-dim", "Like research games, it also stops by itself: at the cap, and when the dashboard's credit guard pauses Claude (under $1 of free credit left, or it expired, unless “Only use free credit” is off). Discord tells you when the cap is reached or the credit runs out."));
+      h("span", "Claude sorting"), h("span.mmn-state", { class: cls }, label),
+      h("span.mmn-spent", h("b", money(spent)), " spent of $", v.capInput, " cap", h("button.mm-btn", { type: "button", onclick: v.saveCap }, "Save cap")),
+      h("button.mm-btn.mmn-pause", { type: "button", onclick: () => save({ paused: !paused }, paused ? "Niche sorting resumed: the server picks it up within 15 minutes" : "Niche sorting paused: no more Claude credit used (within 15 minutes)") },
+        paused ? "Resume sorting" : "Pause sorting")),
+    h("div.mmn-meter", { role: "img", "aria-label": `${money(spent)} of ${money(cap)} spent` }, h("span", { style: `width:${Math.min(100, Math.max(0, (spent || 0) / cap * 100))}%` })),
+    h("p.mm-small.mm-dim", pending ? "Saved. The server picks this up within 10 minutes."
+      : [paused ? "No Claude credit is used until you resume." : st?.reason || (files.statusError ? "The server's job hasn't reported yet." : "Loading what the server's job is doing…"),
+        left != null ? `Claude credit left, shared with research games: ${money(left)}.` : ""].filter(Boolean).join(" ")));
 }
 
 function sortRows(rows, sort) {
@@ -369,9 +364,10 @@ export const NICHE_CSS = MINE_CSS + GAPS_CSS + `
 .mkv-merged .mmn-state { font-weight: 700; font-size: 0.8rem; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--fb-line); white-space: nowrap; }
 .mkv-merged .mmn-state.is-ok { color: var(--fb-positive); border-color: var(--fb-positive); }
 .mkv-merged .mmn-state.is-warn { color: var(--fb-warning); border-color: var(--fb-warning); }
-.mkv-merged .mmn-reason { flex: 1 1 260px; }
+.mkv-merged .mmn-spent { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.mkv-merged .mmn-pause { margin-left: auto; }
+.mkv-merged .mmn-meter { height: 6px; border-radius: 3px; background: var(--fb-line); overflow: hidden; margin: 8px 0 0; }
+.mkv-merged .mmn-meter span { display: block; height: 100%; background: var(--fb-accent); }
 .mkv-merged .mmn-cap { width: 5.5em; }
-.mkv-merged .mmn-switch { white-space: nowrap; }
-.mkv-merged .mmn-pending { color: var(--fb-accent); }
 .mkv-merged .mm-select { font: inherit; font-size: 0.9rem; color: var(--fb-ink); background: var(--fb-card-2); border: 1px solid var(--fb-line); border-radius: 8px; padding: 5px 8px; max-width: 100%; }
 `;

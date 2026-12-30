@@ -1,6 +1,6 @@
 // Market section 7's gap finder: where few games of a kind come out and the ones that did sold. Pictures
 // first: every niche is a fixed card with its games' store art, hits in colour with a "Hit" mark and the rest
-// greyed. The cards stand below each other in five sections; nothing swaps or scrolls sideways. A niche's
+// greyed. Five lists, picked with the buttons on top; the cards stand below each other. A niche's
 // numbers never change: a Steam tag or family only picks which niches are listed. Under its games stand similar
 // ones Claude filed elsewhere (games.json niches.near, server/steamdata/similar.py); they aren't in the numbers.
 //
@@ -28,13 +28,34 @@ const ADULT_TAGS = ["Sexual Content", "Nudity", "NSFW", "Hentai"];
 const ADULT_NAME = /\b(adult|hentai|nsfw|erotic|eroge)\b/i;
 const BROAD = new Set([INDIE, 4182]);   // Indie, Singleplayer: on nearly every game, so no kind of game
 
+// The lists, one at a time: [id, name, what it is]. Growing leads: of the games that came out the year after, 14% were
+// hits (573 of 4,217, looking back 1 and 2 years on 2026-12-30), against 9% in all niches and 6% in crowded ones; "few
+// games" had 17%, but of 66 games only, and 25% one year against 9% the other.
 export const GROUPS = [
-  ["few", "Few games, most were hits", "Hardly explored, and it worked"],
-  ["quiet", "Sold well, hardly made now", `${QUIET} or fewer came out in the last year`],
-  ["alone", "One of a kind", "Hits Claude couldn't match with other games"],
-  ["rising", "Growing", "More of them each year, and they still hit"],
-  ["crowded", "Crowded", "Many games, few hits: hard to stand out"],
+  ["rising", "Growing", "More of them each year, and they still hit. New games here became hits about 1.5 times as often as average."],
+  ["few", "Few games, most were hits", "Hardly explored, and it worked. Good for ideas, but few games to go by."],
+  ["quiet", "Sold well, hardly made now", `${QUIET} or fewer came out in the last year.`],
+  ["alone", "One of a kind", "Hits Claude couldn't match with other games."],
+  ["crowded", "Crowded", "Many games, few hits: hard to stand out."],
+  ["all", "No filter", "Every niche with a judged game, best hit rate first."],
 ];
+const BEST = "rising";
+// The filters on top of a list: [key, label, [[least or most, text], ...], test(row, value)]. A one-of-a-kind game has no
+// "new last year" (null), so that filter leaves it in.
+export const FILTERS = [
+  ["rate", "Hit rate", [[0.2, "20% or more"], [0.33, "33% or more"], [0.5, "50% or more"]], (r, x) => r.rate >= x],
+  ["typical", "A typical one made", [[10000, "$10k or more"], [50000, "$50k or more"], [100000, "$100k or more"]], (r, x) => (r.typical || 0) >= x],
+  ["made", "New last year", [[5, "5 or fewer"], [20, "20 or fewer"], [60, "60 or fewer"]], (r, x) => r.made == null || r.made <= x],
+];
+export const SORTS = [
+  ["", "Best first"], ["typical", "Most money", (a, b) => (b.typical || 0) - (a.typical || 0)], ["rate", "Highest hit rate", (a, b) => b.rate - a.rate || b.n - a.n],
+  ["made", "Fewest new games", (a, b) => (a.made ?? 0) - (b.made ?? 0)], ["n", "Most games", (a, b) => b.n - a.n],
+];
+export function filterRows(rows, picked = {}, sort = "") {
+  const out = rows.filter((r) => FILTERS.every(([key, , , test]) => !picked[key] || test(r, picked[key])));
+  const by = SORTS.find(([key]) => key === sort)?.[2];
+  return by ? out.sort(by) : out;
+}
 
 const num = (n) => n == null || !Number.isFinite(n) ? "–" : Math.round(n).toLocaleString("en-US");
 const usd = (n) => n == null || !Number.isFinite(n) ? "–" : n >= 1e6 ? `$${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}k` : `$${Math.round(n)}`;
@@ -104,7 +125,9 @@ export function gapData(d, today, alone = {}, rising = [], adultTags = new Set()
     rising: rows.filter((r) => growing.has(r.id) && r.hits >= 2 && r.rate >= 1.2 * base).sort(best),
     crowded: rows.filter((r) => r.made >= CROWD && r.rate <= 0.8 * base).sort((a, b) => a.score - b.score || b.made - a.made),
   };
-  return { rows: rows.sort(best), groups, base };
+  for (const [id, list] of Object.entries(groups)) for (const r of list) r.lists = [...(r.lists || []), id];
+  groups.all = rows.sort(best);
+  return { rows, groups, base };
 }
 
 // The niches of one tag (or family): which ones, never other numbers.
@@ -137,10 +160,13 @@ function tally(ctx, r) {
 
 const stat = (h, value, label) => h("div.mng-stat", h("b", value), h("span", label));
 
-function card(ctx, u, r, place) {
+// A niche in two lists says so, and the tag goes to it in the other one.
+const also = (ctx, u, r, list) => (r.lists || []).filter((id) => id !== list).map((id) => ctx.h("button.mng-also", { type: "button", onclick: () => u.go(id, r) }, `${list === "all" ? "In" : "Also in"}: ${GROUPS.find(([g]) => g === id)[1]}`));
+
+function card(ctx, u, r, place, list) {
   const h = ctx.h, all = u.all.has(r.key), shown = all ? r.games : r.games.slice(0, GAMES);
-  return h("article.mng-card",
-    h("div.mng-text", h("h3", h("span", `${place}.`), " ", r.name), r.about ? h("p", r.about) : null,
+  return h("article.mng-card", { id: `mng-${r.key}` },
+    h("div.mng-text", h("h3", h("span", `${place}.`), " ", r.name), ...also(ctx, u, r, list), r.about ? h("p", r.about) : null,
       h("div.mng-big", h("b", num(r.hits)), h("span", `of ${num(r.n)} games were hits`)), tally(ctx, r),
       h("div.mng-stats", stat(h, usd(r.typical), "a typical one made"), stat(h, num(r.made), r.next ? "new that year" : "new last year"), r.next ? stat(h, num(r.next[0]), `the year after, ${num(r.next[1])} ${r.next[1] === 1 ? "hit" : "hits"}`) : stat(h, num(r.soon), "coming soon")),
       r.n < HINT ? h("p.mng-hint", `Only ${r.n} games: a hint, not proof.`) : null),
@@ -219,24 +245,40 @@ export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
   u.paint = paint;
   u.today = today;
   const groups = pickGroups(u.data.groups, { tag: u.tag, family: family?.id ?? null });
-  const sections = GROUPS.filter(([id]) => groups[id].length).map(([id, title, sub]) => {
-    const list = groups[id], tiles = id === "alone", shown = u.shown[id] || (tiles ? TILES : CARDS), step = tiles ? TILES : MORE;
-    return h("section.mng-section", { id: `mng-${id}` }, h("h2", title), h("p", sub),
-      tiles ? h("div.mng-tiles", ...list.slice(0, shown).map((r) => tile(ctx, u, r))) : h("div", ...list.slice(0, shown).map((r, i) => card(ctx, u, r, i + 1))),
-      list.length > shown ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.shown[id] = shown + step; paint(); } }, `Show ${num(Math.min(step, list.length - shown))} more (${num(list.length - shown)} left)`) : null);
-  });
+  const list = groups[v.list] ? v.list : BEST, tiles = list === "alone", picked = v.picked ||= {};
+  const rows = filterRows(groups[list], picked, v.sort), shown = u.shown[list] || (tiles ? TILES : CARDS), step = tiles ? TILES : MORE;
+  const active = u.tag || v.sort || Object.values(picked).some(Boolean);
+  const select = (label, value, options, onpick) => { const id = `mng-f-${label.replace(/\W+/g, "")}`; return [h("label.mng-flabel", { for: id }, label),
+    h("select.mm-select", { id, onchange: (e) => { u.shown = {}; onpick(e.target.value); paint(); } }, ...options.map(([x, text]) => h("option", { value: String(x), selected: String(x) === String(value ?? "") || null }, text)))]; };
+  u.go = (id, r) => {
+    v.list = id;
+    if (r) {   // the filters it passed here may be on: it's in both, so they stay
+      const at = filterRows(groups[id], picked, v.sort).findIndex((x) => x.key === r.key);
+      u.shown[id] = Math.max(u.shown[id] || CARDS, at + 1);
+    }
+    paint();
+    if (r) document.getElementById(`mng-${r.key}`)?.scrollIntoView({ block: "start" });
+  };
   return h("div.mng",
     h("p.mng-legend", h("span.mng-hit", "Hit"), " earned more than 90% of paid games released around the same time. ", h("span.mng-hit.is-plain", "New"), " came out in the last year. A green frame: a new similar game that did as well as the niche's own hits."),
-    h("div.mng-top",
-      h("nav.mng-jump", { "aria-label": "Jump to" }, ...GROUPS.filter(([id]) => groups[id].length).map(([id, title]) =>
-        h("button", { type: "button", onclick: () => document.getElementById(`mng-${id}`)?.scrollIntoView({ block: "start" }) }, title))),
-      family ? h("span", "Only ", h("b", family.name), " ", h("button.mm-btn", { type: "button", onclick: family.clear }, "Show every niche"))
-        : h("label.mng-check", "Steam tag ", h("select.mm-select", { onchange: (e) => { u.tag = Number(e.target.value) || null; u.shown = {}; paint(); } },
-          h("option", { value: "" }, "All"), ...u.tagList.map((t) => h("option", { value: String(t), selected: t === u.tag || null }, (tags[t] || `tag ${t}`).trim())))),
-      h("label.mng-check", "As it looked ", h("select.mm-select", { onchange: (e) => { v.ago = Number(e.target.value); paint(); } },
-        ...["Now", "1 year ago", "2 years ago"].map((label, i) => h("option", { value: String(i), selected: i === ago || null }, label))))),
+    h("div.mng-filters",
+      h("span.mng-flabel", "Preset"),
+      h("div.mng-span",
+        h("div.mng-lists", { role: "group", "aria-label": "Preset" }, ...GROUPS.map(([id, title]) =>
+          h("button", { type: "button", "aria-pressed": String(id === list), onclick: () => u.go(id) }, title, id === BEST ? h("em", "Recommended") : null))),
+        h("p", GROUPS.find(([id]) => id === list)[2])),
+      ...(family ? [h("span.mng-flabel", "Only"), h("div", h("b", family.name), " ", h("button.mm-btn", { type: "button", onclick: family.clear }, "Show every niche"))]
+        : select("Steam tag", u.tag, [["", "Any"], ...u.tagList.map((t) => [t, (tags[t] || `tag ${t}`).trim()])], (x) => { u.tag = Number(x) || null; })),
+      ...select("As it looked", ago, [[0, "Now"], [1, "1 year ago"], [2, "2 years ago"]], (x) => { v.ago = Number(x); }),
+      ...FILTERS.flatMap(([key, label, options]) => select(label, picked[key], [["", "Any"], ...options], (x) => { picked[key] = Number(x) || null; })),
+      ...select("Sort", v.sort, SORTS, (x) => { v.sort = x; })),
     ago ? h("p.mng-past", h("b", `The niches on ${dayName(today)}.`), ` Only games out by then, from ${month(now - 3 * 365)} on, with what they have made up to now.`) : null,
-    ...(sections.length ? sections : [h("p.mm-note", "No niche stands out here.")]));
+    h("p.mng-count", h("b", num(rows.length)), tiles ? (rows.length === 1 ? " game" : " games") : rows.length === 1 ? " niche" : " niches",
+      active ? h("button.mm-btn", { type: "button", onclick: () => { v.picked = {}; v.sort = ""; u.tag = null; u.shown = {}; paint(); } }, "Clear filters") : null),
+    h("section.mng-section",
+      !rows.length ? h("p.mm-note", "No niche fits these filters.")
+        : tiles ? h("div.mng-tiles", ...rows.slice(0, shown).map((r) => tile(ctx, u, r))) : h("div", ...rows.slice(0, shown).map((r, i) => card(ctx, u, r, i + 1, list))),
+      rows.length > shown ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.shown[list] = shown + step; paint(); } }, `Show ${num(Math.min(step, rows.length - shown))} more (${num(rows.length - shown)} left)`) : null));
 }
 
 export const GAPS_CSS = `
@@ -244,10 +286,8 @@ export const GAPS_CSS = `
 .mng h2, .mng h3, .mng p { margin: 0; }
 .mng button { cursor: pointer; }
 .mng button:focus-visible, .mng a:focus-visible { outline: 2px solid var(--fb-accent); outline-offset: 2px; }
-.mng-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 20px; margin: 4px 0 8px; }
 .mng .mng-past { border: 1px solid var(--fb-line); border-radius: 9px; padding: 9px 12px; margin: 10px 0 0; color: var(--fb-ink-2); }
 .mng-past b { color: var(--fb-title); }
-.mng-check { display: inline-flex; align-items: center; gap: 6px; color: var(--fb-ink-2); cursor: pointer; }
 .mng-hit { display: inline-block; background: var(--mng-hit); color: #fff; font-size: 0.72rem; font-weight: 700; line-height: 1; padding: 4px 7px; border-radius: 5px; }
 @media (prefers-color-scheme: dark) { .mng-hit { color: #06281a; } }
 .mng-cover { position: relative; display: block; width: 100%; aspect-ratio: 460 / 215; overflow: hidden; border-radius: 7px; background: var(--fb-hover); }
@@ -289,10 +329,25 @@ export const GAPS_CSS = `
 .mng-stat span { color: var(--fb-ink-2); font-size: 0.85rem; }
 .mng .mng-hint { color: var(--fb-ink-2); font-size: 0.85rem; margin: 0 0 10px; }
 .mng .mng-legend { color: var(--fb-ink-2); font-size: 0.85rem; margin: 4px 0 12px; }
-.mng-jump { display: flex; flex-wrap: wrap; gap: 6px 18px; }
-.mng .mng-jump button { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: var(--fb-link); text-decoration: underline; text-underline-offset: 3px; }
-.mng-section { margin-top: 34px; scroll-margin-top: 16px; }
-.mng-section > h2 { font-size: 1.5rem; color: var(--fb-title); }
+.mng-filters { display: grid; grid-template-columns: max-content minmax(0, 1fr) max-content minmax(0, 1fr); align-items: center; gap: 10px 14px; background: var(--fb-card); border: 1px solid var(--fb-line); border-radius: 12px; padding: 14px; }
+.mng-flabel { min-width: 5.5rem; font-size: 0.85rem; font-weight: 650; color: var(--fb-ink-2); }
+.mng-span { grid-column: 2 / -1; min-width: 0; }
+.mng .mng-span p { color: var(--fb-ink-2); font-size: 0.85rem; margin-top: 7px; }
+.mng-filters select { width: 100%; max-width: 20em; min-width: 0; }
+.mng-lists { display: flex; flex-wrap: wrap; gap: 7px; }
+.mng .mng-lists button { appearance: none; display: inline-flex; align-items: center; gap: 7px; min-height: 36px; padding: 6px 12px; border: 1px solid var(--fb-line); border-radius: 9px; background: var(--fb-hover); color: var(--fb-title); font: inherit; font-size: 0.9rem; font-weight: 600; }
+.mng .mng-lists button:hover { border-color: var(--fb-ink-2); }
+.mng .mng-lists button[aria-pressed="true"] { background: var(--fb-title); border-color: var(--fb-title); color: var(--fb-card); }
+.mng .mng-count { display: flex; align-items: center; gap: 5px; min-height: 34px; margin: 12px 0 8px; color: var(--fb-ink-2); }
+.mng-count b { color: var(--fb-title); }
+.mng-count .mm-btn { margin-left: 8px; }
+@media (max-width: 860px) { .mng-filters { grid-template-columns: max-content minmax(0, 1fr); } .mng-span { grid-column: 2; } }
+@media (max-width: 560px) { .mng .mng-filters .mng-span { grid-column: 1 / -1; } }
+.mng-lists em { background: var(--mng-hit); color: #fff; font-style: normal; font-size: 0.72rem; font-weight: 700; line-height: 1; padding: 4px 7px; border-radius: 5px; }
+@media (prefers-color-scheme: dark) { .mng-lists em { color: #06281a; } }
+.mng .mng-also { appearance: none; display: inline-block; margin: 7px 6px 0 0; padding: 4px 9px; border: 1px solid var(--mng-hit); border-radius: 999px; background: none; color: var(--mng-hit); font: inherit; font-size: 0.82rem; }
+.mng .mng-also:hover { background: var(--fb-hover); }
+.mng-card { scroll-margin-top: 16px; }
 .mng-section > p { color: var(--fb-ink-2); margin: 2px 0 12px; }
 .mng-card { display: grid; grid-template-columns: minmax(230px, 1fr) minmax(0, 1.9fr); gap: 16px 26px; align-items: start; background: var(--fb-card); border: 1px solid var(--fb-line); border-radius: 14px; padding: 20px; margin: 0 0 14px; }
 .mng-card h3 { font-size: 1.35rem; line-height: 1.2; color: var(--fb-title); text-wrap: balance; }

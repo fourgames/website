@@ -206,3 +206,15 @@ test("looking back: only games out by then, and what came out the year after", a
   const now = gapData(nicheData(files, TODAY), TODAY).rows.find((r) => r.name === "Forging");
   assert.deepEqual([now.n, now.next], [4, null], "today is untouched");
 });
+
+test("filters narrow a list and can be combined; a sort never drops a niche", async () => {
+  const { filterRows } = await import("./market-niche-gaps.js");
+  const rows = [{ key: "a", rate: 0.6, typical: 5000, made: 2, n: 5 }, { key: "b", rate: 0.3, typical: 90000, made: 30, n: 50 }, { key: "c", rate: 1, typical: 60000, made: null, n: 1 }];
+  const keys = (...x) => filterRows(rows, ...x).map((r) => r.key).join("");
+  assert.equal(keys(), "abc");
+  assert.equal(keys({ rate: 0.5 }), "ac");
+  assert.equal(keys({ typical: 50000, made: 5 }), "c", "a one-of-a-kind game has no count of new games");
+  assert.equal(keys({}, "typical"), "bca");
+  assert.equal(keys({}, "n"), "bac");
+  assert.equal(rows.map((r) => r.key).join(""), "abc", "the list itself keeps its order");
+});

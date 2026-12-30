@@ -33,9 +33,9 @@ const DEFAULT_CAP = 20;
 // games a day cost with each, at half-price batches.
 const MODELS = [["claude-haiku-5-5", "Haiku 5.5", "about $1 a month"], ["claude-sonnet-5-6", "Sonnet 5.6", "about $20 a month"],
   ["claude-opus-5-6", "Opus 5.6", "about $45 a month"],
-  ["mix", "Sonnet for games with 10+ reviews, Haiku for the rest", "$39 once, then about $2 a month"]];
-// "mix" also sorts the reviewed games Haiku did before again, once: about this many games and dollars (2026-12-30).
-const MIX_GAMES = 33600, MIX_USD = 39;    // niches.py DEFAULT_CAP: dollars spent on niches in all, unless set
+  ["mix", "Sonnet for released games, Haiku for coming soon", "$86 once, then about $9 a month"]];
+// "mix" also sorts the released games Haiku did before again, once, most reviews first: about this many games and dollars (2026-12-30).
+const MIX_GAMES = 74000, MIX_USD = 86;    // niches.py DEFAULT_CAP: dollars spent on niches in all, unless set
 const STATE_WORDS = {
   paused: ["Paused", "is-warn"], capped: ["Stopped at the cap", "is-warn"], credit: ["Stopped: credit", "is-warn"],
   stopping: ["Stopping", "is-warn"], waiting: ["Waiting for store texts", null], running: ["Sorting", "is-ok"], idle: ["Up to date", "is-ok"],
@@ -140,6 +140,13 @@ function rowsFor(list, soon, listed, families, base, today) {
     out.push(r);
   }
   return out;
+}
+
+// The files as they would have been on an earlier day: only games out by then. Sales figures stay today's, and what
+// was announced back then isn't known, so nothing is coming soon.
+export function filesOn(files, day) {
+  const g = files.games, at = g?.columns?.indexOf("day") ?? -1;
+  return at < 0 ? files : { ...files, games: { ...g, rows: g.rows.filter((r) => r[at] <= day) }, upcoming: null };
 }
 
 export function nicheData(files, today) {
@@ -266,7 +273,7 @@ export function nicheView(ctx, files, redraw) {
   const fam = v.group.kind === "family" && d.families[v.group.id] ? { id: v.group.id, name: d.families[v.group.id][0], clear: () => setGroup("all", null) } : null;
   const main = !d.hasColumn || !d.sorted.length
     ? h("p.mm-note.mm-stale", !d.hasColumn ? "The server's market files don't have niches yet (they're added on the next nightly build)." : "No game has been sorted into a niche yet.")
-    : gapsView(ctx, v, d, files, today, newNiches(d.rows), fam, paint);
+    : gapsView(ctx, v, d, files, today, newNiches(d.rows), fam, paint, (then) => { const past = nicheData(filesOn(files, then), then); return [past, newNiches(past.rows)]; });
   return h("div.mmn", settings(), main,
     fold("after", "After a big hit: did the next ones sell?", after),
     fold("mine", "My games and idea checker", () => mineAndIdea(ctx, v, d, today, paint)),
@@ -299,9 +306,9 @@ function controls(ctx, v, files, paint) {
       h("span.mmn-spent", h("b", money(spent)), " spent of $", v.capInput, " cap", h("button.mm-btn", { type: "button", onclick: v.saveCap }, "Save cap")),
       h("label.mmn-spent", "Model ", h("select.mm-select.mmn-model", { onchange: (e) => {
         const id = e.target.value, need = Math.ceil(((spent || 0) + MIX_USD * 1.1) / 10) * 10;
-        if (id === "mix" && !window.confirm(`Sonnet will sort about ${MIX_GAMES.toLocaleString("en-US")} games with 10 or more reviews again, for about $${MIX_USD} of your Claude credit.\n\n`
+        if (id === "mix" && !window.confirm(`Sonnet will sort about ${MIX_GAMES.toLocaleString("en-US")} released games again, for about $${MIX_USD} of your Claude credit. The ones with most reviews go first.\n\n`
           + (cap < need ? `It stops at your cap: you've used ${money(spent)} of ${money(cap)}. To do them all, also raise the cap to $${need}.` : `Your cap (${money(cap)}) leaves room for it.`))) { e.target.value = model; return; }
-        save({ model: id }, id === "mix" ? "Sonnet starts on the reviewed games within 15 minutes" : `New games are sorted with ${MODELS.find(([m]) => m === id)[1]}`);
+        save({ model: id }, id === "mix" ? "Sonnet starts on the released games within 15 minutes" : `New games are sorted with ${MODELS.find(([m]) => m === id)[1]}`);
       } },
         MODELS.map(([id, name, price]) => h("option", { value: id, selected: id === model || null }, `${name}, ${price}`)))),
       h("button.mm-btn.mmn-pause", { type: "button", onclick: () => save({ paused: !paused }, paused ? "Niche sorting resumed: the server picks it up within 15 minutes" : "Niche sorting paused: no more Claude credit used (within 15 minutes)") },
@@ -309,7 +316,7 @@ function controls(ctx, v, files, paint) {
     h("div.mmn-meter", { role: "img", "aria-label": `${money(spent)} of ${money(cap)} spent` }, h("span", { style: `width:${Math.min(100, Math.max(0, (spent || 0) / cap * 100))}%` })),
     h("p.mm-small.mm-dim", pending ? "Saved. The server picks this up within 10 minutes."
       : [paused ? "No Claude credit is used until you resume." : st?.reason || (files.statusError ? "The server's job hasn't reported yet." : "Loading what the server's job is doing…"),
-        model === "mix" ? "Sonnet sorts each game with 10 or more reviews once, also those Haiku did before." : "The model sorts new games; the ones already sorted stay as they are.",
+        model === "mix" ? "Sonnet sorts each released game once, most reviews first, also those Haiku did before." : "The model sorts new games; the ones already sorted stay as they are.",
         left != null ? `Claude credit left, shared with research games: ${money(left)}.` : ""].filter(Boolean).join(" ")));
 }
 

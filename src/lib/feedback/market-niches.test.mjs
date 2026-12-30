@@ -192,3 +192,17 @@ test("new hits lead the similar games, and one breakout doesn't lead the few-gam
   assert.equal(spread([{ rev: 5 }, { rev: 5 }]), 2);
   assert.equal(spread([{ rev: 0 }]), 0);
 });
+
+test("looking back: only games out by then, and what came out the year after", async () => {
+  const { gapData } = await import("./market-niche-gaps.js");
+  const { filesOn } = await import("./market-niches.js");
+  const g = (id, age, earn) => [id, `G${id}`, TODAY - age, 999, 10, 90, [492], 0, earn, 1000, [1]];
+  const file = { columns: COLS, flags: { free: 32 }, rows: [g(1, 500, 95), g(2, 450, 95), g(3, 300, 40), g(4, 200, 95), g(5, 10, 40), ...rows(100, 100, 2, 800, 10, [492])],
+    niches: { families: { 7: ["f", null] }, niches: { 1: ["forging", 7, "", 0], 2: ["rest", 7, "", 0] } } };
+  const files = { games: file, upcoming }, then = TODAY - 365;
+  const past = nicheData(filesOn(files, then), then);
+  const row = gapData(past, then, {}, [], new Set(), {}, nicheData(files, TODAY).sorted).rows.find((r) => r.name === "Forging");
+  assert.deepEqual([row.games.map((x) => x.appid), row.hits, row.soon, row.next], [[1, 2], 2, 0, [3, 1]]);
+  const now = gapData(nicheData(files, TODAY), TODAY).rows.find((r) => r.name === "Forging");
+  assert.deepEqual([now.n, now.next], [4, null], "today is untouched");
+});

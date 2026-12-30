@@ -40,6 +40,7 @@ const num = (n) => n == null || !Number.isFinite(n) ? "–" : Math.round(n).toLo
 const usd = (n) => n == null || !Number.isFinite(n) ? "–" : n >= 1e6 ? `$${+(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${Math.round(n / 1e3)}k` : `$${Math.round(n)}`;
 const median = (xs) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 const month = (day) => new Date(day * 86400000).toLocaleDateString("en-GB", { month: "short", year: "numeric", timeZone: "UTC" });
+const dayName = (day) => new Date(day * 86400000).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const storeUrl = (appid) => `https://store.steampowered.com/app/${appid}/`;
 const SHORT = /\b(fmv|mmo|mmorpg|rpg|jrpg|crpg|arpg|fps|rts|moba|vr|2d|3d|4x|gm|ai)\b/gi;
 const cap = (s) => (s.charAt(0).toUpperCase() + s.slice(1)).replace(SHORT, (w) => w.toUpperCase());
@@ -53,7 +54,8 @@ const madeFirst = (a, b) => (b.rev || 0) - (a.rev || 0) || b.reviews - a.reviews
 
 // Every niche with its judged games (hits first, most made first), and the five groups, best first.
 // d: nicheData(); alone, near: games.json niches.alone and .near; adultTags: Set of tag ids.
-export function gapData(d, today, alone = {}, rising = [], adultTags = new Set(), near = {}) {
+// later: looking back, the games as known now, for how many came out the year after (r.next: [games, hits]).
+export function gapData(d, today, alone = {}, rising = [], adultTags = new Set(), near = {}, later = null) {
   const ok = (g) => isSmall(g) && !(g.allTags || []).some((t) => adultTags.has(t));
   const judged = (g) => g.earn != null && today - g.day >= MIN_AGE;
   const base = d.base.hit;
@@ -64,6 +66,11 @@ export function gapData(d, today, alone = {}, rising = [], adultTags = new Set()
       if (g.reviews >= 1 && today - g.day <= 365) count(made, id);
       if (judged(g) && ok(g)) { if (!games.has(id)) games.set(id, []); games.get(id).push(g); }
     }
+  }
+  const next = new Map();
+  for (const g of later || []) {
+    if (g.day <= today || g.day > today + 365 || g.reviews < 1) continue;
+    for (const id of g.niche) { const n = next.get(id) || [0, 0]; n[0]++; if (g.earn >= HIT) n[1]++; next.set(id, n); }
   }
   for (const g of d.soon) for (const id of g.niche) count(coming, id);
   const byId = new Map(d.all.map((g) => [g.appid, g]));
@@ -83,7 +90,7 @@ export function gapData(d, today, alone = {}, rising = [], adultTags = new Set()
     const hits = list.filter((g) => g.earn >= HIT).sort(madeFirst), rest = list.filter((g) => g.earn < HIT).sort(madeFirst);
     rows.push({ key: `n${id}`, id, name: cap(name), about: (about || "").replace(/^general:\s*/i, ""), family: fam, games: [...hits, ...rest], n: list.length, hits: hits.length,
       rate: hits.length / list.length, score: (hits.length + PULL * base) / (list.length + PULL), spread: spread(hits),
-      ...beside(id, hits), made: made.get(id) || 0, soon: coming.get(id) || 0, typical: median(list.map((g) => g.rev).filter((x) => x != null)) });
+      ...beside(id, hits), made: made.get(id) || 0, soon: coming.get(id) || 0, next: later ? next.get(id) || [0, 0] : null, typical: median(list.map((g) => g.rev).filter((x) => x != null)) });
   }
   const best = (a, b) => b.score - a.score || a.made - b.made;
   const few = rows.filter((r) => r.n <= FEW && r.hits >= 2 && r.rate >= 0.5).sort((a, b) => b.spread - a.spread || best(a, b));   // so one breakout doesn't lead
@@ -135,7 +142,7 @@ function card(ctx, u, r, place) {
   return h("article.mng-card",
     h("div.mng-text", h("h3", h("span", `${place}.`), " ", r.name), r.about ? h("p", r.about) : null,
       h("div.mng-big", h("b", num(r.hits)), h("span", `of ${num(r.n)} games were hits`)), tally(ctx, r),
-      h("div.mng-stats", stat(h, usd(r.typical), "a typical one made"), stat(h, num(r.made), "new last year"), stat(h, num(r.soon), "coming soon")),
+      h("div.mng-stats", stat(h, usd(r.typical), "a typical one made"), stat(h, num(r.made), r.next ? "new that year" : "new last year"), r.next ? stat(h, num(r.next[0]), `the year after, ${num(r.next[1])} ${r.next[1] === 1 ? "hit" : "hits"}`) : stat(h, num(r.soon), "coming soon")),
       r.n < HINT ? h("p.mng-hint", `Only ${r.n} games: a hint, not proof.`) : null),
     h("div", h("div.mng-wall", ...shown.map((g) => h("div.mng-game", cover(ctx, u, g), h("b", { title: g.name }, g.name), h("span", `${usd(g.rev)} · ${month(g.day)}`)))),
       r.games.length > shown.length ? h("button.mm-btn.mng-more", { type: "button", onclick: () => { u.all.add(r.key); u.paint(); } }, `Show all ${num(r.games.length)} games`) : null),
@@ -144,7 +151,7 @@ function card(ctx, u, r, place) {
 
 // Everything that takes reading stays closed until asked for: a card is its hits and the games like them.
 function more(ctx, u, r) {
-  const rows = EXTRAS.map((draw) => draw(ctx, u, r)).filter(Boolean), open = u.open.has(r.key);
+  const rows = u.ago ? [] : EXTRAS.map((draw) => draw(ctx, u, r)).filter(Boolean), open = u.open.has(r.key);
   if (!rows.length) return [];
   return [ctx.h("button.mm-btn.mng-about", { type: "button", "aria-expanded": String(open), onclick: () => { if (open) u.open.delete(r.key); else u.open.add(r.key); u.paint(); } },
     open ? "Show less" : "More about this niche"), ...(open ? rows : [])];
@@ -196,13 +203,16 @@ const tubers = (ctx, list) => ctx.h("div.mng-near", ctx.h("h4", "YouTubers who p
 const tile = (ctx, u, r) => ctx.h("article.mng-tile", cover(ctx, u, r.games[0]), ctx.h("h3", r.name), ctx.h("span", `${r.games[0].name} · ${usd(r.typical)}`));
 
 // v: market-niches.js's kept state; family: the family filter ({ id, name, clear }) from a Discord link, or null.
-export function gapsView(ctx, v, d, files, today, rising, family, paint) {
-  const h = ctx.h, tags = files.overview?.tags || {};
-  if (!v.gaps) {
+// past(day): [nicheData, growing niches] as of an earlier day, for looking back.
+export function gapsView(ctx, v, d, files, now, rising, family, paint, past) {
+  const h = ctx.h, tags = files.overview?.tags || {}, ago = v.ago || 0, today = now - ago * 365;
+  if (!v.gaps || v.gaps.ago !== ago) {
+    const later = ago ? d.sorted : null, tag = v.gaps?.tag ?? null;
+    if (ago) [d, rising] = past(today);
     const adult = new Set(Object.entries(tags).filter(([, n]) => ADULT_TAGS.includes(n.trim())).map(([t]) => Number(t)));
     const per = new Map();
     for (const g of d.sorted) if (g.reviews >= 1 && today - g.day <= 365) for (const t of g.tags) if (!BROAD.has(t) && !adult.has(t)) per.set(t, (per.get(t) || 0) + 1);
-    v.gaps = { data: gapData(d, today, files.games?.niches?.alone || {}, rising, adult, files.games?.niches?.near || {}), art: files.games?.art || {}, voices: files.games?.niches?.voices || {}, creators: files.games?.niches?.creators || {}, tests: files.games?.niches?.experiments || {}, open: new Set(), tag: null, all: new Set(), shown: {},
+    v.gaps = { data: gapData(d, today, files.games?.niches?.alone || {}, rising, adult, files.games?.niches?.near || {}, later), ago, art: files.games?.art || {}, voices: files.games?.niches?.voices || {}, creators: files.games?.niches?.creators || {}, tests: files.games?.niches?.experiments || {}, open: new Set(), tag, all: new Set(), shown: {},
       tagList: [...per].sort((a, b) => b[1] - a[1]).slice(0, 100).map(([t]) => t) };
   }
   const u = v.gaps;
@@ -222,7 +232,10 @@ export function gapsView(ctx, v, d, files, today, rising, family, paint) {
         h("button", { type: "button", onclick: () => document.getElementById(`mng-${id}`)?.scrollIntoView({ block: "start" }) }, title))),
       family ? h("span", "Only ", h("b", family.name), " ", h("button.mm-btn", { type: "button", onclick: family.clear }, "Show every niche"))
         : h("label.mng-check", "Steam tag ", h("select.mm-select", { onchange: (e) => { u.tag = Number(e.target.value) || null; u.shown = {}; paint(); } },
-          h("option", { value: "" }, "All"), ...u.tagList.map((t) => h("option", { value: String(t), selected: t === u.tag || null }, (tags[t] || `tag ${t}`).trim()))))),
+          h("option", { value: "" }, "All"), ...u.tagList.map((t) => h("option", { value: String(t), selected: t === u.tag || null }, (tags[t] || `tag ${t}`).trim())))),
+      h("label.mng-check", "As it looked ", h("select.mm-select", { onchange: (e) => { v.ago = Number(e.target.value); paint(); } },
+        ...["Now", "1 year ago", "2 years ago"].map((label, i) => h("option", { value: String(i), selected: i === ago || null }, label))))),
+    ago ? h("p.mng-past", h("b", `The niches on ${dayName(today)}.`), ` Only games out by then, from ${month(now - 3 * 365)} on, with what they have made up to now.`) : null,
     ...(sections.length ? sections : [h("p.mm-note", "No niche stands out here.")]));
 }
 
@@ -232,6 +245,8 @@ export const GAPS_CSS = `
 .mng button { cursor: pointer; }
 .mng button:focus-visible, .mng a:focus-visible { outline: 2px solid var(--fb-accent); outline-offset: 2px; }
 .mng-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px 20px; margin: 4px 0 8px; }
+.mng .mng-past { border: 1px solid var(--fb-line); border-radius: 9px; padding: 9px 12px; margin: 10px 0 0; color: var(--fb-ink-2); }
+.mng-past b { color: var(--fb-title); }
 .mng-check { display: inline-flex; align-items: center; gap: 6px; color: var(--fb-ink-2); cursor: pointer; }
 .mng-hit { display: inline-block; background: var(--mng-hit); color: #fff; font-size: 0.72rem; font-weight: 700; line-height: 1; padding: 4px 7px; border-radius: 5px; }
 @media (prefers-color-scheme: dark) { .mng-hit { color: #06281a; } }

@@ -4,7 +4,8 @@ A niche holds only the games Claude put in it, so a forging roguelite is missing
 sim". This finds such games from the words in the store text, with no Claude call: a niche's theme is the
 words most of its games share and few other games use (forge, blacksmith, smelt), and a game is close when
 its name, Claude's own words for it or its short description carry them. Words for the format (roguelite,
-co-op, tycoon) count a quarter, since every theme has those.
+co-op, tycoon) count a quarter, since every theme has those, but more when the niche is named for one: an
+idle dungeon crawler is closer to other idle games than to any dungeon game.
 
 The market build runs it nightly, as a process of its own before it loads its games (python -m
 steamdata.similar steam.db niches.db), so the memory both need is never in use at once: the build's unit
@@ -37,6 +38,7 @@ THEME = 12            # words in a theme
 CORE = 4              # the strongest of them: a similar game must have one outside its long description
 FLOOR = 0.4           # at least this much of what the niche's own middle game scores
 FORMAT_WEIGHT = 0.25
+NAMED_FORMAT_WEIGHT = 0.6   # in the niche's own name; for the order only, not for who is close enough
 LONG, SHORT, NAMED = 1, 2, 3                       # where a word was found
 WORTH = {LONG: 0.2, SHORT: 0.5, NAMED: 1.0}
 
@@ -102,32 +104,35 @@ def pools(docs: Iterable[Doc], listed: dict[str, list]) -> dict[str, list[tuple[
     # Words in a handful of games are names and typos; words in a fifth of them say nothing.
     idf = {i: math.log(total / c) for i, c in seen.items() if 3 <= c <= max(3, total * 0.2)}
     plain = {vocab[w] for w in FORMAT if w in vocab}
-    theme_of: dict[int, list[tuple[str, float, bool]]] = defaultdict(list)   # word → (niche, weight, core)
+    theme_of: dict[int, list[tuple[str, float, float, bool]]] = defaultdict(list)   # word → (niche, weight, weight for the order, core)
     for n, games in members.items():
         if n not in listed or len(games) < 2:
             continue
         count = Counter(i for a in games for i in (p >> 2 for p in packed[a]) if i in idf)
         in_name = {vocab[w] for w in words(listed[n][0]) if w in vocab}
         in_about = {vocab[w] for w in words(listed[n][2]) if w in vocab}
-        weight = {}
+        weight, order = {}, {}
         for i in set(count) | {i for i in in_name | in_about if i in idf}:
             if (count[i] >= 2 and count[i] >= SHARE * len(games)) or i in in_name or i in in_about:
                 w = idf[i] * (count[i] / len(games) + 0.5 * (i in in_name) + 0.25 * (i in in_about))
                 weight[i] = w * (FORMAT_WEIGHT if i in plain else 1)
-        theme = sorted(weight.items(), key=lambda x: -x[1])[:THEME]
+                order[i] = w * NAMED_FORMAT_WEIGHT if i in plain and i in in_name else weight[i]
+        theme = [(i, weight[i]) for i in sorted(order, key=lambda i: -order[i])[:THEME]]
         core = {i for i, _ in [x for x in theme if x[0] not in plain][:CORE]}
         whole = sum(w for _, w in theme)
         for i, w in theme:
-            theme_of[i].append((n, w / whole, i in core))
+            theme_of[i].append((n, w / whole, order[i] / whole, i in core))
     own: dict[str, list[float]] = defaultdict(list)
-    close: dict[str, list[tuple[float, int]]] = defaultdict(list)
+    close: dict[str, list[tuple[float, float, int]]] = defaultdict(list)   # (for the order, closeness, appid)
     inside = {n: set(games) for n, games in members.items()}
     for appid, pack in packed.items():
         score: dict[str, float] = defaultdict(float)
+        placed: dict[str, float] = defaultdict(float)
         strong = set()
         for p in pack:
-            for n, w, core in theme_of.get(p >> 2, ()):
+            for n, w, o, core in theme_of.get(p >> 2, ()):
                 score[n] += w * WORTH[p & 3]
+                placed[n] += o * WORTH[p & 3]
                 if core and p & 3 >= SHORT:
                     strong.add(n)
         for n, s in score.items():
@@ -135,14 +140,14 @@ def pools(docs: Iterable[Doc], listed: dict[str, list]) -> dict[str, list[tuple[
                 own[n].append(s)
             elif n in strong and appid in can:
                 pool = close[n]
-                pool.append((s, appid))
+                pool.append((placed[n], s, appid))
                 if len(pool) > POOL * 8:
                     pool.sort(reverse=True)
                     del pool[POOL:]
     out = {}
     for n, pool in close.items():
         middle = sorted(own[n])[len(own[n]) // 2] if own[n] else 0
-        out[n] = [x for x in sorted(pool, reverse=True)[:POOL] if x[0] >= FLOOR * middle]
+        out[n] = [(o, a) for o, s, a in sorted(pool, reverse=True)[:POOL] if s >= FLOOR * middle]
     return {n: near for n, near in out.items() if near}
 
 

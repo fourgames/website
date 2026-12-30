@@ -35,6 +35,15 @@ def test_known_games_come_first():
     assert similar_to(earn)["1"] == [50, 53]
 
 
+def test_a_format_in_the_niche_name_counts_more(monkeypatch):
+    monkeypatch.setattr(similar, "FLOOR", 0)      # the order, not who gets in
+    listed = {"1": ["idle dungeon crawler", 9, "Heroes descend a dungeon."]}
+    games = [(i, f"Hall {i}", "idle dungeon crawler", "An idle dungeon.", "", [1], True) for i in range(1, 5)]
+    games += [(50, "Loot", "idle dungeon looter", "Idle loot.", "", [], True), (51, "Delve", "dungeon epic", "Heroes descend in a dungeon.", "", [], True)]
+    games += [(i, f"Filler {i}", f"thing{i % 7}kind", "", "", [], True) for i in range(100, 160)]
+    assert similar.rank(similar.pools(games, listed), {50: 88.0, 51: 99.0})["1"] == [50, 51]   # on a quarter, the better known one would lead
+
+
 def test_big_free_or_coming_games_are_not_suggested():
     earn = {a: 50.0 for a in range(1, 200)}
     assert similar_to(earn, skip=50)["1"] == [53]

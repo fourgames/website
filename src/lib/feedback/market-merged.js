@@ -848,12 +848,20 @@ async function load(names) {
 
 // ?look=a..d: versions of one single Market page to choose from (market-looks.js).
 const LOOK = new URLSearchParams(typeof location === "undefined" ? "" : location.search).get("look");
-const LOOK_FILES = ["overview", "trends", "games", "upcoming", "growth"];
+const LOOK_FILES = ["overview", "trends", "games", "upcoming", "growth", "godot"];
 function lookTab() {
   try {
     const l = memo("launchWeeks", () => launchWeeks(st.files.growth));
-    const months = l?.months?.map((m, i) => ({ name: MONTHS[i], share: m.share, base: l.base })) || null;
-    return looksView(C, { ...Object.fromEntries(LOOK_FILES.map((n) => [n, st.files[n]])), months }, LOOK, draw, ideasTab);
+    const hour = hoursNow(l), days = (l?.days || []).map((d, i) => [d.share, i]).filter(([v]) => v != null).sort((a, b) => b[0] - a[0]);
+    const kinds = l ? monthKinds(l)?.kinds : null, names = (keys) => (kinds || []).map((k, i) => keys.includes(k?.key) ? MONTHS[i] : null).filter(Boolean);
+    const when = l && { day: days.length ? ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][days[0][1]] : null, time: hour ? `${hour.two((hour.best.from + 1) % 24)}:00` : null,
+      good: names(["stable", "good"]), avoid: names(["avoid", "weak"]) };
+    return looksView(C, { ...Object.fromEntries(LOOK_FILES.map((n) => [n, st.files[n]])), when,
+      // The parts of "How is Steam doing?", whole: the day-by-day calendar with weekdays and hours, then the rest.
+      calendar: () => l && [launchDays(l), launchHours(l), l.cells ? launchHeat(l) : launchCalendar(l), l.cells ? fold("launch-weeks", "Week by week, with Steam's events", launchCalendar(l)) : null, fold("launch-chart", "Week by week as a chart", chartCard(launchChart(l)))],
+      steam: () => { const g = st.files.growth, u = { section, pct, num };
+        return [insightsSection(C, g?.insights, u), crowdSection(), priceSection(), releasesSection(),
+          section("Too early to trust", "Weeks of daily data, not years. Check again in spring 2027.", launchDiscounts(g?.launchDiscounts), saleEarly(C, g?.insights, u)), alertsFold()]; } }, LOOK, draw, ideasTab);
   } catch (e) { console.error(e); return C.h("p.mm-note", `This version couldn't draw: ${e.message}`); }
 }
 
@@ -1723,9 +1731,9 @@ function pacificToLocal() { // hours to add to a Pacific hour for the viewer's c
   const now = new Date(), la = new Date(now.toLocaleString("en-US", { timeZone: "America/Los_Angeles" }));
   return Math.round((now - la) / 3600000);
 }
-function launchHours(l) {
-  const h = C.h;
-  if (!l.hours) return null;
+// The hours in the viewer's clock and the best run of three: { byLocal, ok, best, local }, or null.
+function hoursNow(l) {
+  if (!l?.hours) return null;
   const shift = pacificToLocal(), local = (ph) => (ph + shift + 24) % 24, two = (n) => String(n).padStart(2, "0");
   const byLocal = Array.from({ length: 24 }, (_, lh) => { const ph = (lh - shift + 48) % 24; return { ...l.hours[ph], ph, lh }; });
   const ok = byLocal.filter((x) => x.share != null);
@@ -1738,6 +1746,12 @@ function launchHours(l) {
     const p = run.reduce((t, x) => t + x.paid, 0), t = run.reduce((t2, x) => t2 + x.top, 0);
     if (!best || t / p > best.v) best = { v: t / p, from: run[0].lh, to: run[2].lh, pf: run[0].ph };
   }
+  return best && { byLocal, ok, best, local, two };
+}
+function launchHours(l) {
+  const h = C.h, now = hoursNow(l);
+  if (!now) return null;
+  const { byLocal, ok, best, local, two } = now;
   const def = l.hours[10], worst = ok.reduce((a, b) => (b.share < a.share ? b : a));
   return h("div.mm-hrs-wrap",
     h("h3.mm-lw-h", "What time of day?"),

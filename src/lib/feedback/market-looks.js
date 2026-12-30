@@ -6,11 +6,11 @@
 //   d  List           every niche to the left, the picked one to the right
 // They share the parts below; the numbers are in market-look-numbers.js.
 //
-// looksView(ctx, files, look, redraw, ideas) returns one element. files.months: [{ name, share, base }] or null.
+// looksView(ctx, files, look, redraw, ideas) returns one element. files.when: { day, time, good, avoid }, files.calendar() and files.steam(): market-merged.js's parts.
 
 import { nicheMarket } from "./market-niches.js";
 import { nicheMap } from "./market-niche-map.js";
-import { trustOf } from "./market-niche-gaps.js";
+import { trustOf, filterRows, GROUPS, FILTERS } from "./market-niche-gaps.js";
 import { ownGames, unpackPool, lookalikes } from "./market-tags.js";
 import { HIT, ENOUGH, FULL, company, findNiches, nichePrices, nicheTags } from "./market-look-numbers.js";
 
@@ -23,7 +23,7 @@ const num = (n) => Math.round(n).toLocaleString("en-US");
 
 // --- The shared parts ----------------------------------------------------------------------------
 
-const S = { id: null, own: null, q: "", sort: "chance", shown: 40, rows: {}, open: {} };
+const S = { id: null, own: null, q: "", sort: "chance", list: "chance", picked: {}, shown: 40, rows: {}, open: {} };
 
 const block = (h, title, answer, ...kids) => h("section.lk-block", h("h3", title), answer ? h("p.lk-answer", answer) : null, ...kids);
 
@@ -58,34 +58,22 @@ function tags(x, r) {
       : h("p.lk-small", "In the order the hits have them. The first five matter most to Steam."));
 }
 
-// The year as twelve bars.
+// When to release: the answer, then the calendar day by day (market-merged.js draws it).
 function year(x) {
-  const { h } = x, ms = x.files.months;
-  if (!ms) return null;
-  const top = Math.max(...ms.map((m) => m.share || 0)), base = ms[0].base, kind = (m) => m.share == null ? "" : m.share >= base + 0.025 ? "is-good" : m.share <= base - 0.025 ? "is-bad" : "";
-  const good = ms.filter((m) => kind(m) === "is-good").map((m) => m.name), bad = ms.filter((m) => kind(m) === "is-bad").map((m) => m.name), now = new Date().getMonth();
+  const { h } = x, w = x.files.when, days = x.files.calendar();
+  if (!w || !days) return null;
+  const tile = (label, value, cls = null, note = null) => h("div.lk-tile", { class: cls }, h("span", label), h("b", value), note ? h("small", note) : null);
   return block(h, "When to release", null,
-    h("div.lk-tiles", h("div.lk-tile.is-good", h("span", "Best months"), h("b", good.join(", ") || "None stands out")), h("div.lk-tile.is-bad", h("span", "Avoid"), h("b", bad.join(", ") || "None")), h("div.lk-tile", h("span", "How much it matters"), h("b", "A little"), h("small", "The same studio earns about the same in any month"))),
-    h("div.lk-year", ...ms.map((m, i) => h("div.lk-month", { class: kind(m), title: `${m.name}: ${pct(m.share)} became top earners` }, h("b", pct(m.share)), h("i", { style: `height:${Math.round((m.share || 0) / top * 110)}px` }), h("span", m.name), i === now ? h("small", "now") : null))),
-    h("p.lk-small", `Share of paid games out that month that ended in the top 20% of their year. All of Steam, not only this niche.`));
+    h("div.lk-tiles", w.day ? tile("Best day", w.day, "is-good") : null, w.time ? tile("Best time", w.time, "is-good", "your time") : null, w.good.length ? tile("Good months", w.good.join(", "), "is-good") : null,
+      tile("Weak months", w.avoid.join(", ") || "None", "is-bad"), tile("How much it matters", "A little", null, "The same studio earns about the same whenever it launches")),
+    ...days);
 }
+const steam = (x) => [head(x.h, "lk-steam", "How is Steam doing?"), h3(x, x.files.steam())];
+const h3 = (x, kids) => x.h("div.lk-steam", ...kids);
 
 // The first choice that goes with clearly more: "6–12 months" gives "6 months".
 const enough = (list) => { const b = list.find((r) => r.same >= 1.1); return b ? b.key.replace(/[–-]\d+/, "").replace(/ (before|or more).*$/, "") : null; };
 const bands = (list) => (list || []).filter((r) => r.same != null && r.n >= 100);
-
-// What goes with doing better, from the same studio's own games (growth.insights): the picture is one bar per choice.
-function helps(x) {
-  const { h } = x, d = x.files.growth?.insights;
-  if (!d) return null;
-  const chart = (title, answer, rows) => { const top = Math.max(...rows.map((r) => r.same)); return h("div.lk-help", h("h4", title), h("p.lk-answer", answer),
-    ...rows.map((r) => h("div.lk-hrow", { class: r.same >= 1.1 ? "is-good" : r.same <= 0.95 ? "is-bad" : null }, h("span", r.key), h("i.lk-bar", { "aria-hidden": "true" }, h("i", { style: `width:${r.same / top * 100}%` })), h("b", `×${r.same.toFixed(1)}`)))); };
-  const lead = bands(d.leadTime?.bands), demo = bands(d.demos?.bands);
-  return block(h, "What helps before release", null, h("div.lk-helps",
-    lead.length ? chart("Set the game up on Steam early", enough(lead) ? `At least ${enough(lead)} before release` : "No clear difference", lead) : null,
-    demo.length ? chart("Have a demo", enough(demo) ? `At least ${enough(demo)} before release` : "No clear difference", demo) : null),
-  h("p.lk-small", "Each bar: what a studio's game made against that same studio's usual, so ×1.3 is 30% more. All of Steam."));
-}
 
 // A niche as four pictures and its chance. on: it's the picked one.
 function poster(x, r, note = null) {
@@ -122,6 +110,18 @@ function search(x, placeholder) {
   return h("div", input, S.q.trim().length >= 3 ? found.length ? h("div.lk-posters", ...found.map((r) => poster(x, r))) : h("p.lk-small", "Nothing like that yet. Try other words.") : null);
 }
 
+// The presets and filters of the niche list.
+const PRESETS = GROUPS.filter(([id]) => id !== "alone");
+const chosen = (x) => filterRows(x.m.groups[S.list], S.picked, "");
+function filters(x) {
+  const { h } = x, on = S.list !== "chance" || Object.values(S.picked).some(Boolean);
+  return h("div.lk-filters", h("div.mng", h("div.mng-lists", { role: "group", "aria-label": "Preset" }, ...PRESETS.map(([id, title, about]) =>
+    h("button", { type: "button", title: about, "aria-pressed": String(S.list === id), onclick: () => { S.list = id; S.q = ""; x.draw(); } }, title, id === "chance" ? h("em", "Recommended") : null)))),
+  h("div.lk-selects", ...FILTERS.map(([key, label, options]) => h("label", h("span", label), h("select.mm-select", { onchange: (e) => { S.picked[key] = Number(e.target.value) || null; x.draw(); } },
+    ...[["", "Any"], ...options].map(([v, t]) => h("option", { value: String(v), selected: String(v) === String(S.picked[key] ?? "") || null }, t))))),
+  on ? h("button.mm-btn", { type: "button", onclick: () => { S.list = "chance"; S.picked = {}; x.draw(); } }, "Clear") : null));
+}
+
 // Our games as pictures.
 function mine(x) {
   const { h } = x;
@@ -134,27 +134,28 @@ const head = (h, id, title, sub) => h("header.lk-head", { id }, h("h2", title), 
 
 function onePage(x) {
   const { h, m, r } = x, go = (id) => () => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
-  const listed = new Set(m.groups.chance.map((y) => y.key));
-  return [h("nav.lk-jump", { "aria-label": "Jump to" }, ...[["lk-now", "Right now"], ["lk-map", "Every niche"], ["lk-pick", "The niche"], ["lk-when", "When to release"], ["lk-ideas", "My ideas"]].map(([id, t]) => h("button.mm-btn", { type: "button", onclick: go(id) }, t))),
+  const listed = new Set(chosen(x).map((y) => y.key));
+  return [h("nav.lk-jump", { "aria-label": "Jump to" }, ...[["lk-now", "Right now"], ["lk-map", "Every niche"], ["lk-pick", "The niche"], ["lk-when", "When to release"], ["lk-steam", "Steam"], ["lk-ideas", "My ideas"]].map(([id, t]) => h("button.mm-btn", { type: "button", onclick: go(id) }, t))),
     head(h, "lk-now", "Right now"), now(x),
-    head(h, "lk-map", "Every niche", "Click a dot, or search."),
+    head(h, "lk-map", "Every niche", "Click a dot, or search."), filters(x),
     nicheMap(x.ctx, { rows: m.rows.filter((y) => y.n >= 5), listed, base: m.base, picked: r?.key, trustOf, usd, onpick: (y) => y && x.pick(y, true) }),
     search(x, "Search a niche, or describe a game"),
     head(h, "lk-pick", "The niche you picked"), plan(x, r),
-    head(h, "lk-when", "Before you release"), year(x), helps(x),
+    head(h, "lk-when", "Before you release"), year(x), ...steam(x),
     head(h, "lk-ideas", "My ideas"), x.ideas()];
 }
 
 function myGame(x) {
-  const { h, m, r, own } = x, p = r ? nichePrices(x.company(r)) : null, ms = x.files.months, bad = ms ? ms.filter((y) => y.share != null && y.share <= y.base - 0.025).map((y) => y.name) : [];
+  const { h, m, r, own } = x, p = r ? nichePrices(x.company(r)) : null, w = x.files.when;
   const lead = enough(bands(x.files.growth?.insights?.leadTime?.bands)) || "–";
   const step = (n, label, big, note, cls = null) => h("div.lk-step", { class: cls }, h("span", label), h("b", big), h("small", note));
   return [head(h, "lk-top", "What are you making?"), mine(x), h("p.lk-or", "or something new"), search(x, "Describe your idea: a cozy shop where you repair old radios"),
     !r ? [head(h, "lk-pick", "Need an idea?", "The niches with the best chance right now"), h("div.lk-posters", ...m.groups.chance.slice(0, 8).map((y) => poster(x, y)))]
       : [head(h, "lk-pick", own ? own.name : r.name, own ? `Compared with: ${r.name}` : null),
         h("div.lk-steps", step(1, "Chance of a hit", pct(r.chance), `average ${pct(m.base)}`, r.chance >= m.base * 1.4 ? "is-good" : r.chance < m.base ? "is-bad" : null), step(2, "Trust in this", trustOf(r.n)[2], `${num(r.n)} ${r.n === 1 ? "game" : "games"} to go by`),
-          step(3, "Charge", money(p.hit ?? p.other), p.hit == null ? "what most here charge, few hits" : "what hits here charge"), step(4, "Release", bad.length ? `Not ${bad.join(" or ")}` : "Any month", "it matters a little"), step(5, "On Steam", lead, "or more before release")),
-        prices(x, r), tags(x, r), h("section.lk-block", h("h3", "Who you're up against"), m.card(r)), year(x), helps(x)],
+          step(3, "Charge", money(p.hit ?? p.other), p.hit == null ? "what most here charge, few hits" : "what hits here charge"), step(4, "Release", w?.day ? `${w.day}${w.time ? ` ${w.time}` : ""}` : "–", w?.avoid.length ? `not in ${w.avoid.join(", ")}` : "your time"), step(5, "On Steam", lead, "or more before release")),
+        prices(x, r), tags(x, r), h("section.lk-block", h("h3", "Who you're up against"), m.card(r))],
+    year(x), ...steam(x),
     head(h, "lk-ideas", "My saved ideas"), x.ideas()].flat();
 }
 
@@ -169,20 +170,21 @@ function wall(x) {
   return [search(x, "Search a niche, or describe a game"), S.q && r && S.at === "q" ? plan(x, r) : null,
     ...WALL.slice(0, 4).map(row),
     h("section.lk-row", h("h2", "Hits with nothing else like them"), h("div.lk-games", ...lone.map((y) => m.game(y.games[0], y.name)))),
-    row(WALL[4]), year(x), helps(x), head(h, "lk-ideas", "My ideas"), x.ideas()];
+    row(WALL[4]), year(x), ...steam(x), head(h, "lk-ideas", "My ideas"), x.ideas()];
 }
 
 const SORTS = [["chance", "Best chance", (a, b) => b.chance - a.chance], ["typical", "Makes most money", (a, b) => (b.typical || 0) - (a.typical || 0)], ["made", "Fewest new games", (a, b) => a.made - b.made || b.chance - a.chance], ["trust", "Most trust", (a, b) => trustOf(b.n)[1] - trustOf(a.n)[1] || b.chance - a.chance]];
 function split(x) {
-  const { h, m, r } = x, all = S.q.trim().length >= 3 ? findNiches(m.rows, S.q, 60) : m.rows.filter((y) => y.n >= 5).sort(SORTS.find(([id]) => id === S.sort)[2]);
+  const { h, m, r } = x, all = S.q.trim().length >= 3 ? findNiches(m.rows, S.q, 60) : chosen(x).filter((y) => y.n >= 5).sort(SORTS.find(([id]) => id === S.sort)[2]);
   const top = Math.max(...m.rows.map((y) => y.chance));
-  return [h("div.lk-split",
+  return [filters(x), h("div.lk-split",
     h("aside.lk-list", h("input.lk-search", { type: "search", "data-key": "lk-q", value: S.q, placeholder: "Search, or describe a game", "aria-label": "Search, or describe a game", oninput: (e) => { S.q = e.target.value; x.keep(e.target); } }),
       h("div.lk-sorts", { role: "group", "aria-label": "Sort" }, ...SORTS.map(([id, t]) => h("button.mm-btn", { type: "button", "aria-pressed": String(S.sort === id), onclick: () => { S.sort = id; S.q = ""; x.draw(); } }, t))),
       h("div.lk-items", { onscroll: (e) => { S.top = e.currentTarget.scrollTop; } }, ...all.slice(0, S.shown).map((y) => h("button.lk-item", { type: "button", "aria-pressed": String(r?.id === y.id), onclick: () => x.pick(y) }, h("span.lk-pic", { "aria-hidden": "true" }, art(x, y.games[0])),
         h("span.lk-it", h("b", y.name), h("i.lk-bar", { "aria-hidden": "true" }, h("i", { style: `width:${y.chance / top * 100}%` })), h("small", { title: `${trustOf(y.n)[2]} trust` }, `${pct(y.chance)} chance`, m.trust(y.n))))),
         all.length > S.shown ? h("button.mm-btn", { type: "button", onclick: () => { S.shown += 40; x.draw(); } }, "Show more") : null)),
-    h("div.lk-detail", x.owns.length ? h("div.lk-mini", h("span", "My games"), ...x.owns.map((g) => h("button.mm-btn", { type: "button", "aria-pressed": String(S.own === g.appid), onclick: () => x.pickOwn(g) }, g.name.length > 26 ? `${g.name.slice(0, 24).trimEnd()}…` : g.name))) : null, plan(x, r), year(x), helps(x))),
+    h("div.lk-detail", x.owns.length ? h("div.lk-mini", h("span", "My games"), ...x.owns.map((g) => h("button.mm-btn", { type: "button", "aria-pressed": String(S.own === g.appid), onclick: () => x.pickOwn(g) }, g.name.length > 26 ? `${g.name.slice(0, 24).trimEnd()}…` : g.name))) : null, plan(x, r))),
+    year(x), ...steam(x),
     head(h, "lk-ideas", "My ideas"), x.ideas()];
 }
 
@@ -281,16 +283,8 @@ const CSS = `
 .lk-n { color: var(--fb-muted); text-align: right; font-variant-numeric: tabular-nums; }
 .lk-tag b { color: var(--fb-title); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .lk-tag small { color: var(--fb-ink-2); }
 .lk-tag.is-have em { color: var(--mng-hit); } .lk-tag.is-miss em { color: var(--fb-warning); }
-.lk-year { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 6px; align-items: end; }
-.lk-month { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; font-size: 0.82rem; min-height: 175px; color: var(--fb-ink-2); }
-.lk-month i { display: block; width: 100%; border-radius: 6px 6px 0 0; background: var(--fb-muted); opacity: .55; margin: 4px 0; }
-.lk-month.is-good i { background: var(--mng-hit); opacity: 1; } .lk-month.is-bad i { background: var(--fb-negative); opacity: 1; }
-.lk-month small { height: 0; overflow: visible; color: var(--fb-accent); font-weight: 700; }
-.lk-year + .lk-small { margin-top: 26px; }
-.lk-helps { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 24px; }
-.lk-help h4 { color: var(--fb-title); font-size: 1rem; } .lk-help .lk-answer { color: var(--mng-hit); margin: 2px 0 10px; }
-.lk-hrow { display: grid; grid-template-columns: 10.5em minmax(0, 1fr) 2.8em; gap: 10px; align-items: center; font-size: 0.87rem; margin: 7px 0; } .lk-hrow .lk-bar > i { background: var(--fb-muted); }
-.lk-hrow .lk-bar { height: 13px; } .lk-hrow.is-good .lk-bar > i { background: var(--mng-hit); } .lk-hrow.is-bad .lk-bar > i { background: var(--fb-negative); }
+.lk-filters { margin: 0 0 14px; } .lk-selects { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; margin-top: 10px; }
+.lk-selects label { display: grid; gap: 3px; font-size: 0.82rem; color: var(--fb-ink-2); }
 .lk-search { box-sizing: border-box; width: 100%; font: inherit; font-size: 1.05rem; padding: 13px 15px; border: 1px solid var(--fb-line); border-radius: 11px; background: var(--fb-card); color: var(--fb-ink); }
 .lk-search:focus { outline: 2px solid var(--fb-accent); }
 .lk-owns { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; }
@@ -311,7 +305,7 @@ const CSS = `
 .lk-fold { margin: 8px 0; } .lk-fold > summary { cursor: pointer; font-weight: 650; color: var(--fb-title); padding: 8px 0; }
 @media (max-width: 760px) {
   .lk-ladder { grid-template-columns: repeat(2, minmax(0, 1fr)); } .lk-tags { grid-template-columns: 1fr; } .lk-tags:has(em) .lk-tag { grid-template-columns: 1.7em minmax(0, 1fr) max-content; } .lk-tags:has(em) .lk-tag .lk-bar, .lk-tags:has(em) .lk-tag small { display: none; }
-  .lk-split { grid-template-columns: 1fr; } .lk-list { position: static; } .lk-items { max-height: 320px; } .lk-block { padding: 14px; } .lk-year { gap: 3px; } .lk-month { font-size: 0.68rem; } .lk-hrow { grid-template-columns: 8.5em minmax(0, 1fr) 2.6em; }
+  .lk-split { grid-template-columns: 1fr; } .lk-list { position: static; } .lk-items { max-height: 320px; } .lk-block { padding: 14px; }
   .lk-posters, .lk-games, .lk-owns { grid-template-columns: repeat(2, minmax(0, 1fr)); } .lk-jump { position: static; }
 }
 `;

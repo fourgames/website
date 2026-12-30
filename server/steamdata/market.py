@@ -47,6 +47,7 @@ import sqlite3
 import statistics
 import sys
 import time
+import urllib.parse
 import urllib.request
 from collections import defaultdict
 from typing import Any, Iterable
@@ -208,6 +209,67 @@ def fetch_users(state_path: str, now: int) -> dict[int, int]:
                 days[d] = max(days.get(d, 0), v)
         write_json(state_path, {str(k): v for k, v in sorted(days.items())}, gz=False)
     return days
+
+
+# The store art Market section 7 shows. Newer games' images sit at an address with a hash in it that only
+# GetItems knows, so the build asks for the games that section shows and keeps the answers in art.json.
+ITEMS_URL = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/"
+ART_BATCH = 100          # games per request
+ART_MAX_AGE = 30         # days until a game's address is asked for again
+ART_MAX_REQUESTS = 200   # per build
+ART_PER_NICHE = 12       # each niche's best earners, among small games and among all
+ART_PLAIN = "header.jpg"
+
+
+def art_wanted(games: list[Game], per: dict[int, list[int]], alone: dict[int, list], today: int) -> list[int]:
+    """The games section 7 draws: each niche's best earners (small games and all), the hits that fit no
+    niche, and the big hits of its "after a hit" view."""
+    by: dict[int, list[Game]] = {}
+    want: dict[int, None] = {}
+    recent = [g for g in games if g.release_day is not None and not g.coming_soon and today - RECENT_DAYS <= g.release_day <= today]
+    for g in sorted(recent, key=lambda g: (-(g.earn if g.earn is not None else -1), -g.reviews)):
+        for n in per.get(g.appid) or []:
+            by.setdefault(n, []).append(g)
+        if g.earn is not None and ((g.appid in alone and g.earn >= 90) or (g.earn >= 95 and g.reviews >= 5000)):
+            want[g.appid] = None
+    for listed in by.values():
+        small = [g for g in listed if INDIE in g.tags or (g.price is not None and g.price <= 2499)]
+        for g in listed[:ART_PER_NICHE] + small[:ART_PER_NICHE]:
+            want[g.appid] = None
+    return list(want)
+
+
+def fetch_art(state_path: str, wanted: list[int], today: int) -> dict[int, str]:
+    """{appid: header image path} for the wanted games whose image isn't at the plain address. Asked once
+    a month per game; art.json keeps [day asked, path]. A failed request leaves the rest for tomorrow."""
+    try:
+        with open(state_path) as f:
+            known = {int(k): v for k, v in json.load(f).items()}
+    except (OSError, ValueError):
+        known = {}
+    due = [a for a in wanted if a not in known or today - known[a][0] >= ART_MAX_AGE]
+    asked = 0
+    for start in range(0, min(len(due), ART_BATCH * ART_MAX_REQUESTS), ART_BATCH):
+        ids = due[start:start + ART_BATCH]
+        query = {"ids": [{"appid": a} for a in ids], "context": {"language": "english", "country_code": "US", "steam_realm": 1},
+                 "data_request": {"include_assets": True}}
+        try:
+            request = urllib.request.Request(ITEMS_URL + "?" + urllib.parse.urlencode({"input_json": json.dumps(query, separators=(",", ":"))}),
+                                             headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(request, timeout=30) as r:
+                items = (json.load(r).get("response") or {}).get("store_items") or []
+        except Exception as error:  # pictures aren't worth failing the build for
+            log.warning("store art couldn't be read: %s", error)
+            break
+        found = {i.get("appid"): (i.get("assets") or {}).get("header") for i in items}
+        for a in ids:
+            known[a] = [today, found.get(a) or ""]
+        asked += len(ids)
+        time.sleep(1)
+    if asked:
+        write_json(state_path, {str(k): v for k, v in known.items()}, gz=False)
+        log.info("store art: asked for %d games", asked)
+    return {a: known[a][1] for a in wanted if a in known and known[a][1] and known[a][1] != ART_PLAIN}
 
 
 def users_by(periods: list[int], period_of, end_of, measured: dict[int, int]) -> tuple[list, list]:
@@ -851,10 +913,12 @@ def update_fields(days: list[int] | None, reviews: int, today: int) -> list:
 
 
 def recent_rows(games: list[Game], today: int, niche_data: tuple | None = None,
-                updates: dict[int, list[int]] | None = None) -> dict[str, Any]:
+                updates: dict[int, list[int]] | None = None, art: dict[int, str] | None = None) -> dict[str, Any]:
     """niche: the game's niches from niches.py ([id] or [id, id2], ids into "niches"), null when not sorted yet.
-    updates: update_history()."""
+    updates: update_history(). art: fetch_art(). "alone": the hits among them that fit no niche."""
     per, listed = niche_data or ({}, {})
+    hit_ids = {g.appid for g in games if g.earn is not None and g.earn >= 90}
+    listed = {**listed, "alone": {str(a): v for a, v in listed["alone"].items() if a in hit_ids}} if "alone" in listed else listed
     updates = updates or {}
     rows = []
     for g in games:
@@ -866,7 +930,7 @@ def recent_rows(games: list[Game], today: int, niche_data: tuple | None = None,
                      *update_fields(updates.get(g.appid), g.reviews, today)])
     rows.sort(key=lambda r: -r[2])
     return {"columns": GAME_COLUMNS, "rows": rows, "topTags": TOP_TAGS, "revenueModel": revenue_model(),
-            "niches": listed,
+            "niches": listed, "art": {str(a): path for a, path in (art or {}).items()},
             "flags": {"linux": F_LINUX, "mac": F_MAC, "deckOk": F_DECK_OK, "deckVerified": F_DECK_VERIFIED,
                       "earlyAccess": F_EARLY, "free": F_FREE, "godot": F_GODOT, "demo": F_DEMO, "self": F_SELF, "ai": F_AI}}
 
@@ -1259,6 +1323,9 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
         db.close()
     niche_data = niche_store.load_for_market(niches_path)
     measured = fetch_users(os.path.join(out_dir, "steam-users.json"), now) if fetch else {}
+    art = {}
+    if fetch and niche_data:
+        art = fetch_art(os.path.join(out_dir, "art.json"), art_wanted(games, niche_data[0], niche_data[1].get("alone") or {}, today), today)
     alerts = find_alerts(games, trend, today)
     fresh = remember_alerts(alerts, os.path.join(out_dir, "alerts-state.json"), now)
     trend["alerts"] = alerts
@@ -1275,7 +1342,7 @@ def build(db_path: str, out_dir: str, now: float | None = None, webhook: str = "
         "growth": write_json(os.path.join(out_dir, "growth.json.gz"),
                              {**growth(games, tag_names, genre_names, today, measured), "launchDiscounts": discounts,
                               "insights": extra}),
-        "games": write_json(os.path.join(out_dir, "games.json.gz"), recent_rows(games, today, niche_data, updates)),
+        "games": write_json(os.path.join(out_dir, "games.json.gz"), recent_rows(games, today, niche_data, updates, art)),
         "godot": write_json(os.path.join(out_dir, "godot.json.gz"), {"games": godot}),
         "upcoming": write_json(os.path.join(out_dir, "upcoming.json.gz"), upcoming_rows(games, today, niche_data)),
         "trends": write_json(os.path.join(out_dir, "trends.json.gz"), trend),

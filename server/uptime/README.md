@@ -74,8 +74,8 @@ The status page shows busy as *Delayed* and attack as *Down* in the Server row, 
 and a sparkline of the last hour's requests.
 
 A change into busy or attack posts to the staff Discord (`DISCORD_WEBHOOK_URL` from
-`/etc/fourgames/feedback.env`, which the service unit loads): busy as a note ("📈 Lots of
-traffic: …"), attack as a warning ("⚠️ Unusual traffic on the server: …"), and the way back to
+`/etc/fourgames/feedback.env`, which the service unit loads): busy as a note ("📈 The server is under heavy load: Lots of
+traffic: …"), attack as a warning ("⚠️ There may be a problem with the server (unusual traffic): …"), and the way back to
 normal with how long it lasted; at most one message per state per 30 minutes. Try it once with
 `server_stats.py --test-alert` (it reads the webhook from the env file when it isn't in the
 environment, if that file is readable).

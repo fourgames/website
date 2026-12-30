@@ -1,6 +1,5 @@
-// Market section 7: other ways to show the same niche numbers (B map, C over time, D in words) and
-// E "after a hit": a breakout game, then the similar games that came out after it and how they did.
-// The numbers come from market-niches.js (rowsFor); this file only draws, plus followUps() (no DOM).
+// Market section 7's "after a hit": a breakout game, then the similar games that came out after it and how
+// they did. followUps() has no DOM and is tested.
 
 const HIT = 90;
 const GENERIC = new Set([492, 4182, 19, 597, 21]);   // Indie, Singleplayer, Action, Casual, Adventure: say little about the kind
@@ -87,158 +86,12 @@ export function quietSplit(followers) {
     unknown: followers.filter((g) => g.hitQuiet == null).length };
 }
 
-// --- The view switch ---------------------------------------------------------------------------
-
-export const VIEWS = [
-  ["table", "A", "Table", "Every niche in a sortable table"],
-  ["map", "B", "Map", "Crowding against hit chance: one dot per niche"],
-  ["time", "C", "Over time", "Releases and hits per half-year, per niche"],
-  ["words", "D", "In words", "A few plain sentences per niche"],
-  ["after", "E", "After a hit", "A breakout game, then the similar games that came after it"],
-];
-
-export function viewSwitch(h, current, pick) {
-  return h("div.mmn-views", { role: "tablist", "aria-label": "Ways to show the niches" },
-    ...VIEWS.map(([key, letter, name, tip]) => h("button.mmn-view", { type: "button", role: "tab", title: tip,
-      "aria-selected": key === current ? "true" : "false", class: key === current ? "is-on" : null, onclick: () => pick(key) },
-    h("span.mmn-letter", letter), name)),
-    h("span.mm-small.mm-dim", " Same numbers, five ways. Tell Claude which letter is clearest."));
-}
-
-// Niches worth showing in B–D: enough paid games to say something, best hit chance first.
-const solid = (rows, min = 15) => rows.filter((r) => r.paid >= min);
-
-// --- B. Map ------------------------------------------------------------------------------------
-
-export function mapView(ctx, rows, base, v, paint) {
-  const h = ctx.h, svgEl = ctx.svgEl;
-  const list = solid(rows, 10);
-  if (list.length < 3) return h("p.mm-note", "Too few niches with 10+ paid games to draw a map yet. More will show as more games are sorted.");
-  const W = 760, H = 420, M = { top: 16, right: 70, bottom: 50, left: 56 };
-  const xs = list.map((r) => Math.max(1, r.last12));
-  const lx0 = Math.log10(Math.max(1, Math.min(...xs) * 0.8)), lx1 = Math.log10(Math.max(...xs) * 1.25);
-  const ymax = Math.min(1, Math.max(...list.map((r) => r.hitRate), base * 2) * 1.1);
-  const x = (n) => M.left + ((Math.log10(Math.max(1, n)) - lx0) / Math.max(0.01, lx1 - lx0)) * (W - M.left - M.right);
-  const y = (p) => H - M.bottom - (p / ymax) * (H - M.top - M.bottom);
-  const xSplit = median(xs), ySplit = base * 1.5;
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, class: "mm-svg", role: "img", "aria-label": "Every niche: games out in the last year against hit chance" });
-  const text = (a, s) => { const el = svgEl("text", a); el.textContent = s; svg.append(el); return el; };
-  svg.append(svgEl("rect", { x: M.left, y: M.top, width: Math.max(0, x(xSplit) - M.left), height: Math.max(0, y(ySplit) - M.top), rx: 8, class: "mm-gapzone" }));
-  for (let k = 0; k <= 4; k++) {
-    const p = (ymax / 4) * k;
-    svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: y(p), y2: y(p), class: k ? "mm-grid" : "mm-base" }));
-    text({ x: M.left - 7, y: y(p) + 4, "text-anchor": "end", class: "mm-axis" }, pct(p));
-  }
-  for (const n of [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]) {
-    if (Math.log10(n) < lx0 || Math.log10(n) > lx1) continue;
-    svg.append(svgEl("line", { x1: x(n), x2: x(n), y1: M.top, y2: H - M.bottom, class: "mm-grid" }));
-    text({ x: x(n), y: H - M.bottom + 16, "text-anchor": "middle", class: "mm-axis" }, num(n));
-  }
-  text({ x: (M.left + W - M.right) / 2, y: H - 8, "text-anchor": "middle", class: "mm-axis mm-axis-title" }, "Games out in the last year with a review (crowding, log scale)");
-  text({ x: M.left, y: H - 8, class: "mm-axis mm-axis-end" }, "← fewer rivals");
-  text({ x: W - M.right, y: H - 8, "text-anchor": "end", class: "mm-axis mm-axis-end" }, "more rivals →");
-  const yt = (M.top + H - M.bottom) / 2;
-  text({ x: 14, y: yt, "text-anchor": "middle", transform: `rotate(-90 14 ${yt})`, class: "mm-axis mm-axis-title" }, "Hit chance");
-  svg.append(svgEl("line", { x1: M.left, x2: W - M.right, y1: y(base), y2: y(base), class: "mm-ref" }));
-  text({ x: W - M.right + 6, y: y(base) + 4, class: "mm-axis" }, `Steam ${pct(base)}`);
-  const rmax = Math.max(...list.map((r) => r.paid));
-  const order = [...list].sort((a, b) => b.paid - a.paid);
-  const sel = list.find((r) => r.id === v.mapSel) || null;
-  for (const r of order) {
-    const cx = x(r.last12), cy = y(r.hitRate), R = 3 + 9 * Math.sqrt(r.paid / rmax), on = r === sel;
-    const good = r.hitRate >= ySplit, grow = r.growth != null && r.growth >= 1.3;
-    const g = svgEl("g", { class: `mm-dot${on ? " is-sel" : ""}`, tabindex: "0", role: "button", style: "cursor:pointer",
-      "aria-label": `${r.name}: hit chance ${pct(r.hitRate)}, ${r.last12} games in the last year` });
-    const t = svgEl("title"); t.textContent = `${r.name}\nHit chance ${pct(r.hitRate)} (Steam ${pct(base)})\n${num(r.last12)} games out in the last year · ${num(r.paid)} paid judged${grow ? `\nGrowing ${times(r.growth)}` : ""}`;
-    g.append(t, svgEl("circle", { cx, cy, r: R, class: "mm-dot-c", fill: on ? "var(--fb-accent)" : good ? "var(--fb-positive)" : "var(--fb-muted)", "fill-opacity": on ? 1 : 0.55, stroke: grow ? "var(--fb-ink)" : "none", "stroke-width": grow ? 1.4 : 0 }));
-    const pickIt = () => { v.mapSel = on ? null : r.id; paint(); };
-    g.addEventListener("click", pickIt);
-    g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pickIt(); } });
-    svg.append(g);
-  }
-  // Names on the best few in the good corner, and on the picked one.
-  const named = [...list].filter((r) => r.hitRate >= ySplit).sort((a, b) => b.hitRate - a.hitRate).slice(0, 8);
-  if (sel && !named.includes(sel)) named.push(sel);
-  const boxes = [];
-  for (const r of named) {
-    const s = r.name.length > 28 ? `${r.name.slice(0, 27)}…` : r.name;
-    const bw = s.length * 6.2, bx = x(r.last12) + 10, by = y(r.hitRate) + 4;
-    const fx = bx + bw > W - 4 ? x(r.last12) - 10 - bw : bx;
-    if (boxes.some((b) => fx < b.x + b.w && fx + bw > b.x && Math.abs(by - b.y) < 16)) continue;
-    boxes.push({ x: fx, y: by, w: bw });
-    text({ x: fx, y: by, class: "mm-axis mmn-map-label" }, s);
-  }
-  return h("div",
-    h("p.mm-sub", "One dot per niche. Up is more of its paid games earning a hit; left is fewer games coming out. The shaded corner (few rivals, a hit chance 1.5× Steam's or better) is where to look first. Coloured: above that line, grey: below. A dark ring: growing (×1.3+ share of releases). Bigger dot: more games to judge by. Hover for numbers, click for details."),
-    h("div.mm-scroll", svg),
-    sel ? h("div.mmn-card", h("b", sel.name), sel.familyName && sel.familyName !== sel.name ? h("span.mm-dim", ` · ${sel.familyName}`) : null,
-      sel.about ? h("p.mmn-about", sel.about) : null,
-      h("p.mm-small", `Hit chance ${pct(sel.hitRate)} (${sel.hits} of ${sel.paid} paid games; Steam ${pct(base)}). ${num(sel.last12)} out in the last year, ${num(sel.soon)} coming soon. Typical paid game ${usd(sel.medRev)}.`),
-      bestLine(h, sel)) : null);
-}
-
-function bestLine(h, r) {
-  if (!r.best?.length) return null;
-  return h("div.mm-small", h("b", "Best earners: "), ...[...r.best].sort((a, b) => (b.rev || 0) - (a.rev || 0)).slice(0, 4).flatMap((g, i) => [i ? " · " : "",
-    h("a.mm-link", { href: storeUrl(g.appid), target: "_blank", rel: "noopener" }, g.name), h("span.mm-dim", ` (${usd(g.rev)})`)]));
-}
-
-// --- C. Over time ------------------------------------------------------------------------------
-
-export function timeView(ctx, rows, base) {
-  const h = ctx.h;
-  const list = solid(rows, 10).filter((r) => r.halves).sort((a, b) => b.hitRate - a.hitRate).slice(0, 14);
-  if (!list.length) return h("p.mm-note", "Too few niches with 10+ paid games yet. More will show as more games are sorted.");
-  const labels = ["2½–3 yrs ago", "2–2½", "1½–2", "1–1½", "½–1", "last ½ yr"];
-  return h("div",
-    h("p.mm-sub", "Each bar is half a year, oldest left, the last six months right. Bar height: games that came out and got at least one review (each row on its own scale, so it's the shape that counts); the coloured part: those that earned a hit (the last six months have had less time, so their hits are still coming). The best hit chances first."),
-    h("div.mmn-time",
-      ...list.map((r) => h("div.mmn-time-row",
-        h("div.mmn-time-name", h("b", r.name), h("div.mm-small.mm-dim", `hit chance ${pct(r.hitRate)} · ${r.growth === Infinity ? "new" : r.growth ? `share ${times(r.growth)}` : ""}`)),
-        h("div.mmn-bars", ...r.halves.map((n, i, all, top = Math.max(1, ...all)) => h("div.mmn-bar", { title: `${labels[i]}: ${n} games, ${r.halfHits[i]} hits` },
-          h("div.mmn-bar-all", { style: `height:${Math.round((n / top) * 100)}%` },
-            h("div.mmn-bar-hit", { style: `height:${n ? Math.round((r.halfHits[i] / n) * 100) : 0}%` }))))),
-        h("div.mm-small.mmn-time-n", `${num(r.halves[4] + r.halves[5])} in the last year`))),
-      // Which half-year each bar is, under the last row.
-      h("div.mmn-time-row.mmn-time-axis", h("div"), h("div.mmn-bars.mmn-bars-axis", ...labels.map((l) => h("div.mmn-bar.mm-small.mm-dim", l))), h("div"))),
-    h("p.mm-small.mm-dim", `Steam's hit chance: ${pct(base)}.`));
-}
-
-// --- D. In words --------------------------------------------------------------------------------
-
 // "Found no players" in words, against Steam's share `s` (nicheData's base.noPlayers).
 export function noPlayersVs(r, s) {
   if (r.noPlayers == null || s == null) return "";
   return r.noPlayers >= s * 1.3 ? `more than Steam's ${pct(s)}: a low-effort game dies here, the bar is high`
     : r.noPlayers <= s * 0.7 ? `fewer than Steam's ${pct(s)}: even modest games find some players` : `about Steam's ${pct(s)}`;
 }
-export function noPlayersWords(r, s) {
-  if (r.noPlayers == null) return "";
-  const vs = noPlayersVs(r, s);
-  return ` ${pct(r.noPlayers)} of its games out 3+ months found no players${vs ? `, ${vs}` : ""}.`;
-}
-
-function sentence(r, base, noBase) {
-  const lift = base ? r.hitRate / base : null;
-  const out = [`${oneIn(r.hitRate)} of its paid games earned a hit`];
-  out.push(lift >= 1.2 ? `: ${lift.toFixed(1)} times as often as on Steam overall (${oneIn(base)}).` : lift <= 0.8 ? `: less often than on Steam overall (${oneIn(base)}).` : `: about as often as on Steam overall (${oneIn(base)}).`);
-  const pace = r.growth === Infinity ? " It's new: almost all its games came out this year." : r.growth >= 1.3 ? ` It's growing: its share of new games is ${times(r.growth)} what it was.` : r.growth != null && r.growth <= 0.75 ? " Fewer games of this kind come out than before." : "";
-  return `${out.join("")} ${num(r.games)} games with a review in three years, ${num(r.last12)} in the last year, ${num(r.soon)} coming.${pace} A typical paid one makes ${usd(r.medRev)}.${noPlayersWords(r, noBase)}`;
-}
-
-export function wordsView(ctx, rows, base, noBase = null) {
-  const h = ctx.h;
-  const list = solid(rows, 15);
-  if (!list.length) return h("p.mm-note", "Too few niches with 15+ paid games yet. More will show as more games are sorted.");
-  const best = [...list].sort((a, b) => b.hitRate - a.hitRate).slice(0, 10);
-  const hard = [...list].filter((r) => r.paid >= 30 && !best.includes(r)).sort((a, b) => a.hitRate - b.hitRate).slice(0, 5);
-  const card = (r) => h("div.mmn-card", h("b", r.name), r.familyName && r.familyName !== r.name ? h("span.mm-dim", ` · ${r.familyName}`) : null,
-    r.about ? h("p.mmn-about.mm-dim", r.about) : null, h("p.mmn-words", sentence(r, base, noBase)), bestLine(h, r));
-  return h("div",
-    h("h3.mmn-h3", "Where games do best"), ...best.map(card),
-    hard.length ? h("h3.mmn-h3", "Where it's hardest") : null, ...hard.map(card));
-}
-
 // --- E. After a hit -----------------------------------------------------------------------------
 
 const ago = (days) => days < 45 ? `${days} days` : days < 548 ? `${Math.round(days / 30.4)} months` : `${(days / 365).toFixed(1)} years`;
@@ -321,26 +174,9 @@ export function afterView(ctx, list, base, v, paint, today = null) {
 }
 
 export const VIEW_CSS = `
-.mkv-merged .mmn-views { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 6px 0 12px; }
-.mkv-merged .mmn-view { font: inherit; font-size: 0.88rem; color: var(--fb-ink); background: var(--fb-card); border: 1px solid var(--fb-line); border-radius: 999px; padding: 5px 12px 5px 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
-.mkv-merged .mmn-view.is-on { border-color: var(--fb-accent); background: var(--fb-card-2); font-weight: 600; }
-.mkv-merged .mmn-letter { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--fb-card-2); border: 1px solid var(--fb-line); font-size: 0.75rem; font-weight: 700; }
-.mkv-merged .mmn-view.is-on .mmn-letter { background: var(--fb-accent); color: var(--fb-bg, #111); border-color: var(--fb-accent); }
 .mkv-merged .mmn-card { background: var(--fb-card); border: 1px solid var(--fb-line); border-radius: 10px; padding: 10px 14px; margin: 8px 0; }
 .mkv-merged .mmn-card p { margin: 4px 0; }
 .mkv-merged .mmn-words { line-height: 1.5; }
-.mkv-merged .mmn-h3 { font-size: 1rem; margin: 16px 0 4px; }
-.mkv-merged .mmn-map-label { fill: var(--fb-ink); font-size: 11px; paint-order: stroke; stroke: var(--fb-bg, #111); stroke-width: 3px; }
-.mkv-merged .mmn-time { display: grid; gap: 8px; margin: 8px 0; }
-.mkv-merged .mmn-time-row { display: grid; grid-template-columns: minmax(160px, 1.2fr) minmax(180px, 2fr) 110px; gap: 12px; align-items: end; padding: 6px 0; border-bottom: 1px solid var(--fb-line); }
-.mkv-merged .mmn-bars { display: flex; gap: 4px; height: 44px; align-items: flex-end; }
-.mkv-merged .mmn-bar { flex: 1; height: 100%; display: flex; align-items: flex-end; }
-.mkv-merged .mmn-bar-all { width: 100%; background: var(--fb-line); border-radius: 3px 3px 0 0; display: flex; align-items: flex-end; min-height: 1px; }
-.mkv-merged .mmn-bar-hit { width: 100%; background: var(--fb-positive); border-radius: 3px 3px 0 0; }
-.mkv-merged .mmn-time-n { text-align: right; }
-.mkv-merged .mmn-time-axis { border-bottom: 0; padding-top: 0; }
-.mkv-merged .mmn-bars-axis { height: auto; }
-.mkv-merged .mmn-bars-axis .mmn-bar { justify-content: center; text-align: center; font-size: 0.7rem; line-height: 1.2; }
 .mkv-merged .mmn-after-head { cursor: pointer; }
 .mkv-merged .mmn-linkbtn { appearance: none; border: 0; background: none; padding: 0; font: inherit; color: var(--fb-accent); cursor: pointer; text-decoration: underline; }
 .mkv-merged .mmn-after tr.is-hit td { color: var(--fb-positive); }

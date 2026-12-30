@@ -3,8 +3,8 @@
 # store texts, and sends the games still to sort as batches. It stops (cancelling open batches) when
 # niche sorting is paused in Market section 7, at the spend cap set there (niches.json in the data repo,
 # $20 unless set), or when the dashboard's credit guard pauses Claude (feedback/billing.py). Writes
-# market/niches-status.json.gz for the dashboard; posts each step to the alerts webhook
-# (DISCORD_WEBHOOK_URL in feedback.env, or NICHES_DISCORD_WEBHOOK).
+# market/niches-status.json.gz for the dashboard; posts to the alerts webhook only when the cap
+# is reached (DISCORD_WEBHOOK_URL in feedback.env, or NICHES_DISCORD_WEBHOOK).
 # Started every 10 minutes by steamdata-niches.timer; by hand: sudo systemctl start steamdata-niches
 # Logs: journalctl -u steamdata-niches     Spend: python -m steamdata.niches status
 [Unit]

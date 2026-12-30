@@ -199,8 +199,8 @@ def test_host_names():
 
 def test_messages():
     assert ss.alert_text(BUSY, ["Lots of traffic: 1,240 requests a minute (normally 12), and it's all being answered"]) == (
-        "📈 Lots of traffic: 1,240 requests a minute (normally 12), and it's all being answered. status.fourgames.se")
-    assert ss.alert_text(ATTACK, ["a", "b"]) == "⚠️ Unusual traffic on the server: a; b. status.fourgames.se"
+        "📈 The server is under heavy load: Lots of traffic: 1,240 requests a minute (normally 12), and it's all being answered. See <https://status.fourgames.se>")
+    assert ss.alert_text(ATTACK, ["a", "b"]) == "⚠️ There may be a problem with the server (unusual traffic): a; b. See <https://status.fourgames.se>"
 
 
 class Sender:
@@ -225,7 +225,7 @@ def test_alert_on_attack_and_recovery_with_duration():
     send = Sender()
     ws, report = run([(0, OK), (1, ATTACK)], send)
     assert report == {"state": ATTACK, "reasons": ["x"], "since": 60}
-    assert send.sent == ["⚠️ Unusual traffic on the server: x. status.fourgames.se"]
+    assert send.sent == ["⚠️ There may be a problem with the server (unusual traffic): x. See <https://status.fourgames.se>"]
     ws, report = run([(2, ATTACK), (10, ATTACK), (19, OK)], send, ws=ws)
     assert len(send.sent) == 2 and send.sent[1] == "✅ Traffic is back to normal after 18 min."
     assert report == {"state": OK, "reasons": [], "since": None}
@@ -247,7 +247,7 @@ def test_held_back_alert_goes_out_once_the_cooldown_has_passed():
     ws, _ = run([(0, BUSY), (2, OK), (5, BUSY)], send)
     assert len(send.sent) == 2
     ws, _ = run([(20, BUSY), (30, BUSY)], send, ws=ws)
-    assert len(send.sent) == 3 and send.sent[2] == "📈 x. status.fourgames.se"
+    assert len(send.sent) == 3 and send.sent[2] == "📈 The server is under heavy load: x. See <https://status.fourgames.se>"
     ws, _ = run([(40, OK)], send, ws=ws)
     assert send.sent[3] == "✅ The server is back to normal after 35 min."   # since minute 5
 

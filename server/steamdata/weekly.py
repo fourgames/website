@@ -49,7 +49,7 @@ STATE_FILE = "weekly-state.json"
 
 
 def link(view: str, group: str = "all") -> str:
-    """A link that opens Market section 7 in one view (table, time, after...) and group (all,
+    """A link that opens Market section 7 in one view (gaps, map, after, table) and group (all,
     family:<id>, tag:<id>); dashboard.js / market-merged.js read it from the address."""
     return DASHBOARD + "#" + urllib.parse.urlencode({"app": "market", "m": "niches", "v": view, "g": group}, safe=":")
 
@@ -137,7 +137,7 @@ def message(games: list[dict], total: int, per: dict, listed: dict, families: di
     """The post, and the breakout hits seen now (for next week's state)."""
     def niche_link(n: int) -> str:
         name, fam = (listed.get(str(n)) or [f"niche {n}", None])[:2]
-        return md(name, link("time", f"family:{fam}" if fam is not None else "all"))
+        return md(name, link("gaps", f"family:{fam}" if fam is not None else "all"))
 
     rel, hits = trends(games, per, today)
     hits_now = breakouts(games, today)
@@ -146,7 +146,7 @@ def message(games: list[dict], total: int, per: dict, listed: dict, families: di
     new = [g for g in hits_now if (g["appid"] not in known if known is not None else today - g["day"] < FOLLOW["min_age"] + 7)]
     sorted_n = sum(1 for g in games if per.get(g["appid"]))
     date = time.strftime("%-d %b", time.gmtime(now))
-    head = f"**Market niches, week of {date}** · {md('section 7', link('table'))}"
+    head = f"**Market niches, week of {date}** · {md('section 7', link('gaps'))}"
     if total and sorted_n / total < 0.5:
         share = "under 1%" if sorted_n / total < 0.01 else f"{sorted_n / total:.0%}"
         head += f" · {share} of games sorted so far, so thin"
@@ -164,7 +164,7 @@ def message(games: list[dict], total: int, per: dict, listed: dict, families: di
     if len(new) > MOST["breakouts"]:
         lines.append(f"   and {len(new) - MOST['breakouts']} more breakout hits · {md('after a hit', link('after'))}")
     if fresh:
-        shown = ", ".join(f"{md(name, link('table', f'family:{fam}' if fam is not None else 'all'))} ({n})" for _, name, fam, n in fresh[:3])
+        shown = ", ".join(f"{md(name, link('gaps', f'family:{fam}' if fam is not None else 'all'))} ({n})" for _, name, fam, n in fresh[:3])
         more = f" and {len(fresh) - 3} more" if len(fresh) > 3 else ""
         lines.append(f"✚ New niches from Claude: {shown}{more}")
     if len(lines) == 1:

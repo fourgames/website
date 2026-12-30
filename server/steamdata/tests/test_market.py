@@ -352,3 +352,28 @@ def test_crowding_counts_only_games_with_a_review():
           for i in range(40)]
     tags = {t["tag"]: t for t in market.trends(gs, {}, 960, None, {})["tags"]}
     assert tags[1]["releases"] == 20
+
+
+def test_art_asks_once_a_month_and_keeps_only_hashed_addresses(tmp_path, monkeypatch):
+    calls = []
+
+    def answer(request, timeout):
+        calls.append(request.full_url)
+        body = {"response": {"store_items": [{"appid": 1, "assets": {"header": "abc/header.jpg"}}, {"appid": 2, "assets": {"header": "header.jpg"}}]}}
+        return gzip.io.BytesIO(json.dumps(body).encode())
+
+    monkeypatch.setattr(market.urllib.request, "urlopen", answer)
+    monkeypatch.setattr(market.time, "sleep", lambda s: None)
+    path = str(tmp_path / "art.json")
+    assert market.fetch_art(path, [1, 2, 3], 100) == {1: "abc/header.jpg"}
+    assert market.fetch_art(path, [1, 2, 3], 101) == {1: "abc/header.jpg"} and len(calls) == 1
+    market.fetch_art(path, [1], 100 + market.ART_MAX_AGE)
+    assert len(calls) == 2
+
+
+def test_art_wanted_and_alone_hits():
+    g = lambda appid, earn, **kw: SimpleNamespace(**{"appid": appid, "earn": earn, "release_day": TODAY - 50, "coming_soon": False,
+                                                     "reviews": 10, "tags": (INDIE,), "price": 999, **kw})
+    games = [g(i, i) for i in range(1, 31)] + [g(50, 95), g(51, 40), g(52, 99, reviews=9000)]
+    want = market.art_wanted(games, {i: [7] for i in range(1, 31)}, {50: ["odd one", 1], 51: ["other", 1]}, TODAY)
+    assert set(want) == set(range(19, 31)) | {50, 52}  # the niche's 12 best, the one-of-a-kind hit, the breakout

@@ -305,11 +305,13 @@ Every Claude call's tokens and dollars go in the `spend` table; `estimate` says 
 still to do would cost before anything is sent. The full run goes through the Message Batches API (half
 price) with the list as a cached prefix. market.py adds each game's niches (`niche` column) and the list
 (`niches`) to games.json and upcoming.json; the dashboard's Market section 7, *Experimental: niches*
-(src/lib/feedback/market-niches.js), shows them.
+(src/lib/feedback/market-niches.js), shows them. games.json also gets `niches.alone` (hits that fit no
+niche, with Claude's own name for each) and `art`: the store image address of the games section 7 draws,
+for those not at Steam's plain address. The build asks Steam for it once a month per game (`art.json`).
 
 games.json also has each game's update history (from `app_news`, patch and update posts only):
 `upd90` (in the last 90 days), `updLast` (the day of the newest) and, for games with 5,000+ reviews,
-`updDays` (all of them); null until the collector has read the game. Section 7's view E (after a hit)
+`updDays` (all of them); null until the collector has read the game. Section 7's "After a big hit"
 uses them: whether the breakout hit is still updating, and how the games after it did when they came out
 after it went quiet (no update in the 90 days before) against while it was still updating.
 
@@ -336,8 +338,9 @@ batches (requests not started aren't billed), when:
   free credit only unless "Only use free credit" is off). The feedback collector counts the niche spend
   in that credit (`niche_spend()` in run.py), so research and niches share one budget.
 
-It writes `market/niches-status.json.gz` (what it's doing and why, the money) for section 7, and posts
-each step to the alerts webhook.
+It writes `market/niches-status.json.gz` (what it's doing and why, the money) for section 7. Discord
+only hears when the cap is reached (the alerts webhook, `DISCORD_WEBHOOK_URL` or `NICHES_DISCORD_WEBHOOK`);
+the steps are in `journalctl -u steamdata-niches`.
 
 ```bash
 sudo install -m 644 /srv/fourgames/own/server/steamdata-niches.service /srv/fourgames/own/server/steamdata-niches.timer /etc/systemd/system/

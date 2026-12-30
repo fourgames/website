@@ -420,10 +420,9 @@ def duration_text(seconds: float) -> str:
 
 
 def alert_text(state: str, reasons: list[str]) -> str:
-    """A warning for an attack; for busy only a note, as it's most likely real visitors."""
-    if state == ATTACK:
-        return f"⚠️ Unusual traffic on the server: {'; '.join(reasons)}. {PAGE}"
-    return f"📈 {'; '.join(reasons)}. {PAGE}"
+    """What's up first, in plain words, then why, then a link to click."""
+    what = "⚠️ There may be a problem with the server (unusual traffic)" if state == ATTACK else "📈 The server is under heavy load"
+    return f"{what}: {'; '.join(reasons)}. See <https://{PAGE}>"
 
 
 def recovery_text(announced: str, seconds: float) -> str:

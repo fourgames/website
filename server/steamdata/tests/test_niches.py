@@ -77,10 +77,12 @@ def test_batch_cost_is_half_and_market_reads_it(tmp_path):
     assert s.classify_batch([game(1), game(2)]) == {"batch": "b1", "requests": 1, "games": 2}
     assert s.todo([game(1)]) == []  # in an open batch
     s.db.execute("INSERT INTO game_niche VALUES (7, 'h', 10, NULL, NULL, NULL, 'm', 0)")
+    s.db.execute("INSERT INTO game_niche VALUES (8, 'h', NULL, NULL, 'submarine salvage', 1, 'm', 0)")
     s.db.commit()
     s.close()
     per, listed = niches.load_for_market(str(tmp_path / "n.db"))
     assert per == {7: [10]} and listed["niches"]["10"][:2] == ["power-washing sim", 1] and listed["families"]["1"][0] == "cleaning sim"
+    assert listed["alone"] == {8: ["submarine salvage", 1]}
 
 
 def test_estimate_counts_missing_long_text():
@@ -99,7 +101,7 @@ def test_auto_waits_for_texts_then_sends_within_the_cap(tmp_path):
     games = games[:150]
     out = s.auto(games, {}, 20, notes.append)
     assert out["state"] == "running" and out["sent"]["requests"] == 8 and claude.calls[0][1] == "/messages/batches"
-    assert "sent 149 games" in notes[-1]
+    assert notes == []  # the steps aren't told on Discord
 
 
 def test_auto_stops_when_paused_capped_or_out_of_credit(tmp_path):
@@ -114,12 +116,12 @@ def test_auto_stops_when_paused_capped_or_out_of_credit(tmp_path):
     assert out["state"] == "stopping" and claude.calls[0][1] == "/messages/batches/b1/cancel"
     s.write("UPDATE batches SET status = 'done'")
     out = s.auto(games, {"paused": True}, 20, notes.append)
-    assert out["state"] == "paused" and len(claude.calls) == 2 and notes == ["Niches: Paused on the dashboard: no Claude credit is used until you resume."]
-    s.auto(games, {"paused": True}, 20, notes.append)
-    assert len(notes) == 1  # said once
+    assert out["state"] == "paused" and len(claude.calls) == 2 and notes == []  # the owner paused it themselves
     # The cap.
     s.write("INSERT INTO spend VALUES (0, 'x', 'claude-haiku-5-5', 0, 0, 0, 0, 0, 20.0)")
     assert s.auto(games, {}, 20, notes.append)["state"] == "capped"
+    s.auto(games, {}, 20, notes.append)
+    assert len(notes) == 1 and "$20.00 limit" in notes[0] and "m=niches" in notes[0]  # told once, with a link
     # The credit guard: the dashboard's billing says paused, or too little free credit is left.
     assert s.auto(games, {}, 50, notes.append, billing={"paused": "free credit used up"})["state"] == "credit"
     billing = {"at": 10, "free": {"left": 0.5, "until": 2_000_000_000}, "own": {"left": 4}}
@@ -127,7 +129,7 @@ def test_auto_stops_when_paused_capped_or_out_of_credit(tmp_path):
     # With own credit allowed there's room again ($4.50 - $1 margin): it sends what fits.
     claude.answers.append({"id": "b2"})
     out = s.auto(games, {}, 50, notes.append, billing=billing, credit={"onlyFree": False})
-    assert out["state"] == "running" and notes[-2] == "Niches: running again."
+    assert out["state"] == "running" and len(notes) == 1  # the credit guard is told by feedback/billing.py
 
 
 def test_auto_sends_only_what_fits_under_the_cap(tmp_path):
@@ -150,7 +152,7 @@ def test_auto_collects_and_folds(tmp_path):
     s.write("INSERT INTO game_niche VALUES (9, 'h', NULL, NULL, 'odd one', NULL, 'm', 0)")
     out = s.auto([game(1)], {}, 20, notes.append)
     assert out["collected"][0]["saved"] == 1 and "fold" in out
-    assert "1 games sorted" in notes[0] and "all batches in" in notes[1]
+    assert notes == []
 
 
 def test_status_file(tmp_path):

@@ -2,14 +2,11 @@
 // ("Cleaning" is popular, but which kind?), so the server has Claude read each recent game's store text
 // and file it under a fine niche (server/steamdata/niches.py): families like "cleaning sim", split into
 // niches like "power-washing sim" or "crime-scene cleanup". This shows, with the same success numbers as
-// the rest of Market:
-//   1. New niches doing well: niches taking a growing share of releases whose recent paid games earn a
-//      hit more often than Steam's.
-//   2. Inside a family or a Steam tag: which of its niches do well.
-// Above them, "My games in their niches" and the "Idea checker" (market-niche-mine.js). The niches are
-// shown five ways (a switch, kept per browser): A table, B map, C over time, D in words, and E after a hit
-// (a breakout game, then the same-kind games that came after it; matched by niche or Steam tags, so it
-// works before any niche is sorted). B–E are drawn by market-niche-views.js.
+// the rest of Market.
+// The page opens on the gap finder (market-niche-gaps.js): the niches where few games come out and the ones
+// that did sold, shown by the games' store art, in four looks to pick from. Folded under it: "After a hit"
+// (market-niche-views.js: a breakout game, then the same-kind games that came after it), our own games and
+// the idea checker (market-niche-mine.js), every niche in a table, and the sorting settings.
 //
 // Success = the earn index (a paid game's estimated revenue as a percentile among the paid games out the
 // same fortnight, market.py), so games of every age compare fairly; a hit is earn index 90+. Rates are
@@ -17,7 +14,7 @@
 // the list. Data: games.json and upcoming.json's "niche" column (niche ids) and games.json's "niches"
 // ({families: {id: [name, tag]}, niches: {id: [name, family, about, added]}}).
 //
-// At the top, the controls: pause or resume niche sorting and its spend cap (ctx.niches() / ctx.setNiches(),
+// Sorting settings: pause or resume niche sorting and its spend cap (ctx.niches() / ctx.setNiches(),
 // niches.json in the data repo, like research games), and what the server's job is doing and why
 // (files.status: market/niches-status, written every 10 minutes by niches.py auto). The job also stops
 // when the dashboard's credit guard pauses Claude (free credit only, unless that's turned off).
@@ -25,7 +22,8 @@
 // Contract: nicheView(ctx, files, redraw) returns one element. files = { overview, games, upcoming, status, statusError }.
 // The pure part, nicheData(), is exported for the test (market-niches.test.mjs).
 
-import { VIEWS, viewSwitch, mapView, timeView, wordsView, afterView, followUps } from "./market-niche-views.js";
+import { afterView, followUps } from "./market-niche-views.js";
+import { gapsView, GAPS_CSS } from "./market-niche-gaps.js";
 import { mineAndIdea, MINE_CSS } from "./market-niche-mine.js";
 
 const PREFIX = "mkv-niches-";
@@ -194,74 +192,81 @@ export function nicheView(ctx, files, redraw) {
       const s = JSON.parse(ctx.store.get(`${PREFIX}group`) || "null");
       kept.group = s && typeof s === "object" ? s : { kind: "all", id: null };
     } catch { kept.group = { kind: "all", id: null }; }
+    // A link from the weekly Discord post can name what to open: gaps, map, after or table (used once).
     const view = ctx.store.get(`${PREFIX}view`);
-    kept.view = VIEWS.some(([k]) => k === view) ? view : "table";
+    kept.sections = new Set(view === "after" || view === "table" ? [view] : []);
+    if (view === "map") { try { ctx.store.set(`${PREFIX}look`, "map"); } catch {} }
+    try { ctx.store.set(`${PREFIX}view`, ""); } catch {}
   }
   const v = kept, h = ctx.h, d = v.data;
   const paint = () => redraw();
-  const head = controls(ctx, v, files, paint);
-  if (!d.all.length) return h("div", head, h("p.mm-note", "The market's game list hasn't loaded."));
+  const settings = () => controls(ctx, v, files, paint);
+  if (!d.all.length) return h("div", h("p.mm-note", "The market's game list hasn't loaded."), settings());
   const tagName = (id) => files.overview?.tags?.[id] || `tag ${id}`;
-  const pickView = (key) => { v.view = key; try { ctx.store.set(`${PREFIX}view`, key); } catch {} paint(); };
-
-  // The group picker, shared by every view: every niche, one of Claude's families, or one Steam tag.
-  const famCounts = new Map();
-  for (const r of d.rows) famCounts.set(r.family, (famCounts.get(r.family) || 0) + r.games);
-  const famOpts = [...famCounts.entries()].filter(([f]) => d.families[f]).sort((a, b) => b[1] - a[1]);
-  const tagCounts = new Map();
-  const tagSource = d.sorted.length >= 500 ? d.sorted : d.all;
-  for (const x of tagSource) for (const t of x.tags) if (t !== INDIE) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
-  const tagOpts = [...tagCounts.entries()].filter(([, n]) => n >= 30).sort((a, b) => b[1] - a[1]).slice(0, 150);
-  const value = v.group.kind === "all" ? "all" : `${v.group.kind}:${v.group.id}`;
-  const pick = h("select.mm-select", { "aria-label": "Show the niches of", onchange: (e) => {
-    const [kind, id] = e.target.value === "all" ? ["all", null] : e.target.value.split(":");
-    v.group = { kind, id }; v.shown = PAGE; v.open = null; v.mapSel = null; v.afterOpen = null; v.afterShown = 10;
+  const setGroup = (kind, id) => {
+    v.group = { kind, id }; v.shown = PAGE; v.open = null; v.afterOpen = null; v.afterShown = 10;
     try { ctx.store.set(`${PREFIX}group`, JSON.stringify(v.group)); } catch {}
     paint();
-  } },
-  h("option", { value: "all", selected: value === "all" || null }, "Every niche"),
-  famOpts.length ? h("optgroup", { label: "A family (Claude's)" }, ...famOpts.map(([f, n]) => h("option", { value: `family:${f}`, selected: value === `family:${f}` || null }, `${d.families[f][0]} (${num(n)})`))) : null,
-  h("optgroup", { label: "A Steam tag (in a game's first five)" }, ...tagOpts.map(([t, n]) => h("option", { value: `tag:${t}`, selected: value === `tag:${t}` || null }, `${tagName(t)} (${num(n)})`))));
-  const pickBar = h("div.mm-filterbar", h("label.mmn-pick", h("b", "Show "), pick));
+  };
 
-  const cov = d.sorted.length / Math.max(1, d.total);
-  const intro = h("p.mm-note", h("b", "Experimental. "), `Claude (Haiku) read each game's store page and filed it under a niche: what you actually do in it. ${num(d.sorted.length)} of ${num(d.total)} games from the last three years are sorted so far (${pct(cov)}), in ${num(Object.keys(d.listed).length)} niches and ${num(Object.keys(d.families).length)} families.`,
-    cov < 0.5 ? " With this few, most niches are thin: treat it as a first look." : "");
-  const how = h("p.mm-small", `How this works: a hit is a paid game whose estimated revenue beat 90% of the paid games out the same fortnight (the earn index; free games left out), so games of every age compare fairly. On Steam ${pct(d.base.hit)} of paid games are hits. Each niche's rate is pulled toward that as if it had ${PRIOR} more average games. Crowding counts rivals: games with at least one review, since over half of new games get under 10 and many none. "Found no players": of a niche's games out 3+ months, the share with no review at all (Steam: ${d.base.noPlayers == null ? "–" : pct(d.base.noPlayers)}); high means a low-effort game dies there. Growth: its share of new releases with a review in the last year against the two years before. The niche names and the filing are Claude's and can be wrong for single games; the counts are what matter.`);
+  // A folded section, drawn only once it's opened.
+  const fold = (key, title, draw, open = v.sections.has(key)) => {
+    const el = h("details.mmn-fold", { open: open || null }, h("summary", title));
+    if (open) el.append(draw());
+    el.addEventListener("toggle", () => {
+      if (el.open === v.sections.has(key)) return;
+      if (el.open) v.sections.add(key); else v.sections.delete(key);
+      if (el.open && el.childElementCount === 1) el.append(draw());
+    });
+    return el;
+  };
 
-  let body;
-  if (v.view === "after") {
-    const key = value;
+  // The filter of the two lists: every niche, one of Claude's families, or one Steam tag.
+  const pickBar = () => {
+    const famCounts = new Map();
+    for (const r of d.rows) famCounts.set(r.family, (famCounts.get(r.family) || 0) + r.games);
+    const famOpts = [...famCounts.entries()].filter(([f]) => d.families[f]).sort((a, b) => b[1] - a[1]);
+    const tagCounts = new Map();
+    for (const x of d.sorted.length >= 500 ? d.sorted : d.all) for (const t of x.tags) if (t !== INDIE) tagCounts.set(t, (tagCounts.get(t) || 0) + 1);
+    const tagOpts = [...tagCounts.entries()].filter(([, n]) => n >= 30).sort((a, b) => b[1] - a[1]).slice(0, 150);
+    const value = v.group.kind === "all" ? "all" : `${v.group.kind}:${v.group.id}`;
+    const opt = (key, label) => h("option", { value: key, selected: value === key || null }, label);
+    return h("div.mm-filterbar", h("label.mmn-pick", h("b", "Show "), h("select.mm-select", { "aria-label": "Show the niches of",
+      onchange: (e) => { const [kind, id] = e.target.value === "all" ? ["all", null] : e.target.value.split(":"); setGroup(kind, id); } },
+    opt("all", "Every niche"),
+    famOpts.length ? h("optgroup", { label: "A family (Claude's)" }, ...famOpts.map(([f, n]) => opt(`family:${f}`, `${d.families[f][0]} (${num(n)})`))) : null,
+    h("optgroup", { label: "A Steam tag" }, ...tagOpts.map(([t, n]) => opt(`tag:${t}`, `${tagName(t)} (${num(n)})`))))));
+  };
+
+  const after = () => {
+    const key = `${v.group.kind}:${v.group.id}`;
     if (!v.follow.has(key)) {
       const fam = v.group.kind === "family" ? String(v.group.id) : null, tag = v.group.kind === "tag" ? Number(v.group.id) : null;
       const inFam = (g) => (g.niche || []).some((n) => String(d.listed[n]?.[1]) === fam);
       v.follow.set(key, followUps(d.all, today, fam ? inFam : tag != null ? (g) => g.tags.includes(tag) : () => true));
     }
-    body = afterView(ctx, v.follow.get(key), d.base.hit, v, paint, today);
-  } else if (!d.hasColumn || !d.sorted.length) {
-    body = h("p.mm-note.mm-stale", !d.hasColumn ? "The server's market files don't have niches yet (they're added on the next nightly build). " : "No game has been sorted into a niche yet. ",
-      "View E (after a hit) works already: it matches games by their Steam tags.");
-  } else {
-    const inside = insideGroup(d, v.group.kind, v.group.id, today).filter((r) => r.games >= (v.group.kind === "all" ? 10 : 3));
-    if (v.view === "map") body = mapView(ctx, inside, d.base.hit, v, paint);
-    else if (v.view === "time") body = timeView(ctx, inside, d.base.hit);
-    else if (v.view === "words") body = wordsView(ctx, inside, d.base.hit, d.base.noPlayers);
-    else {
-      const fresh = newNiches(v.group.kind === "all" ? d.rows : inside);
-      const sorted = sortRows(inside, v.sort);
-      body = h("div",
-        h("section.mm-section", h("h2", "New niches doing well"),
-          h("p.mm-sub", `Niches whose share of new releases grew ${times(NEW_RULES.minGrowth)} or more (the last year against the two before) and whose paid games out in the last year earn a hit at least ${times(NEW_RULES.minLift)} as often as all of them (${pct(d.base.recentHit)}). Best hit chance first. At least ${NEW_RULES.minRecent} releases in the last year.`),
-          fresh.length ? table(ctx, v, fresh.slice(0, 15), { recent: true, paint }) : h("p.mm-note", "None with these rules yet. More will show as more games are sorted.")),
-        h("section.mm-section", h("h2", "Which kinds do well"),
-          h("p.mm-sub", "Pick a family or a Steam tag above to see its niches side by side; a tag mixes niches from many families, so it shows what kind of game inside a popular tag works. A game that is two kinds at once counts in both. Click a row for its best earners."),
-          sorted.length ? table(ctx, v, sorted.slice(0, v.shown), { paint, sortable: true }) : h("p.mm-note", "No niche with enough games here yet."),
-          sorted.length > v.shown ? h("button.mm-btn.mm-more", { type: "button", onclick: () => { v.shown += PAGE; paint(); } }, `Show more (${num(sorted.length - v.shown)} more)`) : null));
-    }
-  }
-  const [, letter, name, tip] = VIEWS.find(([k]) => k === v.view);
-  return h("div.mmn", head, intro, mineAndIdea(ctx, v, d, today, paint), viewSwitch(h, v.view, pickView), pickBar,
-    h("section.mm-section", h("h2", `${letter}. ${name}`), v.view !== "table" ? h("p.mm-small.mm-dim", tip) : null, body), how);
+    return h("div", pickBar(), afterView(ctx, v.follow.get(key), d.base.hit, v, paint, today));
+  };
+  const everyNiche = () => {
+    const rows = sortRows(insideGroup(d, v.group.kind, v.group.id, today).filter((r) => r.games >= (v.group.kind === "all" ? 10 : 3)), v.sort);
+    return h("div", pickBar(), rows.length ? table(ctx, v, rows.slice(0, v.shown), { paint, sortable: true }) : h("p.mm-note", "No niche with enough games here yet."),
+      rows.length > v.shown ? h("button.mm-btn.mm-more", { type: "button", onclick: () => { v.shown += PAGE; paint(); } }, `Show more (${num(rows.length - v.shown)} more)`) : null);
+  };
+  const how = () => h("div",
+    h("p.mm-small", `Claude read each game's store page and filed it under a niche: what you actually do in it. ${num(d.sorted.length)} of ${num(d.total)} games from the last three years have one so far, in ${num(Object.keys(d.listed).length)} niches. Single games can be filed wrong. Money is estimated from reviews and price.`),
+    h("p.mm-small", `A hit is a paid game whose estimated revenue beat 90% of the paid games out the same fortnight, so games of every age compare fairly (${pct(d.base.hit)} of paid games on Steam). "New last year" counts games with at least one review. The best niches come first by hit rate, pulled toward Steam's average when a niche has few games, so two lucky games don't top the list.`));
+
+  const fam = v.group.kind === "family" && d.families[v.group.id] ? { id: v.group.id, name: d.families[v.group.id][0], clear: () => setGroup("all", null) } : null;
+  const main = !d.hasColumn || !d.sorted.length
+    ? h("p.mm-note.mm-stale", !d.hasColumn ? "The server's market files don't have niches yet (they're added on the next nightly build)." : "No game has been sorted into a niche yet.")
+    : gapsView(ctx, v, d, files, today, newNiches(d.rows), fam, paint);
+  const stopped = STATE_WORDS[files.status?.state]?.[1] === "is-warn" || (ctx.niches && ctx.niches().paused);
+  return h("div.mmn", stopped ? settings() : null, main,
+    fold("after", "After a big hit: did the next ones sell?", after),
+    fold("mine", "My games and idea checker", () => mineAndIdea(ctx, v, d, today, paint)),
+    fold("table", "Every niche in a table", everyNiche),
+    stopped ? null : fold("settings", "Sorting settings", settings),
+    fold("how", "How this works", how));
 }
 
 // Pause / resume, the cap, and what the server's job is doing.
@@ -295,7 +300,7 @@ function controls(ctx, v, files, paint) {
       left != null ? h("span.mm-dim", ` · Claude credit left (shared with research): ${money(left)}`) : null,
       st?.at ? h("span.mm-dim", ` · checked ${ctx.fmtDateTime ? ctx.fmtDateTime(st.at) : new Date(st.at * 1000).toLocaleString()}`) : null),
     pending ? h("p.mm-small.mmn-pending", "Saved. The server picks this up on its next check (every 10 minutes).") : null,
-    h("p.mm-small.mm-dim", "Like research games, it also stops by itself: at the cap, and when the dashboard's credit guard pauses Claude (under $1 of free credit left, or it expired, unless “Only use free credit” is off). Each step is posted to the alerts channel on Discord."));
+    h("p.mm-small.mm-dim", "Like research games, it also stops by itself: at the cap, and when the dashboard's credit guard pauses Claude (under $1 of free credit left, or it expired, unless “Only use free credit” is off). Discord tells you when the cap is reached or the credit runs out."));
 }
 
 function sortRows(rows, sort) {
@@ -303,11 +308,11 @@ function sortRows(rows, sort) {
   return [...rows].sort((a, b) => sort.key === "name" ? sort.dir * a.name.localeCompare(b.name) : sort.dir * (val(a) - val(b)) || b.games - a.games);
 }
 
-function table(ctx, v, rows, { recent = false, paint, sortable = false }) {
+function table(ctx, v, rows, { paint, sortable = false }) {
   const h = ctx.h;
   const cols = [
     { key: "name", label: "Niche" },
-    { key: recent ? "recentLift" : "lift", label: "Hit chance", tip: recent ? "Paid games out in the last year that earned a hit, pulled toward the average" : "Paid games out 2 weeks to 3 years that earned a hit, pulled toward the average", num: true },
+    { key: "lift", label: "Hit chance", tip: "Paid games out 2 weeks to 3 years that earned a hit, pulled toward the average", num: true },
     { key: "medRev", label: "Typical paid game", tip: "Median estimated lifetime net revenue of its paid games", num: true },
     { key: "noPlayers", label: "Found no players", tip: "Of its games out 3+ months, the share with not a single review. High: a low-effort game dies here, so the quality bar is high", num: true },
     { key: "games", label: "Games", tip: "Rivals: released in the last three years, with at least one review", num: true },
@@ -320,14 +325,13 @@ function table(ctx, v, rows, { recent = false, paint, sortable = false }) {
     onSort ? h("button", { type: "button", onclick: () => onSort(c.key) }, c.label, v.sort.key === c.key ? (v.sort.dir > 0 ? " ↑" : " ↓") : "") : c.label)));
   const body = [];
   for (const r of rows) {
-    const key = `${recent ? "n" : "i"}:${r.id}`, open = v.open === key;
-    const rate = recent ? r.recentRate : r.hitRate, lift = recent ? r.recentLift : r.lift;
+    const key = `i:${r.id}`, open = v.open === key;
     body.push(h("tr.mmn-row", { class: [open ? "is-open" : null, r.paid < 40 ? "is-thin" : null].filter(Boolean).join(" ") || null,
       tabindex: "0", onclick: () => { v.open = open ? null : key; paint(); },
       onkeydown: (e) => { if (e.key === "Enter") { v.open = open ? null : key; paint(); } } },
     h("td", h("span.mmn-name", r.name), r.familyName && r.familyName !== r.name ? h("span.mm-dim", ` · ${r.familyName}`) : null),
-    h("td.mm-num", { title: `${recent ? r.rHits : r.hits} of ${recent ? r.rPaid : r.paid} paid games earned a hit (${r.sure})` },
-      h("b", pct(rate)), h("span.mm-dim", ` ${times(lift)}`)),
+    h("td.mm-num", { title: `${r.hits} of ${r.paid} paid games earned a hit (${r.sure})` },
+      h("b", pct(r.hitRate)), h("span.mm-dim", ` ${times(r.lift)}`)),
     h("td.mm-num", usd(r.medRev)),
     h("td.mm-num", { title: r.noPlayers == null ? "Too few games out 3+ months to tell" : `${num(r.unfound)} of ${num(r.aged)} games out 3+ months have no review` }, r.noPlayers == null ? "–" : pct(r.noPlayers)),
     h("td.mm-num", num(r.games)),
@@ -343,7 +347,11 @@ function table(ctx, v, rows, { recent = false, paint, sortable = false }) {
   return h("div.mm-scroll", h("table.mm-table.mmn-table", h("thead", head), h("tbody", ...body)));
 }
 
-export const NICHE_CSS = MINE_CSS + `
+export const NICHE_CSS = MINE_CSS + GAPS_CSS + `
+.mkv-merged .mmn-fold { border-top: 1px solid var(--fb-line); padding: 12px 0; }
+.mkv-merged .mmn-fold:first-of-type { margin-top: 28px; }
+.mkv-merged .mmn-fold > summary { cursor: pointer; font-weight: 600; color: var(--fb-title); }
+.mkv-merged .mmn-fold[open] > summary { margin-bottom: 12px; }
 .mkv-merged .mmn-row { cursor: pointer; }
 .mkv-merged .mmn-row:hover td { background: var(--fb-hover); }
 .mkv-merged .mmn-row.is-open td { background: var(--fb-hover); }

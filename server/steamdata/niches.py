@@ -79,6 +79,8 @@ BATCH_REQUESTS = 1500               # requests per Message Batch: ~80 KB each, w
 AUTO_MIN_GAMES = 100                # auto sends a batch once this many wait, or once a day for fewer
 AUTO_WAIT_SHARE = 0.01              # auto waits while more than this share of the games still queue for text
 DEFAULT_CAP = 20.0                  # dollars spent on niches in all, unless the dashboard sets capUsd
+CAP_NOTE = ("Niche sorting stopped: it has used its ${cap:.2f} limit. Raise the limit under \"Sorting settings\" to go on: "
+            "<https://fourgames.se/fb-dash#app=market&m=niches>")
 CREDIT_MARGIN = 1.00                # like feedback/billing.py: stop with this much credit still unspent
 # The dashboard's files on the server (the feedback loop keeps this checkout of the data repo current):
 # niches.json {paused, capUsd} from Market section 7; credit.json and index.json claudeBilling, the credit.
@@ -734,7 +736,9 @@ class Niches:
         batches (then fold the proposals), stop when paused on the dashboard, at the cap or when the
         credit guard says so (cancelling open batches), wait while the collector still fetches long
         texts, and send what's left as batches, only as many as the cap and the credit allow.
-        Returns what it did, with "state" and "reason" for the dashboard."""
+        Returns what it did, with "state" and "reason" for the dashboard. Discord (`notify`) only hears
+        that the cap is reached, once: the owner can raise it. The steps go to the log and the dashboard;
+        the credit running out is told by feedback/billing.py."""
         out: dict[str, Any] = {}
         stop = self.stop_reason(control, cap, billing, credit)
         if stop and self.db.execute("SELECT 1 FROM batches WHERE status = 'sent'").fetchone():
@@ -744,7 +748,7 @@ class Niches:
             out["collected"] = got
             ended = [r for r in got if r.get("status") == "ended"]
             if ended:
-                notify(f"Niches: {len(ended)} batch{'es' if len(ended) > 1 else ''} done, {sum(r['saved'] for r in ended):,} games sorted. "
+                log.info("%s", f"Niches: {len(ended)} batch{'es' if len(ended) > 1 else ''} done, {sum(r['saved'] for r in ended):,} games sorted. "
                        f"Spent on niches so far: ${self.spent():.2f} of the ${cap:.2f} cap.")
             if self.db.execute("SELECT 1 FROM batches WHERE status = 'sent'").fetchone():
                 return {**out, "state": "stopping" if stop else "running",
@@ -752,17 +756,19 @@ class Niches:
             if ended:
                 out["fold"] = fold = self.fold()
                 st = self.status()
-                notify(f"Niches: all batches in. {fold.get('new_niches', 0)} new niches from proposals; {st['sorted_with_niche']:,} games have a niche. "
+                log.info("%s", f"Niches: all batches in. {fold.get('new_niches', 0)} new niches from proposals; {st['sorted_with_niche']:,} games have a niche. "
                        f"Spent on niches in all: ${st['usd_total']:.2f}. Market shows it after tonight's rebuild.")
                 if not stop:
                     return {**out, "state": "idle", "reason": "All batches are in; games still to sort go in the next run."}
         if stop:
             if self.meta("stopped") != stop[0]:
-                notify(f"Niches: {stop[1]}")
+                log.info("Niches: %s", stop[1])
+                if stop[0] == "capped":
+                    notify(CAP_NOTE.format(cap=cap))
             self.meta("stopped", stop[0])
             return {**out, "state": stop[0], "reason": stop[1]}
         if self.meta("stopped"):
-            notify("Niches: running again.")
+            log.info("Niches: running again.")
             self.meta("stopped", "")
         queued = sum(1 for g in games if g.get("queued"))
         out["queued_for_text"] = queued
@@ -786,7 +792,9 @@ class Niches:
         if fit < min(len(todo), PER_REQUEST):
             reason = f"Not enough room under the cap or the credit for the {len(todo):,} games left (about ${est['usd_if_not_cached']:.2f})."
             if self.meta("stopped") != "capped":
-                notify(f"Niches: {reason}")
+                log.info("Niches: %s", reason)
+                if left is None or cap - self.spent() <= left - CREDIT_MARGIN:  # the cap, not the credit
+                    notify(CAP_NOTE.format(cap=cap))
             self.meta("stopped", "capped")
             return {**out, "state": "capped", "reason": reason}
         todo = sorted(todo, key=lambda g: (g["soon"], -g["reviews"]))[:fit]
@@ -794,7 +802,7 @@ class Niches:
         sent = self.classify_batch(todo)
         self.meta("last_sent", str(int(self.now())))
         out["sent"] = sent
-        notify(f"Niches: sent {len(todo):,} games to Claude ({sent['requests']:,} requests, back within 24 hours). "
+        log.info("%s", f"Niches: sent {len(todo):,} games to Claude ({sent['requests']:,} requests, back within 24 hours). "
                f"Estimate ${est['usd_if_cached']:.2f}-${est['usd_if_not_cached']:.2f}; spent so far ${self.spent():.2f} of the ${cap:.2f} cap.")
         return {**out, "state": "running", "reason": f"Claude is sorting {len(todo):,} games (back within 24 hours)."}
 
@@ -1024,7 +1032,8 @@ def discord(webhook: str, text: str) -> None:
 
 def load_for_market(path: str) -> tuple[dict[int, list[int]], dict[str, Any]] | None:
     """For market.py: ({appid: [niche, niche2?]}, {"families": {id: [name, tag]}, "niches": {id: [name,
-    family, about, added]}}); None without the file."""
+    family, about, added]}, "alone": {appid: [Claude's own name for it, how many games got that name]}});
+    None without the file. "alone" is the games that fit no niche in the list."""
     if not path or not os.path.exists(path):
         return None
     try:
@@ -1036,11 +1045,14 @@ def load_for_market(path: str) -> tuple[dict[int, list[int]], dict[str, Any]] | 
         listed = {str(i): [n, f, a, added] for i, n, f, a, added in db.execute("SELECT id, name, family, about, added FROM niches")}
         per = {appid: [n] + ([n2] if n2 else []) for appid, n, n2 in
                db.execute("SELECT appid, niche, niche2 FROM game_niche WHERE niche IS NOT NULL")}
+        alone = {appid: [name, n] for appid, name, n in db.execute(
+            "SELECT g.appid, g.proposed, c.n FROM game_niche g JOIN (SELECT proposed, COUNT(*) AS n FROM game_niche "
+            "WHERE niche IS NULL AND proposed IS NOT NULL GROUP BY proposed) c ON c.proposed = g.proposed WHERE g.niche IS NULL")}
     except sqlite3.Error:
         return None
     finally:
         db.close()
-    return per, {"families": fams, "niches": listed}
+    return per, {"families": fams, "niches": listed, "alone": alone}
 
 
 if __name__ == "__main__":
